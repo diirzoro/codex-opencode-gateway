@@ -2080,14 +2080,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     search.type='search';search.placeholder=tr('Search models','ابحث عن نموذج');
     search.disabled=true;
     search.setAttribute('aria-label',search.placeholder);
-    const sort=document.createElement('select');
-    sort.setAttribute('aria-label',tr('Sort by estimated cost','الترتيب حسب التكلفة التقديرية'));
-    sort.add(new Option(tr('Lowest cost first','الأقل تكلفة أولًا'),'asc'));
-    sort.add(new Option(tr('Highest cost first','الأعلى تكلفة أولًا'),'desc'));
-    sort.hidden=mode!=='execution';
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
     choices.append(close,proceed);
-    dialog.append(header,status,planPreview,search,sort,cards,capNote,choices);
+    dialog.append(header,status,planPreview,search,cards,capNote,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2156,11 +2151,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         const query=search.value.trim().toLocaleLowerCase();
         const results=entries.filter(({provider,model})=>
           [provider.id,provider.name,model.id,model.name].join(' ').toLocaleLowerCase().includes(query));
-        const direction=sort.value==='desc'&&mode==='execution'?-1:1;
         results.sort((a,b)=>{
           if(a.amount===null&&b.amount!==null)return 1;
           if(b.amount===null&&a.amount!==null)return -1;
-          return direction*((a.amount??0)-(b.amount??0))||
+          return ((a.amount??0)-(b.amount??0))||
             String(a.model.name||a.model.id).localeCompare(String(b.model.name||b.model.id));
         });
         cards.replaceChildren();
@@ -2192,7 +2186,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         if(results.length>150)cards.append(textElement('small',tr(
           'Use search to find models beyond the first 150 results.','استخدم البحث للوصول إلى النماذج بعد أول 150 نتيجة.')));
       }
-      search.oninput=sort.onchange=renderBudgetChoices;
+      search.oninput=renderBudgetChoices;
       renderBudgetChoices();
       proceed.onclick=async()=>{
         if(!option||stalePlan||confirming)return;
