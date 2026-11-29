@@ -359,7 +359,7 @@
       if(!alive()||providerMutation)return;
       const host=node('div'),f=node('form','','manage-form');
       const providerField=replaceExisting?null:input(f,tr('Find a supported provider','ابحث عن اسم المزوّد'),'provider_id');
-      let approvedProviders=[],suggestions=null,providerHint=null,searchProviderButton=null;
+      let approvedProviders=[],suggestions=null,providerHint=null,searchProviderButton=null,catalogReady=false;
       // Reflect the authentication methods reported by the installed Pi
       // integration. Only a provider-verified API key may currently be saved.
       let methodHint=null;
@@ -381,10 +381,13 @@
           'No verified connection method available in Gateway',
           'لا توجد طريقة ربط موثقة متاحة حاليًا في Gateway');
       };
-      const selectedProvider=()=>{
+      const matchedProvider=()=>{
         const text=providerField?.value.trim().toLowerCase()||'';
-        return approvedProviders.find(p=>p.api_key_supported===true&&
-          (p.id.toLowerCase()===text||p.name.toLowerCase()===text))||null;
+        return approvedProviders.find(p=>p.id.toLowerCase()===text||p.name.toLowerCase()===text)||null;
+      };
+      const selectedProvider=()=>{
+        const provider=matchedProvider();
+        return provider?.api_key_supported===true?provider:null;
       };
       if(providerField){
         providerField.required=true;providerField.maxLength=120;providerField.autocomplete='off';
@@ -430,10 +433,11 @@
       const dialog=window.mountFormDialog(host,f,replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):tr('Connect provider','ربط المزوّد'));
       f.dialogTrigger.hidden=true;
       if(providerField){
-        submit.disabled=true;
+        submit.disabled=key.disabled=true;
         const showMatches=()=>{
-          if(!dialog.open)return;
-          const text=providerField.value.trim().toLowerCase();
+          if(!dialog.open||!catalogReady)return;
+          const query=providerField.value.trim();
+          const text=query.toLowerCase();
           const matches=approvedProviders.filter(p=>!text||
             [p.name,p.id,...(p.aliases||[])].some(term=>term.toLowerCase().includes(text)));
           suggestions.replaceChildren();
@@ -451,27 +455,37 @@
               providerField.setAttribute('aria-expanded','false');
               providerHint.textContent=tr('Selected provider: ','المزوّد المختار: ')+item.name;
               methodHint.textContent=authDescription(item);
-              submit.disabled=!item.api_key_supported;
+              submit.disabled=key.disabled=!item.api_key_supported;
               if(item.api_key_supported)key.focus();
             };
             suggestions.append(option);
           }
-          suggestions.hidden=!matches.length;
-          providerField.setAttribute('aria-expanded',String(matches.length>0));
-          const matched=selectedProvider();
+          const unsupported=Boolean(query&&!matches.length);
+          if(unsupported){
+            const result=node('div','','provider-real-option');
+            result.setAttribute('role','option');
+            result.setAttribute('aria-disabled','true');
+            result.append(node('strong',query),node('small',tr(
+              'Not currently supported for linking in Gateway.',
+              'غير مدعوم للربط حاليًا في Gateway.')));
+            suggestions.append(result);
+          }
+          suggestions.hidden=!matches.length&&!unsupported;
+          providerField.setAttribute('aria-expanded',String(!suggestions.hidden));
+          const matched=matchedProvider();
           providerHint.textContent=matched?
             tr('Selected provider: ','المزوّد المختار: ')+matched.name:
-            text&&!matches.length?tr('No provider found for this name.','لم نجد مزوّدًا بهذا الاسم.'):
+            unsupported?tr('Gateway has no verified integration for this name.','لا يوجد تكامل موثّق لهذا الاسم في Gateway.'):
             tr('Results come from the installed Pi provider registry. Only verified API-key integrations can be linked.',
               'النتائج مأخوذة من سجل المزوّدين في Pi. الربط متاح فقط حيث يدعم Gateway التحقق من المفتاح.');
           methodHint.textContent=authDescription(matched);
-          submit.disabled=!matched;
+          submit.disabled=key.disabled=matched?.api_key_supported!==true;
         };
         // Clicking Search explicitly opens real, backend-supported names.
         // Typing continues to filter the same list; neither action contacts
         // upstream APIs or sends the customer's key.
         searchProviderButton.onclick=()=>{
-          if(!approvedProviders.length)return;
+          if(!catalogReady)return;
           showMatches();
           providerField.focus();
         };
@@ -487,7 +501,8 @@
           }
           if(event.key==='Enter'&&!selectedProvider()){
             const first=suggestions.querySelector('button');
-            if(first){event.preventDefault();first.click();}
+            event.preventDefault();
+            if(first)first.click();
           }
         });
         api('/api/opencode/catalog/providers?pi_supported=true').then(data=>{
@@ -505,9 +520,7 @@
               auth_methods:Array.isArray(p.auth_methods)?p.auth_methods.filter(
                 method=>method==='apiKey'||method==='oauth'):[]
             }));
-          if(!approvedProviders.length)throw Error(tr(
-            'No saved Pi providers are available yet.',
-            'لم تُحفظ قائمة مزوّدات Pi بعد.'));
+          catalogReady=true;
           // Authentication methods may be discoverable before a verifier is
           // implemented. Never hide the providers or fabricate a connection.
           searchProviderButton.disabled=false;
@@ -516,7 +529,11 @@
             'تصفّح مزوّدي Pi وطرق المصادقة المتاحة في Gateway. لا يتم الربط إلا بعد التحقق الحقيقي.');
           if(dialog.open&&providerField.value.trim())showMatches();
         }).catch(error=>{
-          if(host.isConnected){providerHint.textContent=error.message;submit.disabled=true;}
+          if(host.isConnected){
+            providerHint.textContent=tr('Could not load provider availability. Try again later.',
+              'تعذّر تحميل حالة المزوّدين. حاول مرة أخرى لاحقًا.');
+            submit.disabled=key.disabled=true;
+          }
         });
       }
       f.onsubmit=async event=>{
