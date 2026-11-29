@@ -2236,7 +2236,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       void q('promptForm').onsubmit({preventDefault(){},budgetChoiceConfirmed:true});
     });
     ordinary.type='button';
-    budgetButtons.append(ordinary);
+    budgetButtons.replaceChildren(budgetAnalysis,budgetExecution,ordinary);
     const notice=textElement('small',tr(
       'Analysis and implementation are currently unavailable for this session.',
       'التحليل والتنفيذ غير متاحين حاليًا في هذه الجلسة.'));
@@ -2245,6 +2245,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const choice={node,notice,owner:currentUser?.id,workspaceId:activeWorkspace.id,
       sessionId:activeSession?.id,draft:q('promptInput').value};
     budgetChoice=choice;
+    if(!['submitted','waiting_approval'].includes(activeSession?.execution_status)&&
+       submissionStatus.textContent===tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.')){
+      submissionStatus.textContent='';
+    }
     keepBudgetChoice();workspaceFollowLatest(feed);
     if(window.nativeSession?.active()){
       void api('/api/opencode/catalog/providers?connected_only=true').then(policy=>{

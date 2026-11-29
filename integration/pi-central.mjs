@@ -2077,7 +2077,7 @@ function providerCatalog(models,providerDefinitions=[],mode="full",selectedProvi
     return {...row,auth_methods:row.auth_methods||[],
       model_count:count,models:show?row.models:free};
   });
-  return {all,connected:[],default:{}};
+  return {all,connected:[],default:{},api_key_probe_revision:2};
 }
 async function providerProbeRuntime(){
   const {ModelRuntime}=await import("@earendil-works/pi-coding-agent");
@@ -2090,19 +2090,26 @@ function providerProbeModels(runtime,providerId){
   const provider=runtime.getProviders().find(item=>item.id===providerId);
   if(!provider?.auth?.apiKey?.login)return [];
   return runtime.getModels().filter(model=>{
-    if(model.provider!==providerId||!model.input?.includes("text")||model.reasoning||
-       !["openai-completions","openai-responses","anthropic-messages","google-generative-ai"].includes(model.api)||
+    const bedrock=model.api==="bedrock-converse-stream";
+    if(model.provider!==providerId||!model.input?.includes("text")||
+       (model.reasoning&&!(model.api==="openai-completions"&&model.compat?.thinkingFormat==="qwen"))||
+       !["openai-completions","openai-responses","anthropic-messages","google-generative-ai",
+          "bedrock-converse-stream"].includes(model.api)||
        ![model.cost?.input,model.cost?.output].every(rate=>Number.isFinite(rate)&&rate>=0&&rate<=5))
       return false;
     try{
       const url=new URL(model.baseUrl);
       // Only code-shipped Pi endpoints are read. No custom model files,
       // destination supplied by the customer, or inferred company domain.
+      if(bedrock&&(!/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/i.test(url.hostname)||
+         !/^amazon\.nova-(micro|lite)-v[0-9]+:[0-9]+$/i.test(model.id)||process.env.AWS_BEDROCK_SKIP_AUTH==="1"||
+         process.env.AWS_ENDPOINT_URL||process.env.AWS_ENDPOINT_URL_BEDROCK_RUNTIME))return false;
       return url.protocol==="https:"&&!url.username&&!url.password&&!url.port&&
         !url.hash&&!url.search&&/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(url.hostname)&&
         net.isIP(url.hostname)===0&&!/\.(local|internal|localhost|test)$/i.test(url.hostname);
     }catch{return false;}
-  }).sort((a,b)=>(a.cost.input+a.cost.output)-(b.cost.input+b.cost.output)||a.id.localeCompare(b.id));
+  }).sort((a,b)=>(a.cost.input+a.cost.output)-(b.cost.input+b.cost.output)||
+    Number(Boolean(a.reasoning))-Number(Boolean(b.reasoning))||a.id.localeCompare(b.id));
 }
 let providerProbeActive=false;
 async function verifyNativeProviderKey(providerId,key){
@@ -2117,10 +2124,10 @@ async function verifyNativeProviderKey(providerId,key){
       await runtime.setRuntimeApiKey(providerId,key);
       const response=await runtime.completeSimple(model,{messages:[
         {role:"user",content:"Reply with OK.",timestamp:Date.now()}
-      ]},{maxTokens:8,signal:AbortSignal.timeout(12000)});
+      ]},{maxTokens:16,reasoning:"off",signal:AbortSignal.timeout(12000)});
       if(!["stop","length"].includes(response?.stopReason)||!response.content?.some(
          part=>part.type==="text"&&typeof part.text==="string"&&part.text.trim())){
-        const status={invalid_key:422,access_denied:403,rate_limited:429,
+        const status={invalid_key:401,access_denied:403,rate_limited:429,
           insufficient_balance:402,quota_exhausted:429}[piProviderFailure(response)]||503;
         throw Object.assign(new Error("Provider verification did not receive a model response."),{status});
       }
@@ -2217,7 +2224,7 @@ const server=http.createServer(async(req,res)=>{
          /[\x00-\x1f\x7f]/.test(data.api_key))
         return error(res,422,"Invalid provider or credential");
       try{return json(res,200,await verifyNativeProviderKey(data.provider_id,data.api_key));}
-      catch(e){return error(res,[402,403,422,429].includes(e?.status)?e.status:503,
+      catch(e){return error(res,[401,402,403,422,429].includes(e?.status)?e.status:503,
         "Provider model verification failed; key was not saved");}
     }
     if(pathname==="/internal/bootstrap"&&req.method==="POST"){

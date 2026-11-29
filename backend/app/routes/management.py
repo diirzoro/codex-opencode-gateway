@@ -1058,6 +1058,8 @@ def _ai_verify_via_pi(provider_id, key):
             response = client.post(
                 "http://pi/internal/provider/verify", headers=headers,
                 json={"provider_id": provider_id, "api_key": key})
+            if response.status_code == 401:
+                raise HTTPException(422, "Provider rejected this API key; key was not stored")
             if response.status_code != 200:
                 status = response.status_code if response.status_code in (402, 403, 422, 429) else 503
                 raise HTTPException(status, "Provider verification failed; key was not stored")
@@ -1725,6 +1727,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
                     if (registry.get("model_scope") == "full" and
                             isinstance(registry.get("auth_methods"), dict) and
                             isinstance(registry.get("api_key_probe_ids"), list) and
+                            registry.get("api_key_probe_revision") == 2 and
                             now() - aware(datetime.fromisoformat(last.replace("Z", "+00:00"))) < timedelta(days=_AI_REFRESH_DAYS)):
                         return True
                 except (ValueError, OverflowError):
@@ -1838,7 +1841,8 @@ def _ai_catalog_refresh_if_due(*, force=False):
                                     "model_scope": "full",
                                     "provider_ids": sorted(valid),
                                     "auth_methods": auth_methods,
-                                    "api_key_probe_ids": sorted(api_key_probe_ids)}
+                                    "api_key_probe_ids": sorted(api_key_probe_ids),
+                                    "api_key_probe_revision": payload.get("api_key_probe_revision")}
             policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
             db.commit()
             return True
