@@ -2029,7 +2029,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const budgetNumber=n=>new Intl.NumberFormat(lang==='ar'?'ar':'en',{maximumFractionDigits:6}).format(n);
   async function chooseBudget(mode){
     const owner=currentUser?.id,workspaceId=activeWorkspace?.id,sessionId=activeSession?.id;
-    const text=q('promptInput').value.trim();
+    const text=q('promptInput').value.trim(),providerId=q('providerSelect').value;
     if(!owner||!workspaceId||!workAccess||sending||queuing||pendingSubmission||
        anotherProjectRunning||
        ['submitted','waiting_approval'].includes(activeSession?.execution_status)||
@@ -2044,6 +2044,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       toast(tr('Wait for attachments to finish uploading before reviewing the estimate.',
         'انتظر اكتمال رفع المرفقات قبل مراجعة التقدير.'));return;
     }
+    if(!providerId){
+      toast(tr('Choose a provider in the chat box first.','اختر مزوّدًا في مربع المحادثة أولًا.'));
+      return;
+    }
     const modeAllowed=mode==='analysis'||mode==='execution';
     if(!modeAllowed)return;
     const dialog=document.createElement('dialog');
@@ -2052,12 +2056,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     dialog.style.maxHeight='85vh';dialog.style.overflow='auto';
     const header=textElement('h2',mode==='analysis'?
       tr('Analyze by budget','تحليل بميزانيتي'):tr('Execute by budget','تنفيذ بميزانيتي'));
-    const status=textElement('p',tr('Loading connected providers…','جارٍ تحميل المزوّدين المتصلين…'));
-    const providerSelect=document.createElement('select');
-    const providerLabel=textElement('label',tr('Provider','المزوّد'));
-    providerLabel.append(providerSelect);
-    providerSelect.add(new Option(tr('Choose a provider','اختر مزوّدًا'),''));
-    providerSelect.disabled=true;
+    const status=textElement('p',tr('Loading models…','جارٍ تحميل النماذج…'));
     const cards=textElement('div','','budget-model-choices');
     cards.style.display='grid';cards.style.gap='8px';cards.style.maxHeight='40vh';cards.style.overflow='auto';
     const capNote=textElement('p',tr(
@@ -2088,7 +2087,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     sort.hidden=mode!=='execution';
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
     choices.append(close,proceed);
-    dialog.append(header,providerLabel,status,planPreview,search,sort,cards,capNote,choices);
+    dialog.append(header,status,planPreview,search,sort,cards,capNote,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2125,44 +2124,33 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       }
       const snapshot=await window.workspaceRuntime.load(workspaceId,{force:true});
       const hidden=readChatVisibility(owner);
-      const linked=(snapshot.providers||[]).filter(p=>
-        p.connected&&p.allowed!==false&&!hidden.has(providerVisibilityId(p.id)));
-      for(const provider of linked)providerSelect.add(new Option(provider.name||provider.id,provider.id));
-      providerSelect.disabled=!linked.length;
-      let entries=[],modelLoad=0;
-      status.textContent=linked.length?tr('Choose a provider to see its models.','اختر مزوّدًا لعرض نماذجه.'):
-        tr('No connected providers are available.','لا توجد مزوّدات متصلة بحسابك.');
-      providerSelect.onchange=async()=>{
-        const generation=++modelLoad;
-        const p=linked.find(provider=>provider.id===providerSelect.value);
-        const current=()=>dialog.open&&currentUser?.id===owner&&activeWorkspace?.id===workspaceId&&
-          activeSession?.id===sessionId&&generation===modelLoad;
-        entries=[];option=null;proceed.disabled=true;search.disabled=true;search.value='';
-        cards.replaceChildren();
-        if(!p){
-          status.textContent=tr('Choose a provider to see its models.','اختر مزوّدًا لعرض نماذجه.');
-          return;
-        }
-        status.textContent=tr('Loading models…','جارٍ تحميل النماذج…');
-        try{
-          const data=await window.workspaceRuntime.loadModels(workspaceId,p.id);
-          if(!current())return;
-          for(const m of (data?.models||[])){
-          if(m.allowed===false||m.visible===false||m.enabled===false||
-             hidden.has(modelVisibilityId(p.id,m.id)))continue;
-          const input=Math.max(300,Math.min(500000,Math.ceil(text.length/3)+1200+inventoryTokens));
-          const output=Math.min(mode==='analysis'?1400:2200,m.max_output_tokens||m.maxTokens||Infinity);
-          const minInput=Math.ceil(input*0.7),minOutput=Math.ceil(output*0.5);
-          const cost=m.cost||{};
-          const known=[cost.input,cost.output].every(rate=>Number.isFinite(rate)&&rate>=0);
-          const amount=known?(input*cost.input+output*cost.output)/1000000:null;
-          const minimum=known?(minInput*cost.input+minOutput*cost.output)/1000000:null;
-            entries.push({provider:p,model:m,input,output,minInput,minOutput,amount,minimum});
-          }
-          search.disabled=false;
-          renderBudgetChoices();
-        }catch(error){if(current())status.textContent=error.message;}
-      };
+      const currentProvider=()=>dialog.open&&currentUser?.id===owner&&
+        activeWorkspace?.id===workspaceId&&activeSession?.id===sessionId&&
+        q('providerSelect').value===providerId;
+      if(!currentProvider())return;
+      const p=(snapshot.providers||[]).find(provider=>provider.id===providerId&&
+        provider.connected&&provider.allowed!==false&&!hidden.has(providerVisibilityId(provider.id)));
+      if(!p){
+        status.textContent=tr('The selected provider is unavailable. Change it in the chat box.',
+          'المزوّد المحدد غير متاح. غيّره من مربع المحادثة.');
+        return;
+      }
+      const data=await window.workspaceRuntime.loadModels(workspaceId,p.id);
+      if(!currentProvider())return;
+      const entries=[];
+      for(const m of (data?.models||[])){
+        if(m.allowed===false||m.visible===false||m.enabled===false||
+           hidden.has(modelVisibilityId(p.id,m.id)))continue;
+        const input=Math.max(300,Math.min(500000,Math.ceil(text.length/3)+1200+inventoryTokens));
+        const output=Math.min(mode==='analysis'?1400:2200,m.max_output_tokens||m.maxTokens||Infinity);
+        const minInput=Math.ceil(input*0.7),minOutput=Math.ceil(output*0.5);
+        const cost=m.cost||{};
+        const known=[cost.input,cost.output].every(rate=>Number.isFinite(rate)&&rate>=0);
+        const amount=known?(input*cost.input+output*cost.output)/1000000:null;
+        const minimum=known?(minInput*cost.input+minOutput*cost.output)/1000000:null;
+        entries.push({provider:p,model:m,input,output,minInput,minOutput,amount,minimum});
+      }
+      search.disabled=false;
       function renderBudgetChoices(){
         if(search.disabled)return;
         const query=search.value.trim().toLocaleLowerCase();
@@ -2205,11 +2193,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           'Use search to find models beyond the first 150 results.','استخدم البحث للوصول إلى النماذج بعد أول 150 نتيجة.')));
       }
       search.oninput=sort.onchange=renderBudgetChoices;
+      renderBudgetChoices();
       proceed.onclick=async()=>{
         if(!option||stalePlan||confirming)return;
         const selected=option;
-        const current=()=>dialog.open&&currentUser?.id===owner&&activeWorkspace?.id===workspaceId&&
-          activeSession?.id===sessionId&&q('promptInput').value.trim()===text&&option===selected;
+        const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected;
         if(!current())return;
         confirming=true;proceed.disabled=true;
         try{
