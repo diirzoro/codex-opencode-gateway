@@ -1450,6 +1450,14 @@ async function refreshMessages(){
   const lastUserIndex=displayRows.findLastIndex(row=>row.role==='user');
   const currentTurnHasText=displayRows.slice(lastUserIndex+1).some(row=>
     row.role==='assistant'&&Boolean(String(row.text||'').trim()));
+  const finalMessage=displayRows.at(-1),submission=$('#submissionStatus');
+  const waitingForProvider=lang==='ar'?'استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.':
+    'Pi received the request; awaiting provider response.';
+  if(nativeIncremental&&lastUserIndex>=0&&finalMessage?.role==='assistant'&&
+     finalMessage.state==='failed'&&submission?.textContent===waitingForProvider){
+    submission.dataset.piProviderError='history';
+    submission.textContent=finalMessage.text||(lang==='ar'?'فشل الطلب لدى المزوّد.':'Provider request failed.');
+  }
   for(const row of displayRows){
    if(row.id&&seen.has(row.id))continue;if(row.id)seen.add(row.id);
    if(row.role==='user'){previousPrompt=row.text;previousAttachments=row.attachments||[];}

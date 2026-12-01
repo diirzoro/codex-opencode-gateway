@@ -1159,8 +1159,13 @@ class SdkAgent {
         "aborted",Boolean(event.aborted),
         "queued",Number(this.session.pendingMessageCount)||0);
     }
-    const serialized=JSON.stringify({type:"pi."+event.type,properties:publicPiStreamEvent(event)});
-    for(const res of this.events)try{res.write("data: "+serialized+"\n\n");}catch{this.events.delete(res);}
+    if(this.events.size){
+      const properties=publicPiStreamEvent(event);
+      if(properties){
+        const line="data: "+JSON.stringify({type:"pi."+event.type,properties})+"\n\n";
+        for(const res of this.events)try{res.write(line);}catch{this.events.delete(res);}
+      }
+    }
     if((event.type==="message_end"||event.type==="turn_end")&&event.message?.role==="assistant"&&
        (event.message.stopReason==="error"||event.message.errorMessage)){
       const category=piProviderFailure(event.message);
@@ -1986,6 +1991,16 @@ function visiblePiMessageText(text){
   return index<0?"":text.slice(index+boundary.length);
 }
 function publicPiStreamEvent(event){
+  if(event.type==="message_update"){
+    // The SDK includes the growing message in every update. The browser
+    // only needs new text until message_end delivers the complete answer.
+    const part=event.assistantMessageEvent;
+    if(part?.type==="text_delta"&&typeof part.delta==="string")
+      return {assistantMessageEvent:{type:part.type,delta:part.delta}};
+    if(part?.type==="text_end"&&typeof part.content==="string")
+      return {assistantMessageEvent:{type:part.type,content:part.content}};
+    return null;
+  }
   const message=event.message;
   if(!message||!["user","assistant"].includes(message.role))return event;
   const {errorMessage,...safe}=message;

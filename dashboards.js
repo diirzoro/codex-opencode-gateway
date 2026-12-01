@@ -90,15 +90,18 @@
   function showCustomerFeedback(){
     const userId=currentUser?.id;
     if(!userId)return;
-    if(feedbackPanel?.userId===userId){
-      feedbackPanel.open();
+    const previous=feedbackPanel?.userId===userId?feedbackPanel:null;
+    if(previous&&(previous.language===lang||previous.sending())){
+      previous.open();
       return;
     }
+    const saved=previous?.draft();
     feedbackPanel?.element.remove();
     const panel=document.createElement('section');
     panel.id='customerFeedbackPanel';
     panel.className='support-panel';
     panel.tabIndex=-1;
+    panel.setAttribute('dir',lang==='ar'?'rtl':'ltr');
     panel.setAttribute('aria-labelledby','customerFeedbackTitle');
     const header=document.createElement('header');
     const mark=document.createElement('span');
@@ -124,6 +127,7 @@
     message.placeholder=tr('Tell us what happened or what we could improve…','صف المشكلة أو اقترح تحسينًا…');
     const messageLabel=textElement('label',tr('Your message','رسالتك'));
     messageLabel.append(message);
+    if(saved){category.value=saved.category;message.value=saved.message;}
     const status=textElement('p','','support-status');
     status.setAttribute('role','status');
     const submit=textElement('button',tr('Send message','إرسال الرسالة'),'button support-send');
@@ -133,8 +137,9 @@
     form.append(categoryLabel,messageLabel,footer,status);
     const setOpen=opened=>{
       panel.hidden=!opened;
-      feedbackLauncher.setAttribute('aria-expanded',String(opened));
+      for(const launcher of [feedbackLauncher,floatingFeedback])launcher.setAttribute('aria-expanded',String(opened));
       if(opened)panel.focus({preventScroll:true});
+      else if(floatingFeedback.getClientRects().length)floatingFeedback.focus();
       else if(feedbackLauncher.getClientRects().length)feedbackLauncher.focus();
     };
     close.onclick=()=>setOpen(false);
@@ -177,17 +182,24 @@
     });
     panel.append(header,form);
     document.body.append(panel);
-    feedbackPanel={userId,element:panel,open:()=>setOpen(true)};
+    feedbackPanel={userId,element:panel,language:lang,open:()=>setOpen(true),
+      sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value})};
     setOpen(true);
   }
   const feedbackLauncher=btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',showCustomerFeedback);
   feedbackLauncher.setAttribute('aria-expanded','false');
   feedbackLauncher.setAttribute('aria-controls','customerFeedbackPanel');
   q('clientNav').append(feedbackLauncher);
+  const floatingFeedback=btn('floatingCustomerFeedback','Feedback','الشكاوى والاقتراحات',
+    showCustomerFeedback,'button ghost support-launcher');
+  floatingFeedback.setAttribute('aria-expanded','false');
+  floatingFeedback.setAttribute('aria-controls','customerFeedbackPanel');
+  q('workspacePage').after(floatingFeedback);
   window.addEventListener('authentication-cleared',()=>{
     feedbackPanel?.element.remove();
     feedbackPanel=null;
     feedbackLauncher.setAttribute('aria-expanded','false');
+    floatingFeedback.setAttribute('aria-expanded','false');
   });
   Object.assign(copy.en,{adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
