@@ -1495,6 +1495,14 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-model-toolbar button:disabled,.provider-platform-controls button:disabled{
   opacity:.55;cursor:not-allowed;
 }
+.provider-platform-bulk{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding-inline-start:12px;border-inline-start:1px solid var(--line);
+}
+.provider-platform-bulk .provider-platform-select-all{
+  background:var(--soft);border-color:color-mix(in srgb,var(--primary) 40%,var(--line));
+  color:var(--primary2);font-weight:600;
+}
 .provider-free-filter,.provider-platform-choice{
   display:inline-flex;align-items:center;gap:7px;white-space:nowrap;
   font-size:12px;cursor:pointer;
@@ -1508,6 +1516,9 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-admin-customer .provider-summary-info strong{font-size:15px}
 @media(max-width:650px){
   .provider-model-toolbar>small{flex-basis:100%}
+  .provider-platform-bulk{
+    flex-basis:100%;padding:8px 0 0;border-inline-start:0;border-block-start:1px solid var(--line);
+  }
   .provider-real-option{flex-direction:row;align-items:center}
 }
 

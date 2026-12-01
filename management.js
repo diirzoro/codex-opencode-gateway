@@ -737,6 +737,20 @@
       }
       filter.oninput=repaint;priceFilter.onchange=repaint;
       bar.append(shown,selectAll,clearAll,priceLabel);
+      if(platform&&admin()&&!isCustomerAdmin&&platformChoices.size){
+        const platformBulk=node('div','','provider-platform-bulk');
+        platformBulk.setAttribute('role','group');
+        platformBulk.setAttribute('aria-label',tr('Platform model selection','اختيار نماذج المنصة'));
+        const selectPlatform=button(tr('Select all for platform','تحديد الكل للمنصة'),()=>{
+          for(const check of platformChoices.values())check.checked=true;
+        });
+        selectPlatform.classList.add('provider-platform-select-all');
+        const clearPlatform=button(tr('Deselect all for platform','إلغاء تحديد الكل للمنصة'),()=>{
+          for(const check of platformChoices.values())check.checked=false;
+        });
+        platformBulk.append(selectPlatform,clearPlatform);
+        bar.append(platformBulk);
+      }
       models.append(panelTitle,filter,bar,list);
       updateCounter();
       if(platform&&admin()&&!isCustomerAdmin){

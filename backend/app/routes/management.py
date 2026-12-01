@@ -1586,7 +1586,7 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False):
 
 class AiPlatformDefaultIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    model_ids: list[str] = Field(default_factory=list, max_length=100)
+    model_ids: list[str] = Field(default_factory=list, max_length=10000)
 
 
 class AiProviderModelSelectionIn(BaseModel):
