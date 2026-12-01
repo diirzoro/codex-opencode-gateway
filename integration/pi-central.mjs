@@ -70,7 +70,7 @@ const CATALOG_DIRECTORY="/home/tahir/pi-test";
 const CATALOG_TTL_MS=60_000;
 const modelsSnapshots=new Map();
 const commandsSnapshots=new Map();
-let nativeDiscoveryPending=null;
+const nativeDiscoveryPending=new Map();
 let nativeCommandsPending=null;
 
 const json = (res, status, value) => {
@@ -2137,14 +2137,25 @@ async function verifyNativeProviderKey(providerId,key){
     }
   }finally{providerProbeActive=false;}
 }
-async function nativeDiscovery(userId) {
+async function nativeDiscovery(userId,{refresh=false,providerId=""}={}) {
   const cached=modelsSnapshots.get(userId);
-  if(cached&&Date.now()-cached.time<CATALOG_TTL_MS)return cached;
-  if(nativeDiscoveryPending)return nativeDiscoveryPending;
+  if(!refresh&&cached&&Date.now()-cached.time<CATALOG_TTL_MS)return cached;
+  const pendingKey=refresh?"online:"+providerId:"local";
+  if(nativeDiscoveryPending.has(pendingKey))return nativeDiscoveryPending.get(pendingKey);
   // Provider and credential lookup is native Pi SDK ONLY. It never waits for
   // session, agent, extension, or prompt-template discovery.
   const pending=(async()=>{
     const runtime=await piModels();
+    if(refresh){
+      if(process.env.PI_OFFLINE!==undefined||typeof runtime.refresh!=="function")
+        throw Object.assign(new Error("Online Pi catalog refresh is unavailable"),{status:503});
+      const signal=AbortSignal.timeout(providerId?20_000:45_000);
+      const result=await runtime.refresh({
+        allowNetwork:true,signal,...(providerId?{providers:[providerId]}:{})
+      });
+      if(signal.aborted||result?.aborted||!(result?.errors instanceof Map)||result.errors.size)
+        throw Object.assign(new Error("Online Pi catalog refresh did not complete"),{status:503});
+    }
     const models=runtime.getModels();
     const trustedRuntime=await providerProbeRuntime();
     const providers=runtime.getProviders().map(provider=>({
@@ -2163,8 +2174,8 @@ async function nativeDiscovery(userId) {
     modelsSnapshots.set(userId,value);
     return value;
   })();
-  nativeDiscoveryPending=pending;
-  try{return await pending;}finally{if(nativeDiscoveryPending===pending)nativeDiscoveryPending=null;}
+  nativeDiscoveryPending.set(pendingKey,pending);
+  try{return await pending;}finally{nativeDiscoveryPending.delete(pendingKey);}
 }
 async function nativeCommandDiscovery(userId){
   const cached=commandsSnapshots.get(userId);
@@ -2297,13 +2308,16 @@ const server=http.createServer(async(req,res)=>{
     }
     if(s.catalog){
       if(pathname==="/provider"&&req.method==="GET") {
-        const native=await nativeDiscovery(s.userId);
         // The same /provider endpoint supports compact catalog reads.
         // No extra HTTP route or additional model-registry service.
         const mode=query.get("models");
         const view=["connected","provider","free"].includes(mode)?mode:"full";
         const selected=["provider","free"].includes(view)?(query.get("providerID")||""):"";
-        return json(res,200,providerCatalog(native.models,native.providers,view,selected));
+        const refresh=query.get("refresh")==="1";
+        const native=await nativeDiscovery(s.userId,{refresh,providerId:selected});
+        const catalog=providerCatalog(native.models,native.providers,view,selected);
+        if(refresh)catalog.catalog_source="pi-online";
+        return json(res,200,catalog);
       }
       // Discover installed Pi extensions, skills and prompts for all signed-in
       // accounts through Pi itself; no second registry or Python proxy.

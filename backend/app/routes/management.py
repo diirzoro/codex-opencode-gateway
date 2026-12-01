@@ -1338,6 +1338,22 @@ def ai_my_connection_models(provider_id: str, user: User = Depends(require_user)
     return _ai_models_for_connection(db, record, provider_id)
 
 
+@router.post("/opencode/connections/{provider_id}/models/refresh")
+def ai_refresh_connection_models(provider_id: str, user: User = Depends(require_user),
+                                 db: Session = Depends(get_db)):
+    _ai_schema(db)
+    record = db.scalar(select(AiUserConnection).where(
+        AiUserConnection.user_id == user.id,
+        AiUserConnection.provider_id == provider_id,
+        AiUserConnection.auth_status == "verified"))
+    if record is None and not (
+        user.role in {"admin", "owner"} and provider_id in _ai_active_platform_defaults(db)
+    ):
+        raise HTTPException(404, "Verified connection not found")
+    count = _ai_refresh_selected_provider(db, provider_id, online=True)
+    return {"provider_id": provider_id, "count": count}
+
+
 @router.post("/opencode/connections/{provider_id}/models")
 def ai_set_connection_model(provider_id: str, data: AiModelPreference,
                             user: User = Depends(require_user),
@@ -1403,7 +1419,7 @@ def ai_admin_customer_models_bulk(customer_id: uuid.UUID, provider_id: str,
                                         data.model_ids, data.enabled)
 
 
-def _ai_refresh_selected_provider(db, provider_id):
+def _ai_refresh_selected_provider(db, provider_id, *, online=False):
     """Explicit admin/customer connection setup ONLY; never a chat-time call.
 
     Reads one Pi provider's metadata over the existing local UNIX socket and
@@ -1422,12 +1438,15 @@ def _ai_refresh_selected_provider(db, provider_id):
             timeout=30, trust_env=False) as client:
             response = client.get("http://pi/provider", params={
                 "directory": os.getenv("PI_CATALOG_DIRECTORY", "/home/tahir/pi-test"),
-                "models": "provider", "providerID": provider_id
+                "models": "provider", "providerID": provider_id,
+                **({"refresh": "1"} if online else {})
             }, headers=headers)
             response.raise_for_status()
             document = response.json()
     except (_ai_httpx.HTTPError, ValueError, OSError) as exc:
         raise HTTPException(503, "Pi model metadata is temporarily unavailable") from None
+    if online and document.get("catalog_source") != "pi-online":
+        raise HTTPException(503, "Pi did not confirm an online catalog refresh")
     item = next((p for p in document.get("all", []) if
                  isinstance(p, dict) and p.get("id") == provider_id), None)
     if item is None or not isinstance(item.get("models"), dict):
@@ -1488,7 +1507,7 @@ def _ai_catalog_models(db, provider_id, *, refresh=False):
     if provider_id not in ids:
         raise HTTPException(404, "Provider not found in installed Pi catalog")
     if refresh:
-        _ai_refresh_selected_provider(db, provider_id)
+        _ai_refresh_selected_provider(db, provider_id, online=True)
     models = list(db.scalars(select(AiProviderModel).where(
         AiProviderModel.provider_id == provider_id,
         AiProviderModel.active.is_(True)).order_by(
@@ -1620,7 +1639,7 @@ def ai_platform_refresh_provider(provider_id: str, _: User = Depends(require_adm
     if not provider_id or len(provider_id) > 120 or not provider_id.replace("-", "").replace("_", "").replace(".", "").isalnum():
         raise HTTPException(422, "Invalid provider")
     return {"provider_id": provider_id,
-            "models": _ai_refresh_selected_provider(db, provider_id)}
+            "models": _ai_refresh_selected_provider(db, provider_id, online=True)}
 
 
 @router.put("/admin/ai-defaults/{provider_id}")
@@ -1728,6 +1747,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
                             isinstance(registry.get("auth_methods"), dict) and
                             isinstance(registry.get("api_key_probe_ids"), list) and
                             registry.get("api_key_probe_revision") == 2 and
+                            registry.get("catalog_source") == "pi-online" and
                             now() - aware(datetime.fromisoformat(last.replace("Z", "+00:00"))) < timedelta(days=_AI_REFRESH_DAYS)):
                         return True
                 except (ValueError, OverflowError):
@@ -1744,9 +1764,11 @@ def _ai_catalog_refresh_if_due(*, force=False):
                                   timeout=60, trust_env=False) as client:
                 result = client.get("http://pi/provider", params={
                     "directory": os.getenv("PI_CATALOG_DIRECTORY", "/home/tahir/pi-test"),
-                    "models": "full"}, headers=headers)
+                    "models": "full", "refresh": "1"}, headers=headers)
                 result.raise_for_status()
                 payload = result.json()
+            if payload.get("catalog_source") != "pi-online":
+                raise ValueError("Pi did not confirm an online catalog refresh")
             all_rows = payload.get("all")
             if not isinstance(all_rows, list) or not all_rows:
                 raise ValueError("Pi returned an empty provider catalog")
@@ -1839,6 +1861,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
                 raise ValueError("Invalid existing Gateway provider policy")
             rules["pi_registry"] = {"synced_at": stamped.isoformat(),
                                     "model_scope": "full",
+                                    "catalog_source": "pi-online",
                                     "provider_ids": sorted(valid),
                                     "auth_methods": auth_methods,
                                     "api_key_probe_ids": sorted(api_key_probe_ids),

@@ -576,7 +576,7 @@
     // One model panel for my own connection AND the administrator's customer
     // oversight. The server uses the same encrypted preference mutation for
     // both, but scopes each route to the authorized account.
-    async function renderModelPanel(p,models,countLabel,customerId=''){
+    async function renderModelPanel(p,models,countLabel,customerId='',pendingPlatform=new Map()){
       const isCustomerAdmin=Boolean(customerId);
       if(!p.personal_connected&&!isCustomerAdmin){
         models.replaceChildren();
@@ -723,7 +723,9 @@
         if(platform&&admin()&&!isCustomerAdmin&&m.platform_selectable===true){
           const adminLabel=node('label','','provider-platform-choice');
           const platformCheck=node('input');platformCheck.type='checkbox';
-          platformCheck.checked=m.platform_locked===true;
+          platformCheck.defaultChecked=m.platform_locked===true;
+          platformCheck.dataset.platformModel=m.id;
+          if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
           adminLabel.append(platformCheck,node('span',tr('Platform','للمنصة')));
           row.append(adminLabel);platformChoices.set(m.id,platformCheck);
         }
@@ -811,6 +813,32 @@
         }
         content.append(actions);
         const models=node('div','','provider-connected-models');
+        if(p.personal_connected||(p.platform&&platform&&admin())){
+          const status=node('small','','provider-picker-help');
+          status.setAttribute('role','status');
+          const refreshModels=button(tr('Refresh models','تحديث النماذج'),async()=>{
+            if(details.dataset.modelsLoaded==='loading')return;
+            refreshModels.disabled=true;
+            status.textContent=tr('Refreshing this provider from Pi…','جارٍ تحديث هذا المزوّد من Pi…');
+            const pendingPlatform=new Map([...models.querySelectorAll('[data-platform-model]')]
+              .filter(check=>check.checked!==check.defaultChecked)
+              .map(check=>[check.dataset.platformModel,check.checked]));
+            try{
+              const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});
+              window.nativeDirectTest?.forget({keepSession:true});
+              invalidateOwnedWorkspaceProviders();
+              if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
+              if(!alive()||!details.isConnected)return;
+              await renderModelPanel(p,models,countLabel,'',pendingPlatform);
+              if(!p.personal_connected)countLabel.textContent=result.count+' '+tr('catalog models','نموذج في الفهرس');
+              details.dataset.modelsLoaded='yes';
+              status.textContent=tr('Pi catalog refreshed: ','تم تحديث فهرس Pi: ')+result.count;
+            }catch(error){
+              status.textContent=tr('Could not refresh models. ','تعذّر تحديث النماذج. ')+(error.message||String(error));
+            }finally{refreshModels.disabled=false;}
+          });
+          actions.append(refreshModels,status);
+        }
         content.append(models);
         details.append(summary,content);connectedBox.append(details);
         const updateExpandLabel=()=>{
