@@ -41,7 +41,7 @@ def smtp_settings(db=None):
     if db is not None:
         from . import admin_email_config
         saved=admin_email_config.read(db)
-        if saved:return saved
+        if saved and saved.keys() != {"feedback_recipient"}:return saved
     return {'smtp_host':os.getenv('SMTP_HOST',''),'smtp_from':os.getenv('SMTP_FROM',''),
             'smtp_username':os.getenv('SMTP_USERNAME',''),'smtp_password':os.getenv('SMTP_PASSWORD',''),
             'smtp_port':int(os.getenv('SMTP_PORT','587'))}

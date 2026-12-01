@@ -86,6 +86,65 @@
   q('clientNav').querySelector('[data-client-view=dashboard]')?.remove();
   q('clientNav').querySelector('[data-client-view=ai]')?.remove();q('clientNav').querySelector('[data-client-view=github]')?.remove();
   q('clientNav').append(navButton('clientConnections','connectionsSettings','#icon-settings','connectionsPage'));
+  function showCustomerFeedback(){
+    const userId=currentUser?.id;
+    if(!userId)return;
+    const dialog=document.createElement('dialog');
+    dialog.className='manage-card';
+    const heading=title('Complaints and suggestions','الشكاوى والاقتراحات');
+    const form=document.createElement('form');
+    const category=document.createElement('select');
+    category.add(new Option(tr('Complaint','شكوى'),'complaint'));
+    category.add(new Option(tr('Suggestion','اقتراح'),'suggestion'));
+    const categoryLabel=textElement('label',tr('Message type','نوع الرسالة'),'field');
+    categoryLabel.append(category);
+    const message=document.createElement('textarea');
+    message.required=true;message.minLength=10;message.maxLength=4000;message.rows=6;
+    const messageLabel=textElement('label',tr('Your message','رسالتك'),'field');
+    messageLabel.append(message);
+    const status=textElement('p');status.setAttribute('role','status');
+    const submit=textElement('button',tr('Send to administration','إرسال إلى الإدارة'),'button');
+    submit.type='submit';
+    const close=btn('closeCustomerFeedback','Close','إغلاق',()=>dialog.close());
+    form.append(categoryLabel,messageLabel,submit,close,status);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(submit.disabled||currentUser?.id!==userId)return;
+      if(message.value.trim().length<10){
+        status.textContent=tr('Write at least 10 characters.','اكتب عشرة أحرف على الأقل.');
+        return;
+      }
+      submit.disabled=true;
+      try{
+        const result=await api('/api/support/feedback',{method:'POST',body:JSON.stringify({
+          category:category.value,message:message.value.trim()
+        })});
+        if(!dialog.open||currentUser?.id!==userId)return;
+        if(!result.accepted)throw Error('Submission unconfirmed');
+        form.replaceChildren(close,status);
+        status.textContent=tr('Your message was accepted for email delivery.','قُبلت رسالتك للإرسال إلى بريد الإدارة.');
+        close.focus();
+      }catch(error){
+        if(!dialog.open||currentUser?.id!==userId)return;
+        status.textContent=error.status===429?
+          tr('You have sent several messages. Try again in ten minutes.','أرسلت عدة رسائل. حاول بعد عشر دقائق.'):
+          tr('Email delivery could not be confirmed. Your message is still here.','تعذّر تأكيد إرسال البريد. نص رسالتك ما زال هنا.');
+      }finally{submit.disabled=false;}
+    };
+    dialog.append(heading,textElement('p',tr(
+      'Your account email will be included so the team can reply.',
+      'سيُرفق بريد حسابك حتى يتمكن الفريق من الرد عليك.')),form);
+    document.body.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    dialog.showModal();
+  }
+  q('clientNav').append(btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',showCustomerFeedback));
+  Object.assign(copy.en,{adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
+    adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
+    feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
+  Object.assign(copy.ar,{adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
+    adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
+    feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
   const oldClientView=window.openClientView;
   window.openClientView=name=>['ai','github'].includes(name)?openConnections(name==='ai'?'providers':'github'):oldClientView(name);
   q('clientNav').querySelectorAll('[data-client-view]').forEach(button=>button.onclick=()=>window.openClientView(button.dataset.clientView));
@@ -145,10 +204,41 @@
     if(!rows.length)host.append(textElement('p',tr('No saved provider keys yet.','لا توجد مفاتيح مزوّد محفوظة بعد.'),'saved-keys-empty'));
   }
 
+  async function loadFeedbackRecipient(owner){
+    const form=q('feedbackRecipientForm'),field=q('feedbackRecipient');
+    const button=q('feedbackRecipientSave'),status=q('feedbackRecipientStatus');
+    const endpoint='/api/admin/service-integrations/feedback-recipient';
+    const isOwner=()=>admin()&&currentUser?.id===owner;
+    field.value='';status.textContent='';button.disabled=true;
+    try{
+      const result=await api(endpoint);
+      if(!isOwner())return;
+      field.value=result.email||'';
+      button.disabled=false;
+    }catch{
+      if(isOwner())status.textContent=tr('Could not load the recipient.','تعذّر تحميل بريد الاستقبال.');
+      return;
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!isOwner()||button.disabled)return;
+      button.disabled=true;
+      try{
+        const result=await api(endpoint,{method:'PUT',body:JSON.stringify({email:field.value.trim()})});
+        if(!isOwner())return;
+        field.value=result.email;
+        status.textContent=tr('Recipient saved.','حُفظ بريد الاستقبال.');
+      }catch{
+        if(isOwner())status.textContent=tr('Could not save the recipient.','تعذّر حفظ بريد الاستقبال.');
+      }finally{if(isOwner())button.disabled=false;}
+    };
+  }
+
   async function loadServiceCenter(){
     if(!admin())return;
     const notice=q('adminServiceNotice');if(!notice)return;
     const owner=currentUser.id;
+    void loadFeedbackRecipient(owner);
     if(serviceOwner!==owner){
       serviceOwner=owner;
       for(const id of ['adminInboxMessages','adminMailReader'])q(id)?.replaceChildren();

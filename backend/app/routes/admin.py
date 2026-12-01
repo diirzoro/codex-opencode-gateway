@@ -358,15 +358,21 @@ def admin_projects(_: User = Depends(require_admin), db: Session = Depends(get_d
     workspaces = list(db.scalars(select(Workspace)))
     session_counts = dict(db.execute(select(WorkspaceSession.workspace_id, func.count()).group_by(WorkspaceSession.workspace_id)).all())
     ws_by_project = {}
+    last_activity = {}
     for workspace in workspaces:
         ws_by_project.setdefault(workspace.project_id, []).append(workspace.id)
+        if workspace.last_activity_at:
+            previous = last_activity.get(workspace.project_id)
+            if previous is None or workspace.last_activity_at > previous:
+                last_activity[workspace.project_id] = workspace.last_activity_at
     output = []
     for project in db.scalars(select(Project).order_by(Project.created_at.desc())):
         owner = owners.get(project.user_id)
         ws_ids = ws_by_project.get(project.id, [])
         output.append({"id": str(project.id), "owner": owner.username if owner else None, "owner_email": owner.email if owner else None,
                        "name": project.name, "source_type": project.source_type, "repository": project.repository, "template": project.template,
-                       "workspaces": len(ws_ids), "sessions": sum(session_counts.get(w, 0) for w in ws_ids), "archived": project.archived_at is not None, "created_at": project.created_at})
+                       "workspaces": len(ws_ids), "sessions": sum(session_counts.get(w, 0) for w in ws_ids), "archived": project.archived_at is not None, "created_at": project.created_at,
+                       "last_activity_at": last_activity.get(project.id)})
     return output
 
 @router.get("/workspaces")
@@ -1047,6 +1053,27 @@ def _saved_provider_keys(saved, mail):
         })
     return keys
 
+class SupportRecipient(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+
+@router.get("/service-integrations/feedback-recipient")
+def feedback_recipient(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config
+    return {"email": (admin_email_config.read(db) or {}).get("feedback_recipient")}
+
+
+@router.put("/service-integrations/feedback-recipient")
+def save_feedback_recipient(data: SupportRecipient, actor: User = Depends(require_admin),
+                            db: Session = Depends(get_db)):
+    from ..services import admin_email_config
+    existing = admin_email_config.read(db) or {}
+    existing["feedback_recipient"] = str(data.email)
+    admin_email_config.save(db, actor.id, existing)
+    return {"email": existing["feedback_recipient"]}
+
+
 @router.put("/service-integrations/email")
 def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import admin_email_config, email_delivery
@@ -1054,7 +1081,7 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     accounts=dict(existing.get('provider_accounts') or {})
     old_provider=existing.get('provider','resend')
     if old_provider in email_delivery.PROVIDERS:
-        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key')}
+        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key','feedback_recipient')}
     selected=accounts.get(data.provider,{})
     sender=data.smtp_from or selected.get('smtp_from') or email_delivery.DEFAULT_SENDER
     if not sender.endswith("@opencode-gateway.codes") or any(c in sender for c in "\r\n<> ,"):
@@ -1075,6 +1102,7 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     accounts[data.provider]=dict(cfg)
     cfg['provider_accounts']=accounts
     # Read credentials belong to Resend, independent of the active sender.
+    if existing.get('feedback_recipient'):cfg['feedback_recipient']=existing['feedback_recipient']
     if existing.get('inbox_api_key'):cfg['inbox_api_key']=existing['inbox_api_key']
     elif data.provider=='resend' and data.api_key:cfg['inbox_api_key']=data.api_key
     admin_email_config.save(db,actor.id,cfg)
@@ -1105,10 +1133,12 @@ def delete_provider_key(provider: str, actor: User = Depends(require_admin), db:
                         'resend')
         # Rebuild a flattened top-level config so smtp_settings/ready stay correct.
         inbox=existing.get('inbox_api_key')
+        recipient=existing.get('feedback_recipient')
         existing={'provider':new_active}
         if new_active in accounts:
             existing.update(accounts[new_active])
         if inbox:existing['inbox_api_key']=inbox
+        if recipient:existing['feedback_recipient']=recipient
     existing['provider_accounts']=accounts
     admin_email_config.save(db,actor.id,existing)
     return {'deleted':True,'provider':provider}

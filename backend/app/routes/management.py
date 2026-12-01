@@ -1,6 +1,7 @@
 import json, secrets, uuid
 from urllib.parse import urlsplit
 import ipaddress
+from typing import Literal
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
@@ -22,6 +23,47 @@ router=APIRouter(prefix='/api',tags=['account management'])
 def now(): return datetime.now(timezone.utc)
 def aware(date): return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 def audit(db,user,action,subject=None): db.add(AccountAudit(actor_id=user.id if user else None,subject_id=subject or (user.id if user else None),action=action))
+
+class CustomerFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    category: Literal["complaint", "suggestion"]
+    message: str = Field(min_length=10, max_length=4000)
+
+
+@router.post("/support/feedback")
+def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_user),
+                           db: Session = Depends(get_db)):
+    from email.message import EmailMessage
+    from ..services import admin_email_config, email_delivery, email_verification
+
+    recipient = (admin_email_config.read(db) or {}).get("feedback_recipient")
+    config = email_verification.smtp_settings(db)
+    if not recipient or not email_delivery.ready(config):
+        raise HTTPException(503, "Customer feedback email is temporarily unavailable")
+    # Serialize submissions per customer and record the attempt before contacting
+    # the provider. A timeout may occur after acceptance, so never auto-retry.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    action = "support.feedback_attempt"
+    cutoff = now() - timedelta(minutes=10)
+    if db.scalar(select(func.count()).select_from(AccountAudit).where(
+            AccountAudit.subject_id == user.id, AccountAudit.action == action,
+            AccountAudit.created_at >= cutoff)) >= 3:
+        raise HTTPException(429, "Too many messages. Please try again in ten minutes")
+    audit(db, user, action)
+    db.commit()
+
+    message = EmailMessage()
+    message["From"] = config["smtp_from"]
+    message["To"] = recipient
+    message["Subject"] = "OpenCode Gateway · Customer " + data.category
+    message.set_content(f"Customer email: {user.email}\n\n{data.message}")
+    try:
+        email_delivery.send(config, message)
+    except HTTPException:
+        raise HTTPException(502, "Feedback delivery could not be confirmed") from None
+    return {"accepted": True}
+
+
 def revoke(db,user):
     db.execute(update(AuthSession).where(AuthSession.user_id==user.id,AuthSession.revoked_at.is_(None)).values(revoked_at=now()))
     # Revoke Pi only after the database commit: the timestamp then rejects

@@ -378,8 +378,29 @@ window.renderGithubConfirmation=function(root,status,refresh){
   }
 
   async function loadAdminProjects() {
-    var list = await api('/api/admin/projects'); var body = document.getElementById('adminProjectsBody'); body.replaceChildren();
-    list.forEach(function (p) { var row = document.createElement('tr'); adminCells(row, [p.owner, p.name, p.source_type, p.repository || '—', p.workspaces, p.sessions, p.archived ? 'yes' : 'no', p.created_at ? new Date(p.created_at).toLocaleDateString('en-GB') : '—']); body.append(row); });
+    const data=await api('/api/admin/projects');
+    if(!['admin','owner'].includes(currentUser?.role))return;
+    const body=document.getElementById('adminProjectsBody');
+    const projects=data.filter(project=>!project.archived);
+    const counts=projects.reduce((totals,project)=>{
+      totals.set(project.source_type,(totals.get(project.source_type)||0)+1);
+      return totals;
+    },new Map());
+    const labels={github:'GitHub',blank:tr('Local','محلي'),template:tr('Template','قالب')};
+    const usage=[...counts].sort((a,b)=>b[1]-a[1]).map(([type,count])=>
+      (labels[type]||type)+' '+count).join(' · ');
+    document.getElementById('adminProjectCounts').textContent=usage?
+      tr('Active projects by source','المشاريع غير المؤرشفة حسب المصدر')+' · '+usage:
+      tr('No active projects.','لا توجد مشاريع غير مؤرشفة.');
+    body.replaceChildren();
+    data.sort((a,b)=>Date.parse(b.last_activity_at||b.created_at)-Date.parse(a.last_activity_at||a.created_at));
+    for(const project of data){
+      const row=document.createElement('tr');
+      adminCells(row,[project.owner,project.name+(project.archived?' · '+tr('Archived','مؤرشف'):''),
+        labels[project.source_type]||project.source_type,project.workspaces,project.sessions,
+        project.last_activity_at?new Date(project.last_activity_at).toLocaleString(lang):'—']);
+      body.append(row);
+    }
   }
   async function loadAdminWorkspaces() {
     var list = await api('/api/admin/workspaces'); var body = document.getElementById('adminWorkspacesBody'); body.replaceChildren();
