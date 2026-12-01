@@ -172,6 +172,9 @@
         status.dataset.state='error';
         status.textContent=error.status===429?
           tr('Please try again in ten minutes.','حاول مرة أخرى بعد عشر دقائق.'):
+          error.status===503?
+          tr('Support email is temporarily unavailable. Your draft is still here.',
+            'بريد الدعم غير متاح حاليًا. مسوّدة رسالتك محفوظة هنا.'):
           tr('We couldn’t confirm sending. Your draft is still here.','تعذّر تأكيد الإرسال. مسوّدة رسالتك محفوظة هنا.');
       }finally{submit.disabled=message.readOnly=category.disabled=false;}
     };
@@ -190,7 +193,7 @@
   feedbackLauncher.setAttribute('aria-expanded','false');
   feedbackLauncher.setAttribute('aria-controls','customerFeedbackPanel');
   q('clientNav').append(feedbackLauncher);
-  const floatingFeedback=btn('floatingCustomerFeedback','Feedback','الشكاوى والاقتراحات',
+  const floatingFeedback=btn('floatingCustomerFeedback','Complaints & suggestions','الشكاوى والاقتراحات',
     showCustomerFeedback,'button ghost support-launcher');
   floatingFeedback.setAttribute('aria-expanded','false');
   floatingFeedback.setAttribute('aria-controls','customerFeedbackPanel');
@@ -271,11 +274,19 @@
     const button=q('feedbackRecipientSave'),status=q('feedbackRecipientStatus');
     const endpoint='/api/admin/service-integrations/feedback-recipient';
     const isOwner=()=>admin()&&currentUser?.id===owner;
+    const describe=result=>!result.email?
+      tr('Add the inbox that should receive customer messages.','أضف البريد الذي تريد استقبال رسائل العملاء عليه.'):
+      result.sender_configured?
+      tr('Recipient and sender configured. Send a test message to confirm receipt.',
+        'بريد الاستقبال ومزوّد الإرسال مهيّآن. أرسل رسالة تجريبية لتأكيد وصولها.'):
+      tr('Recipient saved. Configure an email provider to receive messages.',
+        'بريد الاستقبال محفوظ. اضبط مزوّد إرسال البريد لتصلك الرسائل.');
     field.value='';status.textContent='';button.disabled=true;
     try{
       const result=await api(endpoint);
       if(!isOwner())return;
       field.value=result.email||'';
+      status.textContent=describe(result);
       button.disabled=false;
     }catch{
       if(isOwner())status.textContent=tr('Could not load the recipient.','تعذّر تحميل بريد الاستقبال.');
@@ -289,7 +300,7 @@
         const result=await api(endpoint,{method:'PUT',body:JSON.stringify({email:field.value.trim()})});
         if(!isOwner())return;
         field.value=result.email;
-        status.textContent=tr('Recipient saved.','حُفظ بريد الاستقبال.');
+        status.textContent=describe(result);
       }catch{
         if(isOwner())status.textContent=tr('Could not save the recipient.','تعذّر حفظ بريد الاستقبال.');
       }finally{if(isOwner())button.disabled=false;}

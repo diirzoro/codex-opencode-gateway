@@ -1060,8 +1060,11 @@ class SupportRecipient(BaseModel):
 
 @router.get("/service-integrations/feedback-recipient")
 def feedback_recipient(_: User = Depends(require_admin), db: Session = Depends(get_db)):
-    from ..services import admin_email_config
-    return {"email": (admin_email_config.read(db) or {}).get("feedback_recipient")}
+    from ..services import admin_email_config, email_delivery, email_verification
+    return {
+        "email": (admin_email_config.read(db) or {}).get("feedback_recipient"),
+        "sender_configured": email_delivery.ready(email_verification.smtp_settings(db)),
+    }
 
 
 @router.put("/service-integrations/feedback-recipient")
@@ -1071,7 +1074,7 @@ def save_feedback_recipient(data: SupportRecipient, actor: User = Depends(requir
     existing = admin_email_config.read(db) or {}
     existing["feedback_recipient"] = str(data.email)
     admin_email_config.save(db, actor.id, existing)
-    return {"email": existing["feedback_recipient"]}
+    return feedback_recipient(actor, db)
 
 
 @router.put("/service-integrations/email")
