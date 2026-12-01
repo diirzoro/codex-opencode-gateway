@@ -166,7 +166,8 @@
         if(!result.accepted)throw Error('Submission unconfirmed');
         message.value='';
         status.dataset.state='success';
-        status.textContent=tr('Your message was accepted for delivery.','قُبلت رسالتك للإرسال إلى فريق الدعم.');
+        status.textContent=tr('We received your message and will get back to you as soon as possible.',
+          'تم استلام رسالتك. سنرد عليك في أقرب وقت ممكن.');
       }catch(error){
         if(currentUser?.id!==userId||!panel.isConnected)return;
         status.dataset.state='error';
