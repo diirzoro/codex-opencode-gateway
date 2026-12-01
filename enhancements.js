@@ -378,9 +378,21 @@ window.renderGithubConfirmation=function(root,status,refresh){
   }
 
   async function loadAdminProjects() {
-    const data=await api('/api/admin/projects');
-    if(!['admin','owner'].includes(currentUser?.role))return;
+    const accountId=currentUser?.id;
     const body=document.getElementById('adminProjectsBody');
+    const status=document.getElementById('adminProjectCounts');
+    const canRender=()=>currentUser?.id===accountId&&['admin','owner'].includes(currentUser?.role);
+    body.replaceChildren();
+    status.textContent=tr('Loading customer projects…','جارٍ تحميل مشاريع العملاء…');
+    let data;
+    try{
+      data=await api('/api/admin/projects');
+    }catch{
+      if(canRender())status.textContent=tr('Could not load customer projects. Click Customer projects to retry.',
+        'تعذّر تحميل مشاريع العملاء. اضغط «مشاريع العملاء» للمحاولة مجددًا.');
+      return;
+    }
+    if(!canRender())return;
     const projects=data.filter(project=>!project.archived);
     const counts=projects.reduce((totals,project)=>{
       totals.set(project.source_type,(totals.get(project.source_type)||0)+1);
@@ -389,10 +401,10 @@ window.renderGithubConfirmation=function(root,status,refresh){
     const labels={github:'GitHub',blank:tr('Local','محلي'),template:tr('Template','قالب')};
     const usage=[...counts].sort((a,b)=>b[1]-a[1]).map(([type,count])=>
       (labels[type]||type)+' '+count).join(' · ');
-    document.getElementById('adminProjectCounts').textContent=usage?
+    status.textContent=usage?
       tr('Active projects by source','المشاريع غير المؤرشفة حسب المصدر')+' · '+usage:
-      tr('No active projects.','لا توجد مشاريع غير مؤرشفة.');
-    body.replaceChildren();
+      data.length?tr('No active projects.','لا توجد مشاريع غير مؤرشفة.'):
+        tr('There are no customer projects yet.','لا توجد مشاريع عملاء حتى الآن.');
     data.sort((a,b)=>Date.parse(b.last_activity_at||b.created_at)-Date.parse(a.last_activity_at||a.created_at));
     for(const project of data){
       const row=document.createElement('tr');
@@ -616,7 +628,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   var ADMIN_LOADERS = { overview: loadAdminOverview, projects: loadAdminProjects, workspaces: loadAdminWorkspaces, users: loadAdminUsersData, plans: gridPlans, billing: loadAdminBilling, reports: loadAdminReports, audit: async function () {}, health: loadAdminHealth, policy: loadAdminPolicy, github: loadAdminGithubAdmin, email: async function(){ if(window.gatewayLoadServiceCenter) await window.gatewayLoadServiceCenter(); }, trial: loadAdminTrial, settings: async function () {}, security: async function () {}, account: loadAdminAccount };
 
   function setAdminView(name) {
-    if (!['overview','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account'].includes(name)) name='overview';
+    if (!['overview','projects','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account'].includes(name)) name='overview';
     adminView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-admin-panel:'+currentUser.id,name);}catch{}
     document.querySelectorAll('#adminNav [data-admin-view]').forEach(function (b) { b.classList.toggle('active', b.dataset.adminView === name); });
