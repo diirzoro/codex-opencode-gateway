@@ -2181,6 +2181,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             ' · '+tr('Output','إخراج')+' ≈ '+entry.minOutput+'–'+entry.output);
           description.style.display='block';
           radio.onchange=()=>{option=entry;proceed.disabled=stalePlan;};
+          if(mode==='analysis'&&entry.model.id===p.default_model&&
+             entry.amount===0&&entry.model.platform_locked===true){
+            radio.checked=true;
+            radio.onchange();
+          }
           label.append(radio,title,description);cards.append(label);
         }
         if(results.length>150)cards.append(textElement('small',tr(
@@ -2393,7 +2398,17 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(browseGroup.children.length)q('providerSelect').append(browseGroup);
     if(preferredProvider)chosenProvider=preferredProvider;
     if(!providers.some(p=>p.id===chosenProvider)){chosenProvider='';chosenModel='';}
-    if(!chosenProvider){const configured=snapshot.config?.model;const configuredProvider=providers.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));const connected=providers.filter(p=>p.connected&&p.allowed!==false);chosenProvider=configuredProvider?.id||connected[0]?.id||providers[0]?.id||'';if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);}
+    if(!chosenProvider){
+      const configured=snapshot.config?.model;
+      const connected=providers.filter(p=>p.connected&&p.allowed!==false);
+      const configuredProvider=connected.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));
+      const freeProviders=connected.filter(p=>p.default_model&&
+        p.models?.some(m=>m.id===p.default_model&&m.allowed!==false&&
+          !hidden.has(modelVisibilityId(p.id,m.id))));
+      const freeProvider=freeProviders.find(p=>p.id===snapshot.free_default_provider)||freeProviders[0];
+      chosenProvider=configuredProvider?.id||freeProvider?.id||connected[0]?.id||providers[0]?.id||'';
+      if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);
+    }
     if(providers.some(p=>p.id===chosenProvider))q('providerSelect').value=chosenProvider;
     q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel='';models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;renderNativeVariants();saveNativeSelection();updateSend();};models();
   }
@@ -2442,7 +2457,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         q('modelSelect').add(option);
       }
       const preferred=chosenModel||selected?.default_model||'';
-      q('modelSelect').value=rows.some(m=>m.id===preferred&&m.allowed!==false)?preferred:(window.nativeSession?.active()?rows.find(m=>m.allowed!==false)?.id||'':'');
+      q('modelSelect').value=rows.some(m=>m.id===preferred&&m.allowed!==false)?preferred:'';
     };
     render(selected&&workspaceId?window.workspaceRuntime.peekModels(workspaceId,selected.id)?.models||[]:[]);updateSend();
     if(!runtimeReady||!selected||selected.allowed===false)return;

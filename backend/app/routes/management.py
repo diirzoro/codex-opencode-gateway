@@ -872,6 +872,33 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
     return result
 
 
+def _ai_free_platform_defaults(rows):
+    """Suggest only published, explicitly free model IDs with zero catalog prices."""
+    defaults = {}
+    for provider in rows:
+        provider_id = provider["id"]
+        if provider_id not in {"opencode", "openrouter"} or not (
+                provider.get("platform") and provider.get("allowed")):
+            continue
+        free_models = []
+        for model_id, model in provider.get("models", {}).items():
+            explicitly_free = (model_id.endswith(":free") if provider_id == "openrouter"
+                               else model_id.endswith("-free") or model_id == "big-pickle")
+            cost = model.get("cost")
+            if not (explicitly_free and model.get("platform_locked") is True
+                    and model.get("enabled") is True and isinstance(cost, dict)):
+                continue
+            if all(type(cost.get(field)) in (int, float) and cost[field] == 0
+                   for field in ("input", "output")) and all(
+                       type(cost[field]) in (int, float) and cost[field] == 0
+                       for field in ("cacheRead", "cacheWrite") if field in cost):
+                free_models.append(model_id)
+        if free_models:
+            preferred = "deepseek-v4.1-flash-free"
+            defaults[provider_id] = preferred if preferred in free_models else min(free_models)
+    return defaults
+
+
 @router.get("/opencode/catalog/providers")
 def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     include_connected_models: bool = False,
@@ -899,8 +926,11 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
                              provider_id=provider_id, connected_only=connected_only)
     # Do not advertise a hardcoded global provider list as Pi's inventory.
     # Native suggestions are fetched only with explicit pi_supported=true.
+    defaults = _ai_free_platform_defaults(rows)
     return {"all": rows, "connected": [p["id"] for p in rows if p["connected"]],
-            "default": {}, "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
+            "default": defaults, "free_default_provider": "opencode" if "opencode" in defaults
+            else next(iter(defaults), None),
+            "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
             "stale_after_days": _AI_STALE_DAYS,
             "budget_modes": _ai_policy(db)["budget_modes"]}
 

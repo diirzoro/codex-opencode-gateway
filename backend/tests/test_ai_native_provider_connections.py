@@ -406,3 +406,32 @@ def test_public_directory_does_not_grant_connection_permissions(monkeypatch):
     assert results["qwen"] == trusted
     assert results["example-ai"]["api_key_supported"] is False
     assert results["example-ai"]["oauth_link_available"] is False
+
+
+def test_free_defaults_use_only_published_zero_cost_model_variants():
+    def model(input=0, output=0, *, shared=True, enabled=True, **cost):
+        return {"cost": {"input": input, "output": output, **cost},
+                "platform_locked": shared, "enabled": enabled}
+
+    providers = [
+        {"id": "opencode", "platform": True, "allowed": True, "models": {
+            "beam-free": model(),
+            "deepseek-v4.1-flash-free": model(),
+            "a-paid-free": model(output=1),
+            "a-cached-free": model(cacheWrite=1),
+            "a-personal-free": model(shared=False),
+        }},
+        {"id": "openrouter", "platform": True, "allowed": True, "models": {
+            "a-model": model(),
+            "a-disabled:free": model(enabled=False),
+            "available:free": model(),
+        }},
+        {"id": "google", "platform": True, "allowed": True, "models": {
+            "flash": model(),
+        }},
+    ]
+    assert management._ai_free_platform_defaults(providers) == {
+        "opencode": "deepseek-v4.1-flash-free", "openrouter": "available:free",
+    }
+    providers[0]["models"]["deepseek-v4.1-flash-free"]["cost"]["output"] = 1
+    assert management._ai_free_platform_defaults(providers)["opencode"] == "beam-free"
