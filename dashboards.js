@@ -86,59 +86,109 @@
   q('clientNav').querySelector('[data-client-view=dashboard]')?.remove();
   q('clientNav').querySelector('[data-client-view=ai]')?.remove();q('clientNav').querySelector('[data-client-view=github]')?.remove();
   q('clientNav').append(navButton('clientConnections','connectionsSettings','#icon-settings','connectionsPage'));
+  let feedbackPanel=null;
   function showCustomerFeedback(){
     const userId=currentUser?.id;
     if(!userId)return;
-    const dialog=document.createElement('dialog');
-    dialog.className='manage-card';
-    const heading=title('Complaints and suggestions','الشكاوى والاقتراحات');
+    if(feedbackPanel?.userId===userId){
+      feedbackPanel.open();
+      return;
+    }
+    feedbackPanel?.element.remove();
+    const panel=document.createElement('section');
+    panel.id='customerFeedbackPanel';
+    panel.className='support-panel';
+    panel.tabIndex=-1;
+    panel.setAttribute('aria-labelledby','customerFeedbackTitle');
+    const header=document.createElement('header');
+    const mark=document.createElement('span');
+    mark.className='support-mark';
+    mark.setAttribute('aria-hidden','true');
+    mark.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path stroke-linecap="round" d="M7 9h10m-10 4h6"/></svg>';
+    const heading=textElement('h2',tr('Gateway Support','دعم Gateway'));
+    heading.id='customerFeedbackTitle';
+    const close=textElement('button','×','support-close');
+    close.type='button';
+    close.setAttribute('aria-label',tr('Close support','إغلاق نافذة الدعم'));
+    header.append(mark,heading,close);
     const form=document.createElement('form');
     const category=document.createElement('select');
-    category.add(new Option(tr('Complaint','شكوى'),'complaint'));
+    category.required=true;
     category.add(new Option(tr('Suggestion','اقتراح'),'suggestion'));
-    const categoryLabel=textElement('label',tr('Message type','نوع الرسالة'),'field');
+    category.add(new Option(tr('Complaint','شكوى'),'complaint'));
+    const categoryLabel=textElement('label',tr('Message type','نوع الرسالة'));
     categoryLabel.append(category);
     const message=document.createElement('textarea');
-    message.required=true;message.minLength=10;message.maxLength=4000;message.rows=6;
-    const messageLabel=textElement('label',tr('Your message','رسالتك'),'field');
+    message.required=true;message.minLength=10;message.maxLength=4000;message.rows=4;
+    message.dir='auto';
+    message.placeholder=tr('Tell us what happened or what we could improve…','صف المشكلة أو اقترح تحسينًا…');
+    const messageLabel=textElement('label',tr('Your message','رسالتك'));
     messageLabel.append(message);
-    const status=textElement('p');status.setAttribute('role','status');
-    const submit=textElement('button',tr('Send to administration','إرسال إلى الإدارة'),'button');
+    const status=textElement('p','','support-status');
+    status.setAttribute('role','status');
+    const submit=textElement('button',tr('Send message','إرسال الرسالة'),'button support-send');
     submit.type='submit';
-    const close=btn('closeCustomerFeedback','Close','إغلاق',()=>dialog.close());
-    form.append(categoryLabel,messageLabel,submit,close,status);
+    const footer=document.createElement('footer');
+    footer.append(textElement('small',tr('Replies go to your account email.','يصلك الرد على بريد حسابك.')),submit);
+    form.append(categoryLabel,messageLabel,footer,status);
+    const setOpen=opened=>{
+      panel.hidden=!opened;
+      feedbackLauncher.setAttribute('aria-expanded',String(opened));
+      if(opened)panel.focus({preventScroll:true});
+      else if(feedbackLauncher.getClientRects().length)feedbackLauncher.focus();
+    };
+    close.onclick=()=>setOpen(false);
+    panel.onkeydown=event=>{
+      if(event.key==='Escape'){event.stopPropagation();setOpen(false);}
+    };
     form.onsubmit=async event=>{
       event.preventDefault();
       if(submit.disabled||currentUser?.id!==userId)return;
-      if(message.value.trim().length<10){
+      const value=message.value.trim();
+      if(value.length<10){
         status.textContent=tr('Write at least 10 characters.','اكتب عشرة أحرف على الأقل.');
+        message.focus();
         return;
       }
-      submit.disabled=true;
+      submit.disabled=message.readOnly=category.disabled=true;
+      delete status.dataset.state;
+      status.textContent=tr('Sending…','جارٍ الإرسال…');
       try{
         const result=await api('/api/support/feedback',{method:'POST',body:JSON.stringify({
-          category:category.value,message:message.value.trim()
+          category:category.value,message:value
         })});
-        if(!dialog.open||currentUser?.id!==userId)return;
+        if(currentUser?.id!==userId||!panel.isConnected)return;
         if(!result.accepted)throw Error('Submission unconfirmed');
-        form.replaceChildren(close,status);
-        status.textContent=tr('Your message was accepted for email delivery.','قُبلت رسالتك للإرسال إلى بريد الإدارة.');
-        close.focus();
+        message.value='';
+        status.dataset.state='success';
+        status.textContent=tr('Your message was accepted for delivery.','قُبلت رسالتك للإرسال إلى فريق الدعم.');
       }catch(error){
-        if(!dialog.open||currentUser?.id!==userId)return;
+        if(currentUser?.id!==userId||!panel.isConnected)return;
+        status.dataset.state='error';
         status.textContent=error.status===429?
-          tr('You have sent several messages. Try again in ten minutes.','أرسلت عدة رسائل. حاول بعد عشر دقائق.'):
-          tr('Email delivery could not be confirmed. Your message is still here.','تعذّر تأكيد إرسال البريد. نص رسالتك ما زال هنا.');
-      }finally{submit.disabled=false;}
+          tr('Please try again in ten minutes.','حاول مرة أخرى بعد عشر دقائق.'):
+          tr('We couldn’t confirm sending. Your draft is still here.','تعذّر تأكيد الإرسال. مسوّدة رسالتك محفوظة هنا.');
+      }finally{submit.disabled=message.readOnly=category.disabled=false;}
     };
-    dialog.append(heading,textElement('p',tr(
-      'Your account email will be included so the team can reply.',
-      'سيُرفق بريد حسابك حتى يتمكن الفريق من الرد عليك.')),form);
-    document.body.append(dialog);
-    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-    dialog.showModal();
+    form.addEventListener('input',()=>{
+      if(submit.disabled)return;
+      status.textContent='';
+      delete status.dataset.state;
+    });
+    panel.append(header,form);
+    document.body.append(panel);
+    feedbackPanel={userId,element:panel,open:()=>setOpen(true)};
+    setOpen(true);
   }
-  q('clientNav').append(btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',showCustomerFeedback));
+  const feedbackLauncher=btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',showCustomerFeedback);
+  feedbackLauncher.setAttribute('aria-expanded','false');
+  feedbackLauncher.setAttribute('aria-controls','customerFeedbackPanel');
+  q('clientNav').append(feedbackLauncher);
+  window.addEventListener('authentication-cleared',()=>{
+    feedbackPanel?.element.remove();
+    feedbackPanel=null;
+    feedbackLauncher.setAttribute('aria-expanded','false');
+  });
   Object.assign(copy.en,{adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
