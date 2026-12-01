@@ -27,7 +27,9 @@ async def retention_maintenance():
     # old. This runs off-thread and never in a chat, prompt, or page request.
     async def refresh_pi_catalog():
         try:
-            return await asyncio.to_thread(management._ai_catalog_refresh_if_due)
+            directory_ready = await asyncio.to_thread(management._ai_refresh_provider_directory)
+            pi_ready = await asyncio.to_thread(management._ai_catalog_refresh_if_due)
+            return directory_ready and pi_ready
         except Exception:
             import logging
             logging.getLogger(__name__).warning("Pi AI catalog maintenance unavailable")

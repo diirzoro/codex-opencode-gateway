@@ -152,12 +152,14 @@
       const inventory=section(body,tr('Pi supported provider inventory','فهرس مزوّدات Pi المحفوظ'));
       const status=node('p',tr('Reading saved provider count…','جارٍ قراءة عدد المزوّدات المحفوظة…'),'provider-picker-help');
       status.setAttribute('role','status');
-      const update=button(tr('Refresh from Pi now','تحديث المزوّدات الآن من Pi'),async()=>{
+      const update=button(tr('Refresh provider catalogs','تحديث فهارس المزوّدين'),async()=>{
         update.disabled=true;
-        status.textContent=tr('Refreshing provider names from Pi…','جارٍ تحديث أسماء المزوّدات من Pi…');
+        status.textContent=tr('Refreshing the public directory and Pi catalog…','جارٍ تحديث دليل المزوّدين وفهرس Pi…');
         try{
-          await api('/api/admin/ai-catalog/refresh',{method:'POST'});
+          const result=await api('/api/admin/ai-catalog/refresh',{method:'POST'});
           await showInventory();
+          if(!result.directory_refreshed)status.textContent+=' · '+tr('Public directory update failed','تعذّر تحديث الدليل العام');
+          if(!result.pi_refreshed)status.textContent+=' · '+tr('Pi catalog update failed','تعذّر تحديث فهرس Pi');
         }catch(error){
           status.textContent=tr('Refresh failed; saved list was retained. ','تعذّر التحديث؛ بقيت القائمة المحفوظة. ')+(error.message||String(error));
         }finally{update.disabled=false;}
@@ -167,7 +169,9 @@
         if(!alive())return;
         status.textContent=tr('Pi providers saved: ','مزوّدات Pi المحفوظة: ')+
           data.pi_providers+' · '+
-          tr('Database providers: ','إجمالي مزوّدات القاعدة: ')+data.saved_providers+
+          tr('Searchable providers: ','المزوّدون المتاحون للبحث: ')+data.directory_providers+
+          ' · '+tr('Public directory last updated: ','آخر تحديث للدليل العام: ')+
+          (data.directory_synced_at?new Date(data.directory_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Last successful update: ','آخر تحديث ناجح: ')+
           (data.last_synced_at?new Date(data.last_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Automatic: every 14 days','تلقائي: كل 14 يومًا');
@@ -476,8 +480,8 @@
           providerHint.textContent=matched?
             tr('Selected provider: ','المزوّد المختار: ')+matched.name:
             unsupported?tr('Gateway has no verified integration for this name.','لا يوجد تكامل موثّق لهذا الاسم في Gateway.'):
-            tr('Results come from the installed Pi provider registry. Only verified API-key integrations can be linked.',
-              'النتائج مأخوذة من سجل المزوّدين في Pi. الربط متاح فقط حيث يدعم Gateway التحقق من المفتاح.');
+            tr('Public provider names and Pi integrations are listed. A key is verified only when you connect.',
+              'تظهر الأسماء من الدليل العام وتكاملات Pi. يبدأ التحقق من المفتاح عند طلب الربط.');
           methodHint.textContent=authDescription(matched);
           submit.disabled=key.disabled=matched?.api_key_supported!==true;
         };
@@ -505,11 +509,11 @@
             if(first)first.click();
           }
         });
-        api('/api/opencode/catalog/providers?pi_supported=true').then(data=>{
+        api('/api/opencode/catalog/providers?provider_directory=true').then(data=>{
           if(!host.isConnected)return;
-          if(data.source!=='pi-saved'||!Array.isArray(data.connectable))
-            throw Error(tr('Gateway has no saved Pi provider list.',
-              'لا توجد قائمة مزوّدات Pi محفوظة في Gateway.'));
+          if(data.source!=='provider-directory'||!Array.isArray(data.connectable))
+            throw Error(tr('Gateway has no saved provider directory.',
+              'لا يوجد دليل مزوّدين محفوظ في Gateway.'));
           approvedProviders=data.connectable.filter(p=>p&&
             typeof p.id==='string'&&typeof p.name==='string'&&
             /^[a-zA-Z0-9._-]{1,120}$/.test(p.id)).map(p=>({
@@ -525,8 +529,8 @@
           // implemented. Never hide the providers or fabricate a connection.
           searchProviderButton.disabled=false;
           providerHint.textContent=tr(
-            'Browse Pi-supported providers and view the authentication methods available in Gateway. Only verified methods can connect.',
-            'تصفّح مزوّدي Pi وطرق المصادقة المتاحة في Gateway. لا يتم الربط إلا بعد التحقق الحقيقي.');
+            'Browse available provider names and see which connection methods Gateway supports.',
+            'تصفّح أسماء المزوّدين واطّلع على طرق الربط المتاحة في Gateway.');
           if(dialog.open&&providerField.value.trim())showMatches();
         }).catch(error=>{
           if(host.isConnected){

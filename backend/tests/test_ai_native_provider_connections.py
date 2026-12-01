@@ -374,3 +374,35 @@ def test_dynamic_provider_probe_has_no_network_fallback_without_control_token(mo
     with pytest.raises(HTTPException) as exc:
         management._ai_verify_via_pi("fixture", "dummy-key-for-test")
     assert exc.value.status_code == 503
+
+
+def test_public_provider_directory_discards_untrusted_connection_metadata():
+    providers = management._ai_public_provider_names({
+        "example-ai": {
+            "id": "example-ai", "name": "Example AI",
+            "api": "https://example.invalid/v1", "env": ["EXAMPLE_API_KEY"],
+        },
+        "bad/id": {"id": "bad/id", "name": "Invalid"},
+        "mismatch": {"id": "other", "name": "Invalid"},
+    })
+    assert providers == {"example-ai": "Example AI"}
+    with pytest.raises(ValueError):
+        management._ai_public_provider_names({})
+
+
+def test_public_directory_does_not_grant_connection_permissions(monkeypatch):
+    import json
+
+    trusted = {"id": "qwen", "name": "Qwen from Pi", "api_key_supported": True}
+    policy = SimpleNamespace(allowed_providers=json.dumps({
+        "provider_directory": {"providers": {
+            "qwen": "Qwen from the public directory", "example-ai": "Example AI",
+        }},
+    }))
+    monkeypatch.setattr(management, "_ai_get_policy", lambda db: policy)
+    monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [trusted])
+
+    results = {row["id"]: row for row in management._ai_provider_directory(None)}
+    assert results["qwen"] == trusted
+    assert results["example-ai"]["api_key_supported"] is False
+    assert results["example-ai"]["oauth_link_available"] is False

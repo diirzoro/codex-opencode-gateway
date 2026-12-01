@@ -495,6 +495,100 @@ def _ai_pi_registry(db):
     return snapshot if isinstance(snapshot, dict) else {}
 
 
+def _ai_directory_snapshot(policy):
+    rules = json.loads(policy.allowed_providers or "[]")
+    snapshot = rules.get("provider_directory") if isinstance(rules, dict) else None
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _ai_public_provider_names(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid public provider catalog")
+    providers = {}
+    for provider_id, info in payload.items():
+        if (not isinstance(provider_id, str) or not 0 < len(provider_id) <= 120 or
+                not provider_id.isascii() or
+                not provider_id.replace("-", "").replace("_", "").replace(".", "").isalnum() or
+                not isinstance(info, dict) or info.get("id") != provider_id):
+            continue
+        name = info.get("name")
+        if isinstance(name, str) and name.strip():
+            providers[provider_id] = name.strip()[:200]
+    if not providers or len(providers) > 2000:
+        raise ValueError("Unexpected public provider catalog size")
+    return providers
+
+
+def _ai_provider_directory(db):
+    policy = _ai_get_policy(db)
+    names = _ai_directory_snapshot(policy).get("providers", {})
+    try:
+        pi_rows = _ai_pi_supported_providers(db)
+    except HTTPException as exc:
+        if exc.status_code != 503 or not names:
+            raise
+        pi_rows = []
+    providers = {row["id"]: row for row in pi_rows}
+    for provider_id, name in names.items():
+        providers.setdefault(provider_id, {
+            "id": provider_id, "name": name, "auth_methods": [],
+            "api_key_supported": False, "api_key_model_probe": False,
+            "oauth_link_available": False,
+        })
+    return sorted(providers.values(), key=lambda row: (row["name"].casefold(), row["id"]))
+
+
+def _ai_refresh_provider_directory(*, force=False):
+    """Cache public names only, independently of verification and Pi's catalog."""
+    from ..database import SessionLocal
+    from ..models import PlatformPolicy
+    with SessionLocal() as db:
+        if getattr(getattr(db.bind, "url", None), "database", None) not in {
+            "opencode_gateway", "opencode_gateway_test"
+        }:
+            return False
+        try:
+            _ai_schema(db)
+            snapshot = _ai_directory_snapshot(_ai_get_policy(db))
+            last = snapshot.get("synced_at")
+            if not force and snapshot.get("providers") and isinstance(last, str):
+                if now() - aware(datetime.fromisoformat(last)) < timedelta(days=_AI_REFRESH_DAYS):
+                    return True
+            db.rollback()
+            locked = db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(732062612)")).scalar_one()
+            if not locked:
+                return False
+            with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+                with client.stream("GET", "https://models.dev/api.json") as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 32 * 1024 * 1024:
+                            raise ValueError("Public provider catalog exceeded the size limit")
+            providers = _ai_public_provider_names(json.loads(body))
+            policy = db.scalar(select(PlatformPolicy).where(
+                PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
+            if policy is None:
+                raise ValueError("Provider policy is unavailable")
+            rules = json.loads(policy.allowed_providers or "[]")
+            if isinstance(rules, list):
+                rules = {"allowed": rules, "hidden": []}
+            if not isinstance(rules, dict):
+                raise ValueError("Invalid provider policy")
+            rules["provider_directory"] = {
+                "providers": providers, "synced_at": now().isoformat(),
+            }
+            policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
+            db.commit()
+            return True
+        except (HTTPException, _AiSqlError, _ai_httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+            db.rollback()
+            import logging
+            logging.getLogger(__name__).warning("Provider directory refresh postponed (%s)", type(exc).__name__)
+            return False
+
+
 def _ai_pi_supported_providers(db):
     """Search ONLY the last Pi-native registry saved in PostgreSQL.
 
@@ -782,9 +876,11 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
 def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     include_connected_models: bool = False,
                     connected_only: bool = False, discover: bool = False,
-                    pi_supported: bool = False,
+                    pi_supported: bool = False, provider_directory: bool = False,
                     user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Read saved catalog, or explicitly search Pi native providers on demand."""
+    if provider_directory:
+        return {"source": "provider-directory", "connectable": _ai_provider_directory(db)}
     if pi_supported:
         # Names were read from Pi by the existing fortnightly maintenance job;
         # this manual-link search reads PostgreSQL ONLY.
@@ -1568,7 +1664,7 @@ def ai_admin_select_provider_models(provider_id: str,
     from ..models import PlatformPolicy
     _ai_get_policy(db)
     row = db.scalar(select(PlatformPolicy).where(
-        PlatformPolicy.id == 1).with_for_update())
+        PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
     try:
         payload = json.loads(row.allowed_models or "[]")
     except (ValueError, TypeError):
@@ -1604,7 +1700,11 @@ def ai_admin_catalog_status(_: User = Depends(require_admin),
     saved = db.scalar(select(func.count()).select_from(AiProviderCatalog)) or 0
     connected = db.scalar(select(func.count()).select_from(AiUserConnection).where(
         AiUserConnection.auth_status == "verified")) or 0
-    return {"pi_providers": len(ids), "saved_providers": saved,
+    directory = _ai_directory_snapshot(_ai_get_policy(db))
+    directory_ids = directory.get("providers", {})
+    return {"directory_providers": len(set(ids) | set(directory_ids)),
+            "directory_synced_at": directory.get("synced_at"),
+            "pi_providers": len(ids), "saved_providers": saved,
             "connected_accounts": connected,
             "last_synced_at": registry.get("synced_at"),
             "refresh_days": _AI_REFRESH_DAYS,
@@ -1613,12 +1713,15 @@ def ai_admin_catalog_status(_: User = Depends(require_admin),
 
 @router.post("/admin/ai-catalog/refresh")
 def ai_admin_refresh_catalog(_: User = Depends(require_admin)):
-    """Explicit operator request; same bounded Pi names-only maintenance."""
-    if not _ai_catalog_refresh_if_due(force=True):
-        raise HTTPException(503, "Pi registry refresh did not complete; last saved snapshot retained")
+    """Run the same public directory and Pi refreshes used by maintenance."""
+    directory_ok = _ai_refresh_provider_directory(force=True)
+    pi_ok = _ai_catalog_refresh_if_due(force=True)
+    if not directory_ok and not pi_ok:
+        raise HTTPException(503, "Catalog refresh failed; last saved snapshots retained")
     from ..database import SessionLocal
     with SessionLocal() as db:
-        return ai_admin_catalog_status(_, db)
+        return {**ai_admin_catalog_status(_, db), "directory_refreshed": directory_ok,
+                "pi_refreshed": pi_ok}
 
 
 @router.get("/admin/ai-defaults")
@@ -1698,7 +1801,7 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
     from ..models import PlatformPolicy
     _ai_get_policy(db)
     policy = db.scalar(select(PlatformPolicy).where(
-        PlatformPolicy.id == 1).with_for_update())
+        PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
     try:
         raw = json.loads(policy.allowed_providers or "[]")
     except ValueError:
@@ -1848,7 +1951,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
             from ..models import PlatformPolicy
             _ai_get_policy(db)
             policy = db.scalar(select(PlatformPolicy).where(
-                PlatformPolicy.id == 1).with_for_update())
+                PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
             if policy is None:
                 raise RuntimeError("Existing Gateway platform policy is unavailable")
             try:
