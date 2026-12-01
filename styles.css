@@ -832,7 +832,7 @@ body:has(#workspacePage.active) #app-sidebar{display:none!important}
 /* Owner-approved reference Workspace. Other dashboards retain their navigation. */
 body:has(#workspacePage.active) .app-header{display:none!important}
 :root #workspacePage.active{height:100dvh!important}
-:root #workspacePage .reference-workspace{--dashboard-rail-width:clamp(210px,19vw,290px);direction:inherit;display:grid!important;grid-template-areas:'dashboard chat project';grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) var(--panel-w,var(--dashboard-rail-width));height:100%;min-width:0}
+:root #workspacePage .reference-workspace{--dashboard-rail-width:clamp(210px,19vw,290px);--project-rail-width:clamp(270px,23vw,360px);direction:inherit;display:grid!important;grid-template-areas:'dashboard chat project';grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) var(--panel-w,var(--project-rail-width));height:100%;min-width:0}
 :root #workspacePage .reference-workspace.sessions-collapsed{grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) 0!important}
 :root #workspacePage .reference-workspace .agent-column{grid-area:chat;height:100%;background:var(--panel)}
 :root #workspacePage .reference-workspace #sessionSidebar{grid-area:project;min-width:0;border-inline-start:1px solid var(--line);padding:20px 16px;background:var(--panel);overflow:auto}
@@ -868,6 +868,12 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 :root #workspacePage .reference-workspace .prompt-box{margin-bottom:20px!important;border-radius:10px}
 :root #workspacePage .reference-workspace .prompt-box textarea{height:44px}
 :root #workspacePage .reference-workspace .composer-utilities #composerNewTask{display:none}
+@media(min-width:1101px){
+ :root #workspacePage .reference-workspace{--chat-width:100%;--chat-gutter:clamp(18px,2vw,32px)}
+ :root #workspacePage .reference-workspace #agentFeed{padding-inline:var(--chat-gutter);scrollbar-gutter:auto}
+ :root #workspacePage .reference-workspace :is(.prompt-box,.workspace-todo-panel){width:calc(100% - 2 * var(--chat-gutter))}
+ :root #workspacePage .reference-workspace .project-bar{padding-inline:var(--chat-gutter)}
+}
 @media(max-width:1100px){
  :root #workspacePage .reference-workspace{grid-template-columns:minmax(0,1fr)!important;grid-template-areas:'chat'}
  :root #workspacePage .reference-workspace.sessions-collapsed{grid-template-columns:minmax(0,1fr)!important}
