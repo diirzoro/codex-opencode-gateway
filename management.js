@@ -424,6 +424,27 @@
       }
       const key=input(f,tr('Personal API key','مفتاح API الشخصي'),'api_key');
       key.type='password';key.required=true;key.autocomplete='off';key.maxLength=8192;
+      const accountId=input(f,tr('Cloudflare Account ID','معرّف حساب Cloudflare'),'account_id');
+      accountId.pattern='[0-9a-fA-F]{32}';accountId.maxLength=32;accountId.autocomplete='off';
+      const gatewayId=input(f,tr('Cloudflare Gateway ID','معرّف بوابة Cloudflare'),'gateway_id');
+      gatewayId.pattern='[a-z0-9_\\-]{1,64}';gatewayId.maxLength=64;gatewayId.autocomplete='off';
+      let currentProviderId=null;
+      const updateConnectionFields=provider=>{
+        const providerId=provider?.id||null;
+        if(providerId!==currentProviderId){
+          key.value=accountId.value=gatewayId.value='';
+          currentProviderId=providerId;
+        }
+        for(const field of [accountId,gatewayId]){
+          const active=provider?.api_key_supported===true&&provider.connection_fields?.includes(field.name);
+          const label=field.closest('label');
+          label.hidden=!active;
+          label.style.display=active?'':'none';
+          field.required=active;
+          field.disabled=!active;
+        }
+      };
+      updateConnectionFields(replaceExisting?p:null);
       methodHint=node('p','','provider-picker-help');
       methodHint.setAttribute('role','status');
       methodHint.textContent=tr('Choose a provider to see available authentication methods.',
@@ -458,6 +479,7 @@
               suggestions.hidden=true;
               providerField.setAttribute('aria-expanded','false');
               providerHint.textContent=tr('Selected provider: ','المزوّد المختار: ')+item.name;
+              updateConnectionFields(item);
               methodHint.textContent=authDescription(item);
               submit.disabled=key.disabled=!item.api_key_supported;
               if(item.api_key_supported)key.focus();
@@ -482,6 +504,7 @@
             unsupported?tr('Gateway has no verified integration for this name.','لا يوجد تكامل موثّق لهذا الاسم في Gateway.'):
             tr('Public provider names and Pi integrations are listed. A key is verified only when you connect.',
               'تظهر الأسماء من الدليل العام وتكاملات Pi. يبدأ التحقق من المفتاح عند طلب الربط.');
+          updateConnectionFields(matched);
           methodHint.textContent=authDescription(matched);
           submit.disabled=key.disabled=matched?.api_key_supported!==true;
         };
@@ -519,6 +542,7 @@
             /^[a-zA-Z0-9._-]{1,120}$/.test(p.id)).map(p=>({
               id:p.id,name:p.name,api_key_supported:p.api_key_supported===true,
               api_key_model_probe:p.api_key_model_probe===true,
+              connection_fields:Array.isArray(p.connection_fields)?p.connection_fields:[],
               aliases:/^qwen(?:-|$)/i.test(p.id)?['Alibaba Cloud','علي بابا']:
                 /^amazon-bedrock/i.test(p.id)?['AWS','أمازون']:[],
               auth_methods:Array.isArray(p.auth_methods)?p.auth_methods.filter(
@@ -551,14 +575,22 @@
         feedback.textContent=tr('Verifying your API key with the real provider…','جارٍ التحقق من المفتاح لدى المزوّد الحقيقي…');
         const value=key.value;key.value='';
         const providerId=replaceExisting?p.id:selectedProvider().id;
+        const credentials={provider_id:providerId,api_key:value};
+        for(const field of [accountId,gatewayId]){
+          if(!field.disabled)credentials[field.name]=field.value.trim();
+        }
         try{
           const result=await api('/api/opencode/connections'+(replaceExisting?'/'+encodeURIComponent(providerId):''),{
-            method:replaceExisting?'PUT':'POST',body:JSON.stringify({provider_id:providerId,api_key:value})});
+            method:replaceExisting?'PUT':'POST',body:JSON.stringify(credentials)});
           if(result?.provider_id!==providerId||result.auth_status!=='verified')
             throw Error(tr('Provider did not confirm authentication','لم يؤكد المزوّد صلاحية المفتاح'));
           dialog.close();await reload();
           message(tr('Verified and saved for your account','تم التحقق والحفظ لحسابك فقط'));
-        }catch(error){if(dialog.open)feedback.textContent=providerLinkError(error);}
+        }catch(error){
+          if(dialog.open)feedback.textContent=providerLinkError(error)+(!accountId.disabled?
+            tr(' Check that the token and IDs belong to the same Cloudflare account.',
+              ' تأكد من أن الرمز والمعرّفات تخص حساب Cloudflare نفسه.'):'');
+        }
         finally{providerMutation=false;submit.disabled=Boolean(providerField&&!selectedProvider());}
       };
       dialog.addEventListener('close',()=>{key.value='';host.remove()},{once:true});

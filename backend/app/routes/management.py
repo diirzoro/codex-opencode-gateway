@@ -589,6 +589,15 @@ def _ai_refresh_provider_directory(*, force=False):
             return False
 
 
+_AI_ACCOUNT_PROVIDERS = {"cloudflare-workers-ai", "cloudflare-ai-gateway"}
+
+
+def _ai_connection_fields(provider_id):
+    if provider_id not in _AI_ACCOUNT_PROVIDERS:
+        return []
+    return ["account_id", "gateway_id"] if provider_id == "cloudflare-ai-gateway" else ["account_id"]
+
+
 def _ai_pi_supported_providers(db):
     """Search ONLY the last Pi-native registry saved in PostgreSQL.
 
@@ -617,7 +626,8 @@ def _ai_pi_supported_providers(db):
          # independently authenticated verifier before Gateway accepts it.
          "api_key_supported": row.id in _AI_VERIFY_URLS or row.id in probe_ids,
          "api_key_model_probe": row.id in probe_ids and row.id not in _AI_VERIFY_URLS,
-         "oauth_link_available": False}
+         "oauth_link_available": False,
+         "connection_fields": _ai_connection_fields(row.id)}
         for row in rows if row.id in ids
     ]
 
@@ -696,28 +706,36 @@ def _ai_personal_allowed(db, provider_id, model_id=None, rules=None):
 # readable. No account preferences or secrets live in browser storage.
 _AI_CONNECTION_ENVELOPE = "GATEWAY-AI-CONNECTION-V1:"
 
-def _ai_connection_secret_and_models(row):
+def _ai_connection_details(row):
     value = credentials.decrypt(row.ciphertext)
     if not value.startswith(_AI_CONNECTION_ENVELOPE):
-        return value, set()
+        return value, set(), {}
     try:
         payload = json.loads(value[len(_AI_CONNECTION_ENVELOPE):])
         key = payload["key"]
         disabled = payload.get("disabled_models", [])
         if not isinstance(key, str) or not key or not isinstance(disabled, list):
             raise ValueError("Invalid encrypted connection")
-        return key, {x for x in disabled if isinstance(x, str)}
+        fields = payload.get("connection_fields", {})
+        if not isinstance(fields, dict):
+            raise ValueError("Invalid encrypted connection fields")
+        return key, {x for x in disabled if isinstance(x, str)}, fields
     except (ValueError, KeyError, TypeError):
         raise HTTPException(503, "Stored account connection requires recovery") from None
 
 
-def _ai_seal_connection(key, disabled):
-    if not disabled:
+def _ai_connection_secret_and_models(row):
+    key, disabled, _ = _ai_connection_details(row)
+    return key, disabled
+
+
+def _ai_seal_connection(key, disabled, fields=None):
+    if not disabled and not fields:
         return credentials.encrypt(key)
     if len(disabled) > 2000:
         raise HTTPException(422, "Too many model overrides")
     return credentials.encrypt(_AI_CONNECTION_ENVELOPE + json.dumps({
-        "key": key, "disabled_models": sorted(disabled)
+        "key": key, "disabled_models": sorted(disabled), "connection_fields": fields or {}
     }, separators=(",", ":")))
 
 
@@ -861,6 +879,7 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
                 "platform_models": sorted(shared["models"]) if shared else [],
                 "credential_stored": False,
                 "credential_source": "platform" if shared and not record else "gateway" if record else "none",
+                "connection_fields": _ai_connection_fields(provider.id),
                 "api_key_supported": provider.id in _AI_VERIFY_URLS or provider.id in probe_ids,
                 "api_key_model_probe": provider.id in probe_ids and provider.id not in _AI_VERIFY_URLS,
                 "auth_status": owned[provider.id].auth_status if provider.id in owned else "not_connected",
@@ -1019,6 +1038,8 @@ class AiKeyInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     provider_id: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,120}$")
     api_key: str = Field(min_length=8, max_length=8192)
+    account_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{32}$")
+    gateway_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
 
 
 def _ai_verify(provider_id, key):
@@ -1118,9 +1139,12 @@ def _ai_save(data, user, db, replace=False):
         raise HTTPException(409, "Connection already exists; use replace")
     if existing is None and replace:
         raise HTTPException(404, "Connection not found")
+    fields = data.model_dump(include={"account_id", "gateway_id"}, exclude_none=True)
+    if set(fields) != set(_ai_connection_fields(data.provider_id)):
+        raise HTTPException(422, "Supply the account and gateway identifiers required by this provider")
     credit = (_ai_verify(data.provider_id, data.api_key)
               if data.provider_id in _AI_VERIFY_URLS
-              else _ai_verify_via_pi(data.provider_id, data.api_key))
+              else _ai_verify_via_pi(data.provider_id, data.api_key, **fields))
     # An explicitly verified connection may be the very first record for
     # this provider. Do not require an unrelated periodic catalog download
     # before the user can securely link their key.
@@ -1131,7 +1155,7 @@ def _ai_save(data, user, db, replace=False):
         db.flush()
     # Preserve this customer's model preferences when rotating a key.
     disabled = _ai_connection_secret_and_models(existing)[1] if existing else set()
-    cipher = _ai_seal_connection(data.api_key, disabled)
+    cipher = _ai_seal_connection(data.api_key, disabled, fields)
     if existing is None:
         existing = AiUserConnection(user_id=user.id, provider_id=data.provider_id,
                                     ciphertext=cipher, last4=data.api_key[-4:],
@@ -1172,7 +1196,7 @@ def _ai_pi_control_headers():
     return headers
 
 
-def _ai_verify_via_pi(provider_id, key):
+def _ai_verify_via_pi(provider_id, key, **fields):
     headers = _ai_pi_control_headers()
     if "x-pi-gateway-token" not in headers:
         raise HTTPException(503, "Provider verification is unavailable; key was not stored")
@@ -1183,7 +1207,7 @@ def _ai_verify_via_pi(provider_id, key):
                 timeout=18, follow_redirects=False, trust_env=False) as client:
             response = client.post(
                 "http://pi/internal/provider/verify", headers=headers,
-                json={"provider_id": provider_id, "api_key": key})
+                json={"provider_id": provider_id, "api_key": key, **fields})
             if response.status_code == 401:
                 raise HTTPException(422, "Provider rejected this API key; key was not stored")
             if response.status_code != 200:
@@ -1246,12 +1270,12 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
     for connection in db.scalars(select(AiUserConnection).where(
             AiUserConnection.user_id == user.id,
             AiUserConnection.auth_status == "verified")):
-        key, disabled = _ai_connection_secret_and_models(connection)
-        personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled}
+        key, disabled, fields = _ai_connection_details(connection)
+        personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled, **fields}
     shared = {}
     for provider_id, value in _ai_active_platform_defaults(db).items():
-        key, _ = _ai_connection_secret_and_models(value["connection"])
-        shared[provider_id] = {"key": key, "models": sorted(value["models"])}
+        key, _, fields = _ai_connection_details(value["connection"])
+        shared[provider_id] = {"key": key, "models": sorted(value["models"]), **fields}
     if personal:
         models = db.scalars(select(AiProviderModel).where(
             AiProviderModel.provider_id.in_(list(personal)),
@@ -1440,12 +1464,12 @@ def _ai_update_connection_models(db, record, provider_id, model_ids, enabled):
     # can alter them or bypass effective runtime authorization.
     # An admin-hidden model can be personally selected for later use, but is
     # still excluded by _ai_personal_allowed at credential/runtime lookup.
-    key, disabled = _ai_connection_secret_and_models(record)
+    key, disabled, fields = _ai_connection_details(record)
     if enabled:
         disabled.difference_update(ids)
     else:
         disabled.update(ids)
-    record.ciphertext = _ai_seal_connection(key, disabled)
+    record.ciphertext = _ai_seal_connection(key, disabled, fields)
     db.commit()
     _ai_pi_invalidate(record.user_id)
     return {"provider_id": provider_id, "enabled": enabled,
@@ -1879,7 +1903,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
                     if (registry.get("model_scope") == "full" and
                             isinstance(registry.get("auth_methods"), dict) and
                             isinstance(registry.get("api_key_probe_ids"), list) and
-                            registry.get("api_key_probe_revision") == 2 and
+                            registry.get("api_key_probe_revision") == 3 and
                             registry.get("catalog_source") == "pi-online" and
                             now() - aware(datetime.fromisoformat(last.replace("Z", "+00:00"))) < timedelta(days=_AI_REFRESH_DAYS)):
                         return True

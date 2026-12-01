@@ -155,7 +155,7 @@ def test_nvidia_verification_failure_prevents_key_persistence(monkeypatch):
         def commit(self):
             raise AssertionError("Must not commit NVIDIA key")
     with pytest.raises(HTTPException) as exc:
-        management._ai_save(SimpleNamespace(provider_id="nvidia",
+        management._ai_save(management.AiKeyInput(provider_id="nvidia",
              api_key="dummy-key-for-test"), SimpleNamespace(id="account-id"), FakeDB())
     assert exc.value.status_code == 403
 
@@ -435,3 +435,38 @@ def test_free_defaults_use_only_published_zero_cost_model_variants():
     }
     providers[0]["models"]["deepseek-v4.1-flash-free"]["cost"]["output"] = 1
     assert management._ai_free_platform_defaults(providers)["opencode"] == "beam-free"
+
+
+@pytest.mark.parametrize("provider, fields", [
+    ("cloudflare-workers-ai", {"account_id": "a" * 32}),
+    ("cloudflare-ai-gateway", {"account_id": "b" * 32, "gateway_id": "test-gateway"}),
+])
+def test_cloudflare_probe_forwards_required_connection_fields(monkeypatch, provider, fields):
+    class ProbeClient(FakeClient):
+        def post(self, url, *, headers, json):
+            assert url == "http://pi/internal/provider/verify"
+            assert json == {"provider_id": provider, "api_key": "dummy-key-for-test", **fields}
+            return self.response
+
+    monkeypatch.setattr(management, "_ai_pi_control_headers",
+                        lambda: {"x-pi-gateway-token": "test-token"})
+    response = SimpleNamespace(status_code=200, json=lambda: {
+        "verified": True, "model_id": "fixture-model",
+    })
+    monkeypatch.setattr(management._ai_httpx, "Client", lambda **kwargs: ProbeClient(response))
+    assert set(management._ai_connection_fields(provider)) == set(fields)
+    assert management._ai_verify_via_pi(provider, "dummy-key-for-test", **fields) == "unknown"
+
+
+def test_cloudflare_identifiers_are_preserved_with_encrypted_model_preferences(monkeypatch):
+    monkeypatch.setattr(management.credentials, "encrypt", lambda value: "test-envelope:" + value)
+    monkeypatch.setattr(management.credentials, "decrypt", lambda value: value.removeprefix("test-envelope:"))
+    fields = {"account_id": "a" * 32, "gateway_id": "test-gateway"}
+    key = "dummy-key-for-test"
+    connection = SimpleNamespace(ciphertext=management._ai_seal_connection(key, set(), fields))
+    opened_key, disabled, opened_fields = management._ai_connection_details(connection)
+    assert (opened_key, disabled, opened_fields) == (key, set(), fields)
+
+    connection.ciphertext = management._ai_seal_connection(opened_key, {"fixture-model"}, opened_fields)
+    assert management._ai_connection_details(connection) == (key, {"fixture-model"}, fields)
+    assert management._ai_connection_details(SimpleNamespace(ciphertext="test-envelope:" + key)) == (key, set(), {})

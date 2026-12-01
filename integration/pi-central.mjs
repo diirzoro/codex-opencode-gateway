@@ -848,8 +848,9 @@ class SdkAgent {
        !sdk.SessionManager?.create||!sdk.SessionManager?.list||!sdk.DefaultResourceLoader||!ai.InMemoryCredentialStore)
       throw Object.assign(new Error("Installed Pi SDK lacks isolated runtime/session APIs"),{status:503});
     // Credentials and settings are not read from the shared Pi auth.json.
+    const credentialStore=new ai.InMemoryCredentialStore();
     const runtime=await sdk.ModelRuntime.create({
-      credentials:new ai.InMemoryCredentialStore(),modelsPath:null,allowModelNetwork:false
+      credentials:credentialStore,modelsPath:null,allowModelNetwork:false
     });
     const sessionDir=path.join(ROOT,"projects",scope.userId,scope.workspaceId);
     mkdirSync(sessionDir,{recursive:true,mode:0o700});
@@ -1001,7 +1002,7 @@ class SdkAgent {
     if(typeof session.getAllTools==="function"&&
        typeof session.setActiveToolsByName==="function")
       session.setActiveToolsByName(session.getAllTools().map(tool=>tool.name));
-    agent=new SdkAgent(scope,session,runtime);
+    agent=new SdkAgent(scope,session,runtime,credentialStore);
     agent.budgetExternalExtensions=external;
     agent.projectSandbox=projectSandbox;
     // Bind the SDK's existing extension UI channel to the same Pi session.
@@ -1012,10 +1013,10 @@ class SdkAgent {
     }catch(e){agent.close();throw e;}
     return agent;
   }
-  constructor(scope,session,runtime){
+  constructor(scope,session,runtime,credentialStore){
     this.scope=scope;this.id=projectIdFor(scope);
     this.title=scope.projectName||scope.projectId;
-    this.session=session;this.runtime=runtime;
+    this.session=session;this.runtime=runtime;this.credentialStore=credentialStore;
     this.events=new Set();this.busy=false;this.active=false;this.closed=false;
     this.last=Date.now();this.running=null;this.runningModel=null;
     this.credentialProvider=null;this.settledObserved=false;
@@ -1236,17 +1237,17 @@ class SdkAgent {
       }catch{}
     }
   }
-  async setCredential(provider,key){
+  async setCredential(provider,credential){
     if(this.closed)throw Object.assign(new Error("Pi session ended"),{status:503});
     if(this.credentialProvider && this.credentialProvider!==provider)
-      await this.runtime.removeRuntimeApiKey(this.credentialProvider);
-    await this.runtime.setRuntimeApiKey(provider,key);
+      await this.clearCredential();
     this.credentialProvider=provider;
+    await installProviderCredential(this.runtime,this.credentialStore,provider,credential);
   }
   async clearCredential(){
     const provider=this.credentialProvider;
     this.credentialProvider=null;
-    if(provider)await this.runtime.removeRuntimeApiKey(provider);
+    if(provider)await removeProviderCredential(this.runtime,provider);
   }
   async command(type,fields={}){
     if(this.closed)throw Object.assign(new Error("Pi session ended"),{status:503});
@@ -1546,10 +1547,10 @@ function nativeCredential(scope,provider,modelId){
   if(!account)throw Object.assign(new Error("Pi account grant unavailable"),{status:401});
   const shared=account.shared?.[provider];
   if(shared&&shared.models?.includes(modelId)&&typeof shared.key==="string"&&shared.key)
-    return shared.key;
+    return shared;
   const personal=account.personal?.[provider];
   if(personal&&personal.models?.includes(modelId)&&typeof personal.key==="string"&&personal.key)
-    return personal.key;
+    return personal;
   throw Object.assign(new Error("Model is not enabled for the connected Pi account"),{status:403});
 }
 async function agent(s) {
@@ -2077,14 +2078,40 @@ function providerCatalog(models,providerDefinitions=[],mode="full",selectedProvi
     return {...row,auth_methods:row.auth_methods||[],
       model_count:count,models:show?row.models:free};
   });
-  return {all,connected:[],default:{},api_key_probe_revision:2};
+  return {all,connected:[],default:{},api_key_probe_revision:3};
+}
+const CLOUDFLARE_PROVIDERS=new Set(["cloudflare-workers-ai","cloudflare-ai-gateway"]);
+function cloudflareCredentialEnv(provider,{account_id,gateway_id}){
+  const isGateway=provider==="cloudflare-ai-gateway";
+  if(typeof account_id!=="string"||!/^[0-9a-fA-F]{32}$/.test(account_id)||
+     (isGateway?typeof gateway_id!=="string"||!/^[a-z0-9_-]{1,64}$/.test(gateway_id):gateway_id!==undefined))
+    throw Object.assign(new Error("Cloudflare account or gateway ID is invalid or missing"),{status:422});
+  return {
+    CLOUDFLARE_ACCOUNT_ID:account_id,
+    ...(isGateway?{CLOUDFLARE_GATEWAY_ID:gateway_id}:{})
+  };
+}
+async function installProviderCredential(runtime,store,provider,credential){
+  if(!CLOUDFLARE_PROVIDERS.has(provider)){
+    await runtime.setRuntimeApiKey(provider,credential.key);
+    return;
+  }
+  const env=cloudflareCredentialEnv(provider,credential);
+  await store.modify(provider,()=>({type:"api_key",key:credential.key,env}));
+  const result=await runtime.refresh({providers:[provider],allowNetwork:false});
+  if(result.aborted||result.errors.size)
+    throw Object.assign(new Error("Could not configure Cloudflare credential"),{status:503});
+}
+async function removeProviderCredential(runtime,provider){
+  if(CLOUDFLARE_PROVIDERS.has(provider))await runtime.logout(provider);
+  else await runtime.removeRuntimeApiKey(provider);
 }
 async function providerProbeRuntime(){
   const {ModelRuntime}=await import("@earendil-works/pi-coding-agent");
   const {InMemoryCredentialStore}=await import("@earendil-works/pi-ai");
-  return ModelRuntime.create({
-    credentials:new InMemoryCredentialStore(),modelsPath:null,allowModelNetwork:false
-  });
+  const store=new InMemoryCredentialStore();
+  const runtime=await ModelRuntime.create({credentials:store,modelsPath:null,allowModelNetwork:false});
+  return {runtime,store};
 }
 function providerProbeModels(runtime,providerId){
   const provider=runtime.getProviders().find(item=>item.id===providerId);
@@ -2092,6 +2119,7 @@ function providerProbeModels(runtime,providerId){
   return runtime.getModels().filter(model=>{
     const bedrock=model.api==="bedrock-converse-stream";
     if(model.provider!==providerId||!model.input?.includes("text")||
+       (providerId==="cloudflare-ai-gateway"&&!model.id.startsWith("workers-ai/@cf/"))||
        (model.reasoning&&!(model.api==="openai-completions"&&model.compat?.thinkingFormat==="qwen"))||
        !["openai-completions","openai-responses","anthropic-messages","google-generative-ai",
           "bedrock-converse-stream"].includes(model.api)||
@@ -2104,6 +2132,8 @@ function providerProbeModels(runtime,providerId){
       if(bedrock&&(!/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/i.test(url.hostname)||
          !/^amazon\.nova-(micro|lite)-v[0-9]+:[0-9]+$/i.test(model.id)||process.env.AWS_BEDROCK_SKIP_AUTH==="1"||
          process.env.AWS_ENDPOINT_URL||process.env.AWS_ENDPOINT_URL_BEDROCK_RUNTIME))return false;
+      if(providerId==="cloudflare-workers-ai"&&url.hostname!=="api.cloudflare.com")return false;
+      if(providerId==="cloudflare-ai-gateway"&&url.hostname!=="gateway.ai.cloudflare.com")return false;
       return url.protocol==="https:"&&!url.username&&!url.password&&!url.port&&
         !url.hash&&!url.search&&/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(url.hostname)&&
         net.isIP(url.hostname)===0&&!/\.(local|internal|localhost|test)$/i.test(url.hostname);
@@ -2112,16 +2142,16 @@ function providerProbeModels(runtime,providerId){
     Number(Boolean(a.reasoning))-Number(Boolean(b.reasoning))||a.id.localeCompare(b.id));
 }
 let providerProbeActive=false;
-async function verifyNativeProviderKey(providerId,key){
+async function verifyNativeProviderKey(providerId,credential){
   if(providerProbeActive)throw Object.assign(new Error("Provider verification is busy. Try again shortly."),{status:429});
   providerProbeActive=true;
   try{
-    const runtime=await providerProbeRuntime();
+    const {runtime,store}=await providerProbeRuntime();
     const [model]=providerProbeModels(runtime,providerId);
     if(!model)throw Object.assign(new Error("No supported verification model is available for this provider."),{status:422});
     // Keep this key in a fresh private runtime; never install a shared override.
     try{
-      await runtime.setRuntimeApiKey(providerId,key);
+      await installProviderCredential(runtime,store,providerId,credential);
       const response=await runtime.completeSimple(model,{messages:[
         {role:"user",content:"Reply with OK.",timestamp:Date.now()}
       ]},{maxTokens:16,reasoning:"off",signal:AbortSignal.timeout(12000)});
@@ -2133,7 +2163,7 @@ async function verifyNativeProviderKey(providerId,key){
       }
       return {model_id:model.id,verified:true};
     }finally{
-      await runtime.removeRuntimeApiKey(providerId);
+      await removeProviderCredential(runtime,providerId);
     }
   }finally{providerProbeActive=false;}
 }
@@ -2157,7 +2187,7 @@ async function nativeDiscovery(userId,{refresh=false,providerId=""}={}) {
         throw Object.assign(new Error("Online Pi catalog refresh did not complete"),{status:503});
     }
     const models=runtime.getModels();
-    const trustedRuntime=await providerProbeRuntime();
+    const {runtime:trustedRuntime}=await providerProbeRuntime();
     const providers=runtime.getProviders().map(provider=>({
       id:provider.id,name:provider.name||provider.id,
       api_key_probe:providerProbeModels(trustedRuntime,provider.id).length>0,
@@ -2234,7 +2264,8 @@ const server=http.createServer(async(req,res)=>{
          typeof data.api_key!=="string"||data.api_key.length<8||data.api_key.length>8192||
          /[\x00-\x1f\x7f]/.test(data.api_key))
         return error(res,422,"Invalid provider or credential");
-      try{return json(res,200,await verifyNativeProviderKey(data.provider_id,data.api_key));}
+      try{return json(res,200,await verifyNativeProviderKey(data.provider_id,{key:data.api_key,
+        account_id:data.account_id,gateway_id:data.gateway_id}));}
       catch(e){return error(res,[401,402,403,422,429].includes(e?.status)?e.status:503,
         "Provider model verification failed; key was not saved");}
     }
@@ -2569,7 +2600,7 @@ const server=http.createServer(async(req,res)=>{
         return error(res,422,"Select a verified provider and model from Gateway","not_submitted");
       // One-time Gateway handoff already authorized this account's Pi session.
       // Prompts never fetch a credential or model policy from Python.
-      const authorizedKey=nativeCredential({...s,account:assertProjectAuthority(s)},b.model.providerID,b.model.modelID);
+      const authorizedCredential=nativeCredential({...s,account:assertProjectAuthority(s)},b.model.providerID,b.model.modelID);
       // Budget consent must be checked against the authenticated server-side
       // grant, never only against a browser toggle or a client-supplied flag.
       const budget=b.budget;
@@ -2651,11 +2682,14 @@ const server=http.createServer(async(req,res)=>{
       }
       reserveExecution(a);
       try {
-        try{await a.setCredential(b.model.providerID,authorizedKey);}
+        try{await a.setCredential(b.model.providerID,authorizedCredential);}
         catch{throw Object.assign(new Error("Pi credential injection failed"),{status:502});}
         await a.command("set_model",{provider:b.model.providerID,modelId:b.model.modelID});
         const currentAuthority=assertProjectAuthority(s);
-        if(nativeCredential({...s,account:currentAuthority},b.model.providerID,b.model.modelID)!==authorizedKey)
+        const currentCredential=nativeCredential({...s,account:currentAuthority},b.model.providerID,b.model.modelID);
+        if(currentCredential.key!==authorizedCredential.key||
+           currentCredential.account_id!==authorizedCredential.account_id||
+           currentCredential.gateway_id!==authorizedCredential.gateway_id)
           throw Object.assign(new Error("Provider authorization changed; submit again"),{status:409});
         if(a.admissionCancelled)throw Object.assign(new Error("Pi submission stopped"),{status:409});
         if(budgetMode&&!canUseBudgetMode())
