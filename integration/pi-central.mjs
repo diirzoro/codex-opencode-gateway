@@ -1452,7 +1452,7 @@ function budgetApprovalSignature(scope, sessionId, request){
     scope.workspaceId,scope.projectId,sessionId,
     model?.providerID,model?.modelID,budget?.mode,budget?.approvalId,
     budget?.approvedAt,budget?.estimatedInput,budget?.estimatedOutput,
-    budget?.planId??null,budget?.inventoryFingerprint??null,digest
+    budget?.planId??null,budget?.inventoryFingerprint??null,budget?.reusePlanScope===true,digest
   ])).digest("hex");
 }
 function budgetProjectInventory(scope){
@@ -2659,8 +2659,11 @@ const server=http.createServer(async(req,res)=>{
         return error(res,409,"Run analysis again to review an explicit list of files for the plan","not_submitted");
       if(earlierBudgetPlan&&a.budgetExternalExtensions)
         return error(res,503,"Scoped execution requires a Pi session without external extensions","not_submitted");
+      const reusePlanScope=budgetMode==="execution"&&budget.reusePlanScope===true;
+      if(reusePlanScope&&(!earlierBudgetPlan||!budget.inventoryFingerprint))
+        return error(res,409,"Approve the current project version and its explicit file list","not_submitted");
       if(budgetMode==="execution"&&((budget.planId??null)!==(earlierBudgetPlan?.id??null)||
-         (earlierBudgetPlan&&earlierBudgetPlan.fingerprint!==budgetProjectInventory(s).fingerprint)))
+         (earlierBudgetPlan&&!reusePlanScope&&earlierBudgetPlan.fingerprint!==budgetProjectInventory(s).fingerprint)))
         return error(res,409,"Project files changed after analysis; review a new plan and estimate","not_submitted");
       const parsed=piPromptParts(b.parts,s,a.id);
       const {message,images}=parsed;
@@ -2710,7 +2713,8 @@ const server=http.createServer(async(req,res)=>{
         if(budgetMode&&!canUseBudgetMode())
           throw Object.assign(new Error("This budget mode is disabled by the administrator"),{status:403});
         const inventory=budgetMode?budgetProjectInventory(s):null;
-        const reviewedFingerprint=earlierBudgetPlan?.fingerprint??budget?.inventoryFingerprint;
+        const reviewedFingerprint=reusePlanScope?budget.inventoryFingerprint:
+          earlierBudgetPlan?.fingerprint??budget?.inventoryFingerprint;
         if(reviewedFingerprint&&reviewedFingerprint!==inventory.fingerprint)
           throw Object.assign(new Error("Project files changed; review a new plan and estimate"),{status:409});
         if(images.length&&Array.isArray(a.session.model?.input)&&
@@ -2750,9 +2754,14 @@ const server=http.createServer(async(req,res)=>{
               a.budgetWritePaths=new Set(earlierBudgetPlan.files);
               a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit"].includes(name)));
             }
-            prompt=(plan?"Previously approved analysis for this same project (review for freshness):\n"+
-              plan+"\n\nApproved write paths:\n"+earlierBudgetPlan.files.join("\n")+
-              "\nShell and extension commands are unavailable for this scoped run.\n\n":"No preceding analysis is available. Ask for clarification if needed.\n\n")+
+            const approvedScope=earlierBudgetPlan?"Approved write paths:\n"+
+              earlierBudgetPlan.files.join("\n")+
+              "\nShell and extension commands are unavailable for this scoped run.\n\n":"";
+            const planContext=reusePlanScope?
+              "Read the current files and follow the current user goal. Disregard superseded analysis.\n\n":
+              plan?"Previously approved analysis for this same project (review for freshness):\n"+plan+"\n\n":
+              "No preceding analysis is available. Ask for clarification if needed.\n\n";
+            prompt=planContext+approvedScope+
               "Execute only the user's requested scope, report changed files and actual test results. "+
               "Do not claim unrun tests passed.\n\nUser goal:\n"+message;
           }

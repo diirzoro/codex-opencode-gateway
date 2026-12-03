@@ -2232,9 +2232,21 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       'يشمل التقدير الطلب الحالي والسياق المعروف. قد تزيد المرفقات وقراءة الملفات والاستدعاءات الإضافية من الاستهلاك. رصيد المزوّد غير معروف وسقف الدولار للمهمة غير متاح.'));
     const close=btn('budgetCancel', 'Cancel','إلغاء',()=>dialog.close());
     const proceed=btn('budgetProceed','Continue','متابعة',async()=>{});
-    close.type=proceed.type='button';proceed.disabled=true;
+    const reanalyze=btn('budgetReanalyze','Analyze current files','حلّل الملفات الحالية',()=>{
+      dialog.close();
+      void chooseBudget('analysis');
+    });
+    close.type=proceed.type=reanalyze.type='button';proceed.disabled=true;
+    reanalyze.hidden=true;
     const planPreview=textElement('details','','budget-review-plan');
     const planSummary=textElement('summary',tr('Review plan, files and tests','مراجعة الخطة والملفات والاختبارات'));
+    const reuseScope=textElement('label','');
+    const reuseScopeInput=document.createElement('input');
+    reuseScopeInput.type='checkbox';
+    reuseScope.hidden=true;
+    reuseScope.append(reuseScopeInput,document.createTextNode(' '+tr(
+      'Use the current request and limit edits to the listed files.',
+      'نفّذ الطلب الحالي مع حصر التعديل في الملفات المدرجة.')));
     const planText=textElement('pre','');planText.style.whiteSpace='pre-wrap';
     planText.style.maxHeight='180px';planText.style.overflow='auto';
     planPreview.append(planSummary,planText);
@@ -2249,8 +2261,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     search.disabled=true;
     search.setAttribute('aria-label',search.placeholder);
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
-    choices.append(close,proceed);
-    dialog.append(header,status,planPreview,search,cards,capNote,choices);
+    choices.style.flexWrap='wrap';
+    choices.append(close,reanalyze,proceed);
+    dialog.append(header,status,planPreview,reuseScope,search,cards,capNote,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2276,6 +2289,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           planId=state.plan_id;
           scopeRequired=state.plan_requires_scope===true;
           stalePlan=state.plan_stale===true||scopeRequired;
+          reanalyze.hidden=!stalePlan||policy.budget_modes.analysis!==true;
+          reuseScope.hidden=!stalePlan||scopeRequired||!inventoryFingerprint;
           planPreview.open=true;
           planText.textContent=String(state.plan);
           if(!scopeRequired)planText.textContent+='\n\n'+tr(
@@ -2314,6 +2329,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         entries.push({provider:p,model:m,input,output,minInput,minOutput,amount,minimum});
       }
       search.disabled=false;
+      const canProceed=()=>Boolean(option&&(!stalePlan||(!reuseScope.hidden&&reuseScopeInput.checked)));
+      reuseScopeInput.onchange=()=>{proceed.disabled=!canProceed();};
       function renderBudgetChoices(){
         if(search.disabled)return;
         const query=search.value.trim().toLocaleLowerCase();
@@ -2330,8 +2347,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         status.textContent=scopeRequired?
           tr('Run Analysis again to create a plan with an explicit file list.',
              'أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
-          stalePlan?tr('Project files changed. Run Analysis again before using this plan.',
-             'تغيّرت ملفات المشروع. أعد التحليل قبل استخدام هذه الخطة.'):
+          stalePlan?tr('Project files changed. Analyze again or approve the listed files for the current request.',
+             'تغيّرت ملفات المشروع. أعد التحليل أو وافق على الملفات المدرجة لتنفيذ الطلب الحالي.'):
           results.length?
             tr('Choose a model.','اختر نموذجًا.'):
             tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
@@ -2348,7 +2365,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             ' · '+tr('Input','إدخال')+' ≈ '+entry.minInput+'–'+entry.input+
             ' · '+tr('Output','إخراج')+' ≈ '+entry.minOutput+'–'+entry.output);
           description.style.display='block';
-          radio.onchange=()=>{option=entry;proceed.disabled=stalePlan;};
+          radio.onchange=()=>{option=entry;proceed.disabled=!canProceed();};
           if(mode==='analysis'&&entry.model.id===p.default_model&&
              entry.amount===0&&entry.model.platform_locked===true){
             radio.checked=true;
@@ -2362,9 +2379,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       search.oninput=renderBudgetChoices;
       renderBudgetChoices();
       proceed.onclick=async()=>{
-        if(!option||stalePlan||confirming)return;
+        if(!canProceed()||confirming)return;
+        const reusePlanScope=stalePlan&&reuseScopeInput.checked;
         const selected=option;
-        const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected;
+        const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected&&(!stalePlan||reuseScopeInput.checked===reusePlanScope);
         if(!current())return;
         confirming=true;proceed.disabled=true;
         try{
@@ -2375,11 +2393,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           budgetApproval={mode,providerID:selected.provider.id,modelID:selected.model.id,
             estimatedInput:selected.input,estimatedOutput:selected.output,
             approvalId:crypto.randomUUID(),approvedAt:Date.now(),
-            approved:true,owner,workspaceId,sessionId,text,planId,inventoryFingerprint};
+            approved:true,owner,workspaceId,sessionId,text,planId,inventoryFingerprint,reusePlanScope};
           dialog.close();
           await q('promptForm').onsubmit({preventDefault(){}});
         }catch(error){budgetApproval=null;status.textContent=error.message;toast(error.message);}
-        finally{confirming=false;proceed.disabled=!option||stalePlan;}
+        finally{confirming=false;proceed.disabled=!canProceed();}
       };
     }catch(error){if(dialog.open)status.textContent=error.message;}
   }
@@ -3011,7 +3029,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
                mode:stageConsent.mode,approved:true,
                estimatedInput:stageConsent.estimatedInput,estimatedOutput:stageConsent.estimatedOutput,
                approvalId:stageConsent.approvalId,approvedAt:stageConsent.approvedAt,planId:stageConsent.planId,
-               inventoryFingerprint:stageConsent.inventoryFingerprint
+               inventoryFingerprint:stageConsent.inventoryFingerprint,reusePlanScope:stageConsent.reusePlanScope
              }}:{})
         });
         if(receipt?.handled){
