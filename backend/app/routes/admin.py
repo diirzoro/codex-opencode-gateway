@@ -14,6 +14,7 @@ from ..models import BillingMethod, GithubConnection, PaymentOrder, Plan, Platfo
 from ..models.platform import get_policy
 from ..models.management import SupportEmailPlacement, SupportMessage
 from ..services import github
+from ..services.resend_webhook import is_support_mail as _is_support_mail, support_mailboxes as _support_mailboxes
 from ..services.accounts import user_payload
 from .dependencies import require_admin
 
@@ -1086,7 +1087,7 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     accounts=dict(existing.get('provider_accounts') or {})
     old_provider=existing.get('provider','resend')
     if old_provider in email_delivery.PROVIDERS:
-        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key','feedback_recipient')}
+        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key','feedback_recipient','resend_webhook_secret')}
     selected=accounts.get(data.provider,{})
     sender=data.smtp_from or selected.get('smtp_from') or email_delivery.DEFAULT_SENDER
     if not sender.endswith("@opencode-gateway.codes") or any(c in sender for c in "\r\n<> ,"):
@@ -1108,6 +1109,7 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     cfg['provider_accounts']=accounts
     # Read credentials belong to Resend, independent of the active sender.
     if existing.get('feedback_recipient'):cfg['feedback_recipient']=existing['feedback_recipient']
+    if existing.get('resend_webhook_secret'):cfg['resend_webhook_secret']=existing['resend_webhook_secret']
     if existing.get('inbox_api_key'):cfg['inbox_api_key']=existing['inbox_api_key']
     elif data.provider=='resend' and data.api_key:cfg['inbox_api_key']=data.api_key
     admin_email_config.save(db,actor.id,cfg)
@@ -1139,11 +1141,13 @@ def delete_provider_key(provider: str, actor: User = Depends(require_admin), db:
         # Rebuild a flattened top-level config so smtp_settings/ready stay correct.
         inbox=existing.get('inbox_api_key')
         recipient=existing.get('feedback_recipient')
+        webhook_secret=existing.get('resend_webhook_secret')
         existing={'provider':new_active}
         if new_active in accounts:
             existing.update(accounts[new_active])
         if inbox:existing['inbox_api_key']=inbox
         if recipient:existing['feedback_recipient']=recipient
+        if webhook_secret:existing['resend_webhook_secret']=webhook_secret
     existing['provider_accounts']=accounts
     admin_email_config.save(db,actor.id,existing)
     return {'deleted':True,'provider':provider}
@@ -1165,6 +1169,31 @@ def save_inbox_credential(data:SupportInboxCredential,actor:User=Depends(require
     config["inbox_api_key"]=data.api_key
     admin_email_config.save(db,actor.id,config)
     return {"configured":True,"address":"support@opencode-gateway.codes"}
+
+class ResendWebhookConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    secret: str = Field(min_length=10, max_length=512)
+
+
+@router.get("/service-integrations/resend-webhook")
+def resend_webhook_status(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config
+    config = admin_email_config.read(db) or {}
+    return {"configured": bool(config.get("resend_webhook_secret"))}
+
+
+@router.put("/service-integrations/resend-webhook")
+def save_resend_webhook(data: ResendWebhookConfig, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config, resend_webhook
+    try:
+        resend_webhook.signing_key(data.secret)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid Resend webhook signing secret") from error
+    config = admin_email_config.read(db) or {}
+    config["resend_webhook_secret"] = data.secret
+    admin_email_config.save(db, actor.id, config)
+    return {"configured": True}
+
 
 class AdminDraftWrite(BaseModel):
     model_config=ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1282,51 +1311,39 @@ def _is_mail_uuid(value: str) -> bool:
         return False
 
 
-def _support_mailboxes(config: dict) -> set[str]:
-    addresses = {"support@opencode-gateway.codes"}
-    feedback_address = str(config.get("feedback_recipient") or "").strip().lower()
-    if feedback_address.rpartition("@")[2] == "opencode-gateway.codes":
-        addresses.add(feedback_address)
-    return addresses
-
-
-def _is_support_mail(recipients, mailboxes: set[str]) -> bool:
-    return isinstance(recipients, list) and any(
-        isinstance(address, str) and address.strip().lower() in mailboxes
-        for address in recipients
-    )
-
-
 @router.get("/service-integrations/support-inbox")
 def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db),
                   folder: Literal["received", "archive", "trash"] = "received"):
     """Admin-only, read-only metadata for messages addressed to support mailbox."""
+    records = list(db.scalars(select(SupportEmailPlacement).where(SupportEmailPlacement.folder == folder)
+                              .order_by(SupportEmailPlacement.received_at.desc(), SupportEmailPlacement.id.desc())
+                              .limit(51)))
+    cached = [{"id": str(item.id), "from": item.sender, "subject": item.subject,
+               "created_at": item.received_at} for item in records[:50]]
     if folder != "received":
-        records = list(db.scalars(select(SupportEmailPlacement).where(SupportEmailPlacement.folder == folder)
-                                  .order_by(SupportEmailPlacement.received_at.desc(), SupportEmailPlacement.id.desc())))
-        return {"configured": True, "items": [
-            {"id": str(item.id), "from": item.sender, "subject": item.subject, "created_at": item.received_at}
-            for item in records
-        ], "has_more": False}
-    from ..services import admin_email_config
-    cfg=admin_email_config.read(db) or {}
-    key=cfg.get("inbox_api_key")
-    if not key:return {"configured":False,"items":[],"reason":"Receiving API key has not been configured"}
-    from ..services.email_delivery import read_resend
-    payload=read_resend("/emails/receiving",key)
-    items=[]
+        return {"configured": True, "items": cached, "has_more": len(records) > 50}
+
+    from ..services import admin_email_config, email_delivery
+    cfg = admin_email_config.read(db) or {}
+    key = cfg.get("inbox_api_key")
+    payload = {}
+    warning = None
+    if key:
+        try:
+            payload = email_delivery.read_resend("/emails/receiving", key)
+        except HTTPException as error:
+            warning = error.detail
     mailboxes = _support_mailboxes(cfg)
-    for message in payload.get("data",[]):
-        if not isinstance(message,dict):continue
-        recipients=message.get("to") or []
-        if not _is_support_mail(recipients, mailboxes):
-            continue
-        items.append({"id":str(message.get("id","")),"from":str(message.get("from",""))[:254],
-                      "subject":str(message.get("subject",""))[:300],
-                      "created_at":str(message.get("created_at",""))})
+    items = [
+        {"id": str(message.get("id", "")), "from": str(message.get("from", ""))[:254],
+         "subject": str(message.get("subject", ""))[:300], "created_at": str(message.get("created_at", ""))}
+        for message in payload.get("data", []) if isinstance(message, dict)
+        and _is_support_mail(message.get("received_for") or message.get("to"), mailboxes)
+    ]
     ids = [_uuid.UUID(item["id"]) for item in items if _is_mail_uuid(item["id"])]
     moved = {str(value) for value in db.scalars(select(SupportEmailPlacement.id)
                                                 .where(SupportEmailPlacement.id.in_(ids)))} if ids else set()
+    items = cached + [item for item in items if item["id"] not in moved]
     notices = {}
     for item in items:
         match = re.fullmatch(r"OpenCode Gateway · Customer (?:complaint|suggestion) · ([0-9a-f-]{36})",
@@ -1334,9 +1351,11 @@ def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db),
         if match and _is_mail_uuid(match[1]):
             notices[item["id"]] = _uuid.UUID(match[1])
     saved = set(db.scalars(select(SupportMessage.id).where(SupportMessage.id.in_(list(notices.values()))))) if notices else set()
-    return {"configured":True,"items":[item for item in items if item["id"] not in moved
-                                       and notices.get(item["id"]) not in saved],
-            "has_more":bool(payload.get("has_more",False))}
+    items = [item for item in items if notices.get(item["id"]) not in saved]
+    items.sort(key=lambda item: item["created_at"], reverse=True)
+    return {"configured": bool(key or cfg.get("resend_webhook_secret") or cached),
+            "items": items[:50], "has_more": bool(payload.get("has_more") or len(items) > 50 or len(records) > 50),
+            "warning": warning}
 
 @router.get("/service-integrations/sent-emails/{message_id}")
 def resend_sent_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db:Session=Depends(get_db)):
@@ -1364,7 +1383,7 @@ def support_inbox_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db
     from ..services.email_delivery import read_resend
     email=read_resend("/emails/receiving/"+str(message_id),key)
     recipients=email.get("to") or []
-    if not _is_support_mail(recipients, _support_mailboxes(cfg)):
+    if not _is_support_mail(email.get("received_for") or recipients, _support_mailboxes(cfg)):
         raise HTTPException(404,"Support email not found")
     # Plain text only; never render untrusted email HTML.
     return {"id":str(message_id),"subject":str(email.get("subject",""))[:300],
@@ -1385,7 +1404,8 @@ def move_support_email(message_id: _uuid.UUID, data: SupportEmailFolderChange,
 
     existing = db.get(SupportEmailPlacement, message_id)
     if data.folder == "received":
-        db.execute(delete(SupportEmailPlacement).where(SupportEmailPlacement.id == message_id))
+        if existing:
+            existing.folder = "received"
     else:
         if existing:
             sender, subject, received_at = existing.sender, existing.subject, existing.received_at

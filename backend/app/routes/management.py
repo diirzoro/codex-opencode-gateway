@@ -9,7 +9,7 @@ from sqlalchemy import select, update, func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, AuthSession, Workspace, GithubConnection, Country, Region, City
-from ..models.management import BillingMethod, AccountAudit, PasswordReset, SupportMessage
+from ..models.management import BillingMethod, AccountAudit, PasswordReset, SupportMessage, SupportEmailPlacement
 from ..schemas.account import RegisterRequest
 from ..security.passwords import hash_password, verify_password
 from ..security.sessions import (hash_session_token, new_reactivation_token,
@@ -68,6 +68,51 @@ def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_
     record.email_accepted = True
     db.commit()
     return {"accepted": True, "id": reference}
+
+
+@router.post("/support/resend/webhook")
+async def receive_resend_email(request: Request, db: Session = Depends(get_db)):
+    from sqlalchemy.dialects.postgresql import insert
+    from ..services import admin_email_config, resend_webhook
+
+    config = admin_email_config.read(db) or {}
+    secret = config.get("resend_webhook_secret")
+    if not secret:
+        raise HTTPException(503, "Resend inbound webhook is not configured")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > resend_webhook.MAX_BODY_BYTES:
+            raise HTTPException(413, "Webhook payload exceeds limit")
+        raw.extend(chunk)
+    body = bytes(raw)
+    if not resend_webhook.valid_signature(secret, request.headers, body):
+        raise HTTPException(401, "Invalid webhook signature")
+    try:
+        event = json.loads(body)
+        if not isinstance(event, dict):
+            raise ValueError
+        if event.get("type") != "email.received":
+            return {"accepted": True}
+        data = event["data"]
+        if not isinstance(data, dict):
+            raise ValueError
+        email_id = uuid.UUID(data["email_id"])
+        sender, subject, received_at = (
+            data.get("from", ""), data.get("subject") or "", data.get("created_at", ""))
+        if not all(isinstance(value, str) and "\x00" not in value for value in (sender, subject, received_at)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(422, "Invalid received email event") from error
+
+    recipients = data.get("received_for") or data.get("to")
+    if not resend_webhook.is_support_mail(recipients, resend_webhook.support_mailboxes(config)):
+        return {"accepted": True}
+    statement = insert(SupportEmailPlacement).values(
+        id=email_id, folder="received", sender=sender[:254], subject=subject[:300],
+        received_at=received_at[:64])
+    db.execute(statement.on_conflict_do_nothing(index_elements=[SupportEmailPlacement.id]))
+    db.commit()
+    return {"accepted": True}
 
 
 class SupportReply(BaseModel):

@@ -78,6 +78,16 @@
   Object.assign(copy.en,{adminEmailNav:'Email & Verification',adminEmailCenterTitle:'Email & Verification',adminEmailCenterLead:'Manage email delivery, verification, and support inbox securely.',adminEmailProviders:'Providers',adminEmailServices:'Services',adminEmailInbox:'Support Inbox',adminEmailRefresh:'Refresh status',adminEmailDelivery:'Email Delivery'});
   Object.assign(copy.ar,{adminEmailNav:'البريد والتحقق الإلكتروني',adminEmailCenterTitle:'البريد والتحقق الإلكتروني',adminEmailCenterLead:'إدارة إرسال البريد والتحقق من الحسابات وبريد الدعم بأمان.',adminEmailProviders:'المزوّدون',adminEmailServices:'الخدمات',adminEmailInbox:'بريد الدعم',adminEmailRefresh:'تحديث الحالة',adminEmailDelivery:'إرسال البريد الإلكتروني'});
   Object.assign(copy.en,{
+    adminResendWebhookTitle:'Receive new mail from Resend',
+    adminResendWebhookHelp:'Add this URL to Resend Webhooks and select email.received. Then save the signing secret shown by Resend.',
+    adminResendWebhookSecretLabel:'Webhook signing secret',adminResendWebhookSave:'Save signing secret'
+  });
+  Object.assign(copy.ar,{
+    adminResendWebhookTitle:'استقبال البريد الجديد عبر Resend',
+    adminResendWebhookHelp:'أضف هذا الرابط في Webhooks داخل Resend واختر email.received، ثم احفظ سر التوقيع الذي يعرضه Resend.',
+    adminResendWebhookSecretLabel:'سر توقيع Webhook',adminResendWebhookSave:'حفظ سر التوقيع'
+  });
+  Object.assign(copy.en,{
     adminLoadOlderFeedback:'Load older customer messages',adminMailComposeNew:'New message',adminMailComposeTo:'To',adminMailComposeSubject:'Subject',
     adminMailComposeBody:'Message',adminMailComposeSend:'Send',adminMailComposeDraft:'Save draft',
     adminMailComposeCancel:'Cancel',adminMailComposeHint:'Plain text · no attachments'
@@ -545,6 +555,7 @@
       items.sort((left,right)=>(Date.parse(right.created_at)||0)-(Date.parse(left.created_at)||0));
       const errors=[];
       if(mail.status==='rejected')errors.push(tr('Email inbox: ','وارد البريد: ')+mail.reason.message);
+      else if(mail.value.warning)errors.push(tr('Resend listing: ','قائمة Resend: ')+mail.value.warning);
       else if(!mail.value.configured)errors.push(tr('Configure the Resend reading key to load email.','اضبط مفتاح قراءة Resend لتحميل البريد.'));
       if(feedback.status==='rejected')errors.push(tr('Customer messages could not be loaded.','تعذّر تحميل رسائل العملاء.'));
       return {configured:true,items,errors,support,hasOlderFeedback:Boolean(feedback.value?.has_more)||
@@ -720,7 +731,7 @@
               returnButton.type='button';
               returnButton.onclick=()=>{q('adminInboxTab').querySelector('.mailbox')?.classList.remove('has-selection');row.focus();};
               reader.replaceChildren(returnButton,textElement('h3',subject),textElement('p',error.message));
-              if(incoming&&!msg.feedback&&folder!=='received')renderMailActions(reader,msg,endpoint,folder,selected);
+              if(incoming&&!msg.feedback)renderMailActions(reader,msg,endpoint,folder,selected);
             }
           };
           list.append(row);
@@ -803,6 +814,40 @@
     q('adminMailArchive').onclick=()=>{mailFolder='archive';readSupportInbox();};
     q('adminMailTrash').onclick=()=>{mailFolder='trash';readSupportInbox();};
     q('adminInboxRead').onclick=readSupportInbox;
+    const webhookEndpoint='/api/admin/service-integrations/resend-webhook';
+    const webhookField=q('adminResendWebhookSecret');
+    const webhookSave=q('adminResendWebhookSave');
+    const webhookStatus=q('adminResendWebhookStatus');
+    const webhookDetails=webhookField.closest('details');
+    const describeWebhook=configured=>configured?
+      tr('Signing secret saved. Send a test email to verify receipt.','سر التوقيع محفوظ. أرسل بريدًا تجريبيًا للتحقق من الاستقبال.'):
+      tr('Signing secret is not configured.','سر التوقيع غير مضبوط.');
+    webhookDetails.addEventListener('toggle',async()=>{
+      if(!webhookDetails.open||!admin())return;
+      const owner=currentUser.id;
+      try{
+        const result=await api(webhookEndpoint);
+        if(mailAlive(owner))webhookStatus.textContent=describeWebhook(result.configured);
+      }catch(error){if(mailAlive(owner))webhookStatus.textContent=error.message;}
+    });
+    webhookSave.onclick=async()=>{
+      if(!admin()||webhookSave.disabled)return;
+      const owner=currentUser.id;
+      const secret=webhookField.value.trim();
+      if(!secret){webhookStatus.textContent=tr('Enter the webhook signing secret first.','أدخل سر توقيع Webhook أولًا.');return;}
+      webhookSave.disabled=true;
+      try{
+        const result=await api(webhookEndpoint,{method:'PUT',body:JSON.stringify({secret})});
+        if(mailAlive(owner)){
+          webhookField.value='';
+          webhookStatus.textContent=describeWebhook(result.configured);
+        }
+      }catch(error){if(mailAlive(owner))webhookStatus.textContent=error.message;}
+      finally{webhookSave.disabled=false;}
+    };
+    window.addEventListener('authentication-cleared',()=>{
+      webhookField.value='';webhookStatus.textContent='';webhookDetails.open=false;
+    });
     q('adminInboxSaveKey').onclick=async()=>{
       const field=q('adminInboxApiKey'),button=q('adminInboxSaveKey');
       if(!field.value){q('adminInboxStatus').textContent='أدخل مفتاح قراءة البريد أولًا';return;}

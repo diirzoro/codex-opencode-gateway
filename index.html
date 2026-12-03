@@ -736,6 +736,14 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 <p class="lead" data-i18n="adminMailConnectionHelp">Messages are retrieved from Resend, not fabricated.</p><p>للقراءة استخدم مفتاح Resend بصلاحية Full access؛ مفتاح Sending access للإرسال فقط. يُحفظ مفتاح القراءة منفصلًا ولا يغيّر مفتاح الإرسال. / Use a Resend Full access key for mailbox reads; sending credentials stay separate.</p>
 <label class="field"><span data-i18n="adminMailReadKey">Read-capable Resend API key</span><input id="adminInboxApiKey" type="password" autocomplete="new-password"></label>
 <button type="button" class="button ghost small" id="adminInboxSaveKey" data-i18n="adminMailSaveKey">Save encrypted key</button>
+<section class="mailbox-webhook">
+  <h3 data-i18n="adminResendWebhookTitle">Receive new mail from Resend</h3>
+  <p data-i18n="adminResendWebhookHelp">Add this URL to Resend Webhooks and select email.received. Then save the signing secret shown by Resend.</p>
+  <code dir="ltr">https://opencode-gateway.codes/api/support/resend/webhook</code>
+  <label class="field"><span data-i18n="adminResendWebhookSecretLabel">Webhook signing secret</span><input id="adminResendWebhookSecret" type="password" autocomplete="off" maxlength="512"></label>
+  <button type="button" class="button ghost small" id="adminResendWebhookSave" data-i18n="adminResendWebhookSave">Save signing secret</button>
+  <p id="adminResendWebhookStatus" role="status"></p>
+</section>
 </details></section>
 <section id="adminServicesTab" hidden><h2>تفعيل الخدمات · Service Toggles</h2><div id="adminServiceToggles" aria-live="polite"></div><p class="lead">اضغط بطاقة الخدمة لتغيير إعدادها. الخدمات غير المنفّذة موضحة في القسم المطوي.</p></section>
 </div></section>
@@ -900,6 +908,10 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 #adminInboxTab .mailbox-address+.mailbox-address{margin-block-start:6px}
 #adminInboxTab .mailbox-connection{margin-block-start:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
 #adminInboxTab .mailbox-connection summary{font-weight:650;cursor:pointer}
+#adminInboxTab .mailbox-webhook{margin-block-start:18px;padding-block-start:14px;border-block-start:1px solid var(--line)}
+#adminInboxTab .mailbox-webhook h3{margin:0 0 6px}
+#adminInboxTab .mailbox-webhook code{display:block;overflow-wrap:anywhere;margin-block:10px}
+#adminInboxTab .mailbox-webhook .field{max-width:540px}
 #adminInboxTab .mailbox-main{min-width:0}#adminInboxTab .mailbox-toolbar{display:flex;gap:12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
 #adminInboxTab .mailbox-search{flex:1;min-width:0}#adminMailSearch{width:100%;border-radius:12px;padding:11px 14px}
 #adminMailSendReceipt:empty{display:none}#adminMailSendReceipt{margin:12px 16px;padding:12px 16px;border:1px solid var(--primary);background:var(--soft);color:var(--text);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
@@ -990,7 +1002,7 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
   <script defer src="native-session-client.js?v=20261201-sse-feedback"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261201-cloudflare-auth"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261203-support-mail-folders"></script>
+  <script defer src="dashboards.js?v=20261203-resend-inbound-webhook"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.
