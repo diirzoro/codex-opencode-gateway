@@ -26,7 +26,7 @@ def private(name):
             lower.endswith(('.pem', '.key', '.p12', '.pfx')))
 
 
-def export(workspace, output):
+def export(workspace, output, *, source_subdir=None):
     """POSIX descriptor-pinned export, fail closed on links/special files/races.
 
     Counts actual bytes read (not just stat); rejects changing files. Caller must
@@ -34,6 +34,8 @@ def export(workspace, output):
     """
     if os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW'):
         raise HTTPException(503, 'Secure preview snapshot export is unavailable')
+    if source_subdir not in {None, 'frontend'}:
+        raise ValueError('Unsupported preview source directory')
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     count = total = entries = 0
     root = workspaces.root_for(workspace)
@@ -79,7 +81,14 @@ def export(workspace, output):
                             else:
                                 raise HTTPException(403, 'Links and special files cannot enter a preview snapshot')
                         finally: os.close(fd)
-                walk(rootfd)
+                if source_subdir:
+                    sourcefd = os.open(source_subdir, flags | os.O_DIRECTORY, dir_fd=rootfd)
+                    try:
+                        walk(sourcefd)
+                    finally:
+                        os.close(sourcefd)
+                else:
+                    walk(rootfd)
         finally: os.close(rootfd)
     except OSError:
         raise HTTPException(403, 'Preview source is missing, unsafe or changed during export') from None

@@ -179,3 +179,124 @@ def test_building_status_does_not_issue_browser_access():
         with urlopen(request) as response:result=json.load(response)
         assert result['state']=='building' and result['browser_lease'] is None
     finally:server.shutdown();thread.join();server.server_close()
+
+
+def test_vite_frontend_is_prepared_from_split_project(monkeypatch, tmp_path):
+    from app.services import preview_runner as runner, workspaces
+
+    workspace = SimpleNamespace(id='11111111-1111-1111-1111-111111111111')
+    monkeypatch.setattr(workspaces, 'root_for', lambda workspace: tmp_path)
+    monkeypatch.setenv('PREVIEW_REACT_BUILD_ENABLED', '1')
+    frontend = tmp_path / 'frontend'
+    frontend.mkdir()
+    (frontend / 'package.json').write_text('{"devDependencies":{"vite":"6.0.0"}}')
+    (frontend / 'package-lock.json').write_text('{"lockfileVersion":3,"packages":{}}')
+    (frontend / 'index.html').write_text('<main>Frontend</main>')
+    (frontend / '.env').write_text('PRIVATE=excluded')
+    backend = tmp_path / 'backend'
+    backend.mkdir()
+    (backend / 'server.py').write_text('# FastAPI entry')
+    (backend / 'requirements.txt').write_text('fastapi')
+    calls = []
+
+    class Worker:
+        def request(self, operation, payload):
+            calls.append(operation)
+            if operation == 'prepare':
+                assert payload['framework'] == 'vite'
+                assert payload['build_static']
+                snapshot = base64.b64decode(payload['archive'])
+                with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
+                    assert set(archive.getnames()) == {'package.json', 'package-lock.json', 'index.html'}
+            return {'state': 'building'} if operation == 'start' else {}
+
+    monkeypatch.setattr(runner, '_worker', Worker)
+    assert runner.plan(workspace)['package_preparation']['package_manager'] == 'npm'
+    assert runner.start(workspace)['state'] == 'building'
+    assert calls == ['status', 'prepare', 'start']
+
+    monkeypatch.delenv('PREVIEW_REACT_BUILD_ENABLED')
+    assert not runner.launch_options(workspace)['profile_available']
+    (frontend / 'dist').mkdir()
+    (frontend / 'dist/index.html').write_text('<main>Built frontend</main>')
+    assert runner.launch_options(workspace)['prebuilt_static']
+
+    (tmp_path / 'package.json').write_text('{"dependencies":{"next":"15.0.0"}}')
+    launch = runner.launch_options(workspace)
+    assert (launch['framework'], launch['source_subdir']) == ('nextjs', None)
+
+
+def test_frontend_snapshot_rejects_directory_symlink(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from app.services import preview_snapshot, workspaces
+
+    workspace = tmp_path / 'workspace'
+    outside = tmp_path / 'outside'
+    workspace.mkdir()
+    outside.mkdir()
+    (outside / 'index.html').write_text('outside source')
+    (workspace / 'frontend').symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(workspaces, 'root_for', lambda workspace_id: workspace)
+    with pytest.raises(HTTPException) as exc:
+        preview_snapshot.export(object(), io.BytesIO(), source_subdir='frontend')
+    assert exc.value.status_code == 403
+
+
+def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
+    import hmac
+    import time
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi import HTTPException, Response
+
+    from app.routes import workspaces as route
+    from app.services import preview_runner as runner
+
+    secret = 'preview-test-signing-key-' * 2
+    monkeypatch.setenv('PI_GATEWAY_INTERNAL_TOKEN', secret)
+    login_id, user_id, workspace_id = (uuid.uuid4() for _ in range(3))
+    now = datetime.now(timezone.utc)
+    login = SimpleNamespace(user_id=user_id, revoked_at=None, created_at=now, last_seen_at=now,
+                            expires_at=now + timedelta(hours=1),
+                            user=SimpleNamespace(status='active', password_hash='fixture'))
+    db = SimpleNamespace(get=lambda model, identifier: login if identifier == login_id else None)
+    workspace = object()
+    calls = []
+
+    def owned(_db, _model, identifier, owner):
+        assert identifier == workspace_id and owner == user_id
+        return workspace
+
+    def start(current):
+        assert current is workspace
+        calls.append('start')
+        return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
+
+    monkeypatch.setattr(route.manager, 'owned', owned)
+    monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True})
+    monkeypatch.setattr(runner, 'status', lambda current: {
+        'state': 'blocked', 'mode': 'isolated_runner_required',
+        'launch': {'source_subdir': 'frontend', 'profile_available': True}})
+    monkeypatch.setattr(runner, 'start', start)
+    monkeypatch.setattr(runner, 'fetch_asset', lambda current, path: Response('private application'))
+    expires = int(time.time()) + 30
+    request_body = route.AgentPreviewRequest(login_id=login_id, operation='start', expires=expires)
+    signature = hmac.new(secret.encode(), f'preview-v1:{workspace_id}:{login_id}:start:{expires}'.encode(),
+                         hashlib.sha256).hexdigest()
+    request = SimpleNamespace(headers={'x-pi-preview-signature': signature})
+
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(uuid.uuid4(), request_body, request, db)
+    assert error.value.status_code == 401 and not calls
+    status_body = request_body.model_copy(update={'operation': 'status'})
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(workspace_id, status_body, request, db)
+    assert error.value.status_code == 401 and not calls
+    assert route.agent_preview(workspace_id, request_body, request, db) == {
+        'state': 'running', 'mode': 'built_static', 'frontend_only': True,
+        'reason': None, 'http_status': 200}
+    login.revoked_at = now
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(workspace_id, request_body, request, db)
+    assert error.value.status_code == 401 and calls == ['start']

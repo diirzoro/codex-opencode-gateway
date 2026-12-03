@@ -27,7 +27,7 @@ def plan(workspace):
     framework=detected['framework']
     web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php'}
     family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else None
-    package_manager = preview_package_manager.detect(workspaces.root_for(workspace)) if family == "node" else None
+    package_manager = preview_package_manager.detect(workspaces.safe_path(workspace, detected.get("source_subdir") or "")) if family == "node" else None
     return {**preview_scheduling.classify(detected), "package_preparation":package_manager, "mode":"static" if framework=='html' else "isolated_runner_required",
             "runtime_family":family,"web_candidate":web,
             "state":"static_available" if framework=='html' else "blocked",
@@ -60,7 +60,8 @@ def launch_options(workspace):
     from . import workspaces
     detected = preview.detect(workspace)
     framework = detected['framework']
-    profile = PROFILES.get(framework)
+    source_subdir = detected.get('source_subdir')
+    profile = None if source_subdir else PROFILES.get(framework)
     if framework == 'java' and not workspaces.safe_path(workspace, 'Main.java').is_file():
         # Maven/Gradle projects require their own dependency/build stage.
         profile = None
@@ -86,10 +87,10 @@ def launch_options(workspace):
     build_static=framework in {'vite','react'} and os.environ.get('PREVIEW_REACT_BUILD_ENABLED')=='1'
     if build_static:
         profile=LaunchProfile('react_build',('node',))
-    elif framework in {'vite','react'} and workspaces.safe_path(workspace,'dist/index.html').is_file():
+    elif framework in {'vite','react'} and workspaces.safe_path(workspace, f'{source_subdir}/dist/index.html' if source_subdir else 'dist/index.html').is_file():
         profile=LaunchProfile('static',())
         prebuilt_static=True
-    return {'framework': framework, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
+    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
             'internal_port': profile.internal_port if profile else None,
@@ -177,7 +178,10 @@ def _start(workspace, *, fresh=False):
             if "unregistered_job" not in str(exc):
                 raise
         with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024) as spool:
-            export(workspace, spool)
+            if info.get('source_subdir'):
+                export(workspace, spool, source_subdir=info['source_subdir'])
+            else:
+                export(workspace, spool)
             spool.seek(0)
             snapshot=spool.read()
         if compare_static:

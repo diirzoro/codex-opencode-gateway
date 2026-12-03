@@ -67,6 +67,7 @@ app = FastAPI(title="Pi Gateway API", version="0.1.0", lifespan=lifespan)
 app.include_router(auth.router); app.include_router(profile.router); app.include_router(locations.router); app.include_router(admin.router)
 app.include_router(native_sessions.router)
 app.include_router(workspaces.router)
+app.include_router(workspaces.agent_preview_router)
 app.include_router(preview_public.router)
 # Pi Central owns AI execution, messages, tools, approvals and SSE.
 # Gateway only controls account-owned credentials and metadata.

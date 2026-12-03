@@ -87,16 +87,17 @@ def detect(workspace):
         ("Cargo.toml", "rust"), ("go.mod", "go"), ("pubspec.yaml", "flutter"),
         ("pom.xml", "java"), ("build.gradle", "java"),
         ("Main.java", "java"), ("server.js", "node"), ("index.html", "html"),
+        ("frontend/package.json", "node"),
     )
     found = []
-    manifest = {}
+    manifests = {}
     for filename, kind in candidates:
         try:manifest_bytes=workspaces.file_bytes(workspace,filename,250000)
         except HTTPException as error:
             if error.status_code in {403,404,413}:continue
             raise
         found.append(filename)
-        if filename == "package.json":
+        if filename in {"package.json", "frontend/package.json"}:
             try:
                 data = json.loads(manifest_bytes.decode("utf-8"))
                 if isinstance(data, dict):
@@ -105,13 +106,15 @@ def detect(workspace):
                     dependencies = {**(base_deps if isinstance(base_deps,dict) else {}),
                                     **(dev_deps if isinstance(dev_deps,dict) else {})}
                     scripts = data.get("scripts") or {}
-                    manifest = {"dependencies":list(dependencies)[:120],
+                    manifests[filename] = {"dependencies":list(dependencies)[:120],
                                 "scripts":list(scripts)[:40] if isinstance(scripts,dict) else []}
             except (ValueError,UnicodeError,TypeError):
-                manifest = {}
+                pass
     files = set(found)
+    deps = set(manifests.get("package.json", {}).get("dependencies", []))
+    frontend_deps = set(manifests.get("frontend/package.json", {}).get("dependencies", []))
+    source_subdir = None
     if "package.json" in files:
-        deps = set(manifest.get("dependencies",[]))
         if "next" in deps: kind = "nextjs"
         elif "vite" in deps: kind = "vite"
         elif "@angular/core" in deps: kind = "angular"
@@ -133,9 +136,13 @@ def detect(workspace):
     # runner. A generic index.js may be a browser asset, so is not sufficient.
     elif "server.js" in files: kind = "node"
     elif "index.html" in files: kind = "html"
+    elif "vite" in frontend_deps and "next" not in frontend_deps:
+        kind = "vite"
+        source_subdir = "frontend"
     else: kind = "unknown"
     return {
         "framework": kind,
+        "source_subdir": source_subdir,
         "manifest_files": found,
         "preview_mode": "static" if kind == "html" else "requires_isolated_runner",
         "runnable_preview_available": kind == "html",

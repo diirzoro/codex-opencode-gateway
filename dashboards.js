@@ -1878,7 +1878,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(url.protocol!=='https:'||url.hostname===gateway.hostname||url.username||url.password||!url.pathname.startsWith('/preview/'))throw new Error(tr('A separate secure Preview origin is required.','يلزم عنوان HTTPS مستقل للمعاينة.'));
     return url.href;
   }
-  async function startPreview({fresh=false}={}){
+  async function startPreview({fresh=false,attachOnly=false}={}){
     updatePreviewIdentity();
     if(!activeWorkspace?.id||!activeProject?.id){setPreviewState('blocked');return;}
     clearPreview();setPreviewState('loading');const revision=previewRevision,id=activeWorkspace.id;
@@ -1897,9 +1897,19 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       let dynamicError=null;
       if(state.mode!=='static'){
         try {
-          let launched=await api('/api/workspaces/'+id+'/preview/start'+(fresh?'?fresh=true':''),{method:'POST'});
+          let launched;
+          if(attachOnly){
+            if(!['running','building'].includes(state.state)){
+              setPreviewState('blocked');
+              previewStatus.textContent=tr('The agent preview is no longer running.','معاينة الوكيل لم تعد قيد التشغيل.');
+              return;
+            }
+            launched={...state,url:state.state==='running'?'/api/workspaces/'+id+'/preview/live/':null};
+          }else{
+            launched=await api('/api/workspaces/'+id+'/preview/start'+(fresh?'?fresh=true':''),{method:'POST'});
+          }
           if(activeWorkspace?.id!==id||previewRevision!==revision){
-            if(launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
+            if(!attachOnly&&launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
             return;
           }
           if(launched.state==='building'){
@@ -1916,7 +1926,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
               launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:'built_static',execution_enabled:false};break;
             }
             if(!launched.url){
-              try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
+              if(!attachOnly)try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
               throw new Error(tr('Preview build exceeded its time limit.','تجاوز بناء المعاينة المهلة المحددة.'));
             }
           }
@@ -1926,6 +1936,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             if(activeWorkspace?.id!==id||previewRevision!==revision)return;
             previewResourceMode=launched.mode||null;
             frame.src=browserURL;frame.hidden=false;setPreviewState('ready');
+            if(state.launch?.source_subdir==='frontend'){
+              previewStatus.textContent=tr('Frontend preview. The API and database are unavailable in this preview.','معاينة الواجهة الأمامية. خادم API وقاعدة البيانات غير متاحين في هذه المعاينة.');
+              return;
+            }
             previewStatus.textContent=previewResourceMode==='built_static'?tr('Preview built from your current files. Refresh to rebuild after changes.','تم تجهيز المعاينة من ملفات المشروع الحالية. حدّثها لإظهار التغييرات الجديدة.'):previewResourceMode==='prebuilt_static'?tr('Existing React build · No app server is running. Rebuild the project to include source changes. Refresh reloads dist.','نتيجة بناء React موجودة · دون خادم تطبيق. يلزم إعادة البناء لإظهار تغييرات المصدر؛ التحديث يعيد تحميل dist.'):state.browser_access_required?tr('Running application preview · Read link lasts up to 5 minutes; Refresh renews access.','معاينة التطبيق تعمل · رابط القراءة صالح حتى 5 دقائق؛ زر التحديث يجدّد الوصول.'):tr('Running application preview','معاينة التطبيق تعمل');
             return;
           }
@@ -2018,6 +2032,14 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       finally{chatPreviewPending=false;button.disabled=!valid(action)||Boolean(window.workspaceSubmissionBlocked?.());}
     },'button ghost small');
     button.disabled=Boolean(window.workspaceSubmissionBlocked?.());card.append(button,status);host.append(card);
+  };
+  window.openAgentProjectPreview=async(workspaceId,sessionId)=>{
+    const current=()=>document.contains(previewPanel)&&activeWorkspace?.id===workspaceId&&activeSession?.id===sessionId;
+    if(!current())return;
+    await setPanel('preview');
+    if(!current())return;
+    if(shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open')))togglePane();
+    await startPreview({attachOnly:true});
   };
   const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
   [...previewActions.children].forEach((button,index)=>{const label=button.textContent;button.title=label;button.setAttribute('aria-label',label);button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+previewIcons[index]+'</svg>';});

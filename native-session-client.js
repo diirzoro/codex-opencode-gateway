@@ -574,6 +574,10 @@
             stage:"tool_activity",files:file?[{path:file,operation}]:[]
           });
         }
+        const preview=p.result?.details;
+        if(finished&&!p.isError&&tool==="project_preview"&&preview?.operation==="start"&&
+           ["running","building","static_available"].includes(preview.state)&&activeSession?.id===id)
+          void window.openAgentProjectPreview?.(row.workspace_id,id);
         if(finished&&tool==="todo")
           void window.refreshWorkspaceTodos?.(true);
         if(finished&&!p.isError&&["write","edit","bash","apply_patch"].includes(tool))

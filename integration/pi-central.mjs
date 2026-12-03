@@ -880,18 +880,20 @@ class SdkAgent {
     settingsManager.setProjectTrusted(false);
     // Reuse installed todo extensions where present. Otherwise load the
     // replacement-friendly Pi extension with native session tool results.
-    let todoFallback=[];
+    let todoFallback=[],previewParameters;
     try{
       const {Type}=await import("typebox");
       if(Type?.Object&&Type?.Literal)
         todoFallback=[piTodoExtension(Type)];
+      if(Type?.Object&&Type?.Literal)
+        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status")])});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
       if(agent?.budgetStage==="analysis"&&event.toolName!=="read")
         return {block:true,reason:"Analysis can only read indexed files in this project."};
-      if(agent?.budgetWritePaths&&!["read","write","edit"].includes(event.toolName))
-        return {block:true,reason:"Approved plan execution permits only reading and scoped file editing."};
+      if(agent?.budgetWritePaths&&!["read","write","edit","project_preview"].includes(event.toolName))
+        return {block:true,reason:"Approved plan execution permits reading, scoped file editing, and isolated project preview."};
     });
     const resourceLoader=new sdk.DefaultResourceLoader({
       extensionFactories:[...todoFallback,budgetGuard],
@@ -909,6 +911,9 @@ class SdkAgent {
         "tool calls with the same arguments indefinitely. "+
         "Never simulate tool execution or claim files were created without "+
         "a successful tool result. Report relative paths within this project. "+
+        "When the user requests a preview, use project_preview if available. "+
+        "Start it once, then check status if it is building. Report the actual state and HTTP check. "+
+        "Never present a frontend-only result as a working API or database. "+
         "For multi-step work, use the installed Pi todo tool when available. "+
         "Write professionally and concisely in the user's language. For "+
         "routine findings, provide outcomes and paths instead of printing "+
@@ -984,6 +989,34 @@ class SdkAgent {
       sdk.createReadToolDefinition(scope.directory),sdk.createWriteToolDefinition(scope.directory),
       sdk.createEditToolDefinition(scope.directory)
     ];
+    if(previewParameters&&scope.origin==="https://opencode-gateway.codes"){
+      customTools.push({
+        name:"project_preview",
+        label:"Project Preview",
+        description:"Start the isolated live preview for the current project or read its status and HTTP readiness. Use when the user requests a preview. No shell, browser automation, database setup, or file edits.",
+        parameters:previewParameters,
+        execute:async(_id,{operation},signal)=>{
+          if(agent?.budgetStage==="analysis"||!["start","status"].includes(operation))
+            throw new Error("Project preview is unavailable in this mode.");
+          const account=assertProjectAuthority(scope);
+          const secret=process.env.PI_GATEWAY_LIVE_TOKEN||process.env.PI_GATEWAY_INTERNAL_TOKEN;
+          if(!secret||secret.length<32)throw new Error("Preview service is not configured.");
+          const expires=Math.floor(Date.now()/1000)+45;
+          const message=`preview-v1:${scope.workspaceId}:${account.auth_session_id}:${operation}:${expires}`;
+          const signature=createHmac("sha256",secret).update(message).digest("hex");
+          const timeout=AbortSignal.timeout(110000);
+          const response=await fetch(account.origin+"/api/pi/workspaces/"+scope.workspaceId+"/preview",{
+            method:"POST",redirect:"error",
+            headers:{"content-type":"application/json","x-pi-preview-signature":signature},
+            body:JSON.stringify({login_id:account.auth_session_id,operation,expires}),
+            signal:signal?AbortSignal.any([signal,timeout]):timeout
+          });
+          if(!response.ok)throw new Error("Preview request failed (HTTP "+response.status+").");
+          const result=await response.json();
+          return {content:[{type:"text",text:JSON.stringify(result)}],details:{...result,operation}};
+        }
+      });
+    }
     for(const guarded of guardedTools){
       const tool=customTools.find(candidate=>candidate.name===guarded.name);
       const ordinaryExecute=tool.execute;
@@ -2752,11 +2785,11 @@ const server=http.createServer(async(req,res)=>{
               a.budgetInventory=inventory;
               a.budgetTools=a.session.getActiveToolNames();
               a.budgetWritePaths=new Set(earlierBudgetPlan.files);
-              a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit"].includes(name)));
+              a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit","project_preview"].includes(name)));
             }
             const approvedScope=earlierBudgetPlan?"Approved write paths:\n"+
               earlierBudgetPlan.files.join("\n")+
-              "\nShell and extension commands are unavailable for this scoped run.\n\n":"";
+              "\nShell and extension commands are unavailable for this scoped run. Use project_preview for user-requested isolated preview.\n\n":"";
             const planContext=reusePlanScope?
               "Read the current files and follow the current user goal. Disregard superseded analysis.\n\n":
               plan?"Previously approved analysis for this same project (review for freshness):\n"+plan+"\n\n":
