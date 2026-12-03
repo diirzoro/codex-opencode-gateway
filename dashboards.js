@@ -2272,10 +2272,12 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     search.type='search';search.placeholder=tr('Search models','ابحث عن نموذج');
     search.disabled=true;
     search.setAttribute('aria-label',search.placeholder);
+    const reminder=textElement('p','','budget-continue-reminder');
+    reminder.setAttribute('role','alert');
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
     choices.style.flexWrap='wrap';
     choices.append(close,reanalyze,proceed);
-    dialog.append(header,status,reuseScope,planPreview,search,cards,capNote,choices);
+    dialog.append(header,status,reuseScope,planPreview,search,cards,capNote,reminder,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2346,8 +2348,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         entries.push({provider:p,model:m,input,output,minInput,minOutput,amount,minimum});
       }
       search.disabled=false;
-      const canProceed=()=>Boolean(option&&(!stalePlan||(!reuseScope.hidden&&reuseScopeInput.checked)));
-      reuseScopeInput.onchange=()=>{proceed.disabled=!canProceed();};
+      const needsScopeApproval=()=>stalePlan&&!reuseScope.hidden&&!reuseScopeInput.checked;
+      const updateReminder=()=>{reminder.textContent='';};
+      reuseScopeInput.onchange=updateReminder;
       function renderBudgetChoices(){
         if(search.disabled)return;
         const query=search.value.trim().toLocaleLowerCase();
@@ -2360,7 +2363,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             String(a.model.name||a.model.id).localeCompare(String(b.model.name||b.model.id));
         });
         cards.replaceChildren();
-        option=null;proceed.disabled=true;
+        option=null;updateReminder();
         status.textContent=scopeRequired?
           tr('Run Analysis again to create a plan with an explicit file list.',
              'أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
@@ -2382,7 +2385,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             ' · '+tr('Input','إدخال')+' ≈ '+entry.minInput+'–'+entry.input+
             ' · '+tr('Output','إخراج')+' ≈ '+entry.minOutput+'–'+entry.output);
           description.style.display='block';
-          radio.onchange=()=>{option=entry;proceed.disabled=!canProceed();};
+          radio.onchange=()=>{option=entry;updateReminder();};
           if(mode==='analysis'&&entry.model.id===p.default_model&&
              entry.amount===0&&entry.model.platform_locked===true){
             radio.checked=true;
@@ -2396,7 +2399,26 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       search.oninput=renderBudgetChoices;
       renderBudgetChoices();
       proceed.onclick=async()=>{
-        if(!canProceed()||confirming)return;
+        if(confirming)return;
+        if(stalePlan&&reuseScope.hidden){
+          reminder.textContent=tr('Please analyze the current files before continuing.',
+            'رجاءً حلّل الملفات الحالية قبل المتابعة.');
+          if(!reanalyze.hidden)reanalyze.focus();
+          return;
+        }
+        const needsApproval=needsScopeApproval();
+        if(needsApproval||!option){
+          reminder.textContent=needsApproval?
+            (!option?
+              tr('Please approve “Use the current request” and choose a model before continuing.',
+                'رجاءً فعّل خيار «نفّذ الطلب الحالي» واختر نموذجًا قبل المتابعة.'):
+              tr('Please approve “Use the current request” before continuing.',
+                'رجاءً فعّل خيار «نفّذ الطلب الحالي» قبل المتابعة.')):
+            tr('Please choose a model before continuing.','رجاءً اختر نموذجًا قبل المتابعة.');
+          if(needsApproval)reuseScopeInput.focus();
+          else (cards.querySelector('input[type="radio"]')||search).focus();
+          return;
+        }
         const reusePlanScope=stalePlan&&reuseScopeInput.checked;
         const selected=option;
         const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected&&(!stalePlan||reuseScopeInput.checked===reusePlanScope);
@@ -2414,8 +2436,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           dialog.close();
           await q('promptForm').onsubmit({preventDefault(){}});
         }catch(error){budgetApproval=null;status.textContent=error.message;toast(error.message);}
-        finally{confirming=false;proceed.disabled=!canProceed();}
+        finally{confirming=false;proceed.disabled=false;}
       };
+      proceed.disabled=false;
     }catch(error){if(dialog.open)status.textContent=error.message;}
   }
   function clearBudgetChoice(){

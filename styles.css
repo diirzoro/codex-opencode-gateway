@@ -2011,3 +2011,11 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .budget-scope-approval p { margin-block: .3rem .6rem; }
 .budget-scope-files summary { cursor: pointer; }
 .budget-scope-files ul { direction: ltr; text-align: left; overflow-wrap: anywhere; }
+
+.budget-continue-reminder {
+  color: #9f2424;
+  font-weight: 700;
+  margin-block: .5rem;
+}
+.budget-continue-reminder:empty { margin: 0; }
+:root.dark .budget-continue-reminder { color: #ffaaa6; }
