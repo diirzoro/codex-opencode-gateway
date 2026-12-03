@@ -1995,6 +1995,12 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   min-block-size: 44px;
   cursor: pointer;
 }
+.budget-scope-label strong {
+  color: #09653b;
+  font-size: 1rem;
+  font-weight: 800;
+}
+:root.dark .budget-scope-label strong { color: #82e4ac; }
 .budget-scope-label input[type="checkbox"] {
   appearance: auto;
   inline-size: 1.35rem;
