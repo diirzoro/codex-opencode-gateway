@@ -143,5 +143,5 @@ def read_resend(path, key):
         raise HTTPException(502,'Cannot connect to Resend mailbox API. Check server connectivity; this does not prove the API key is invalid') from None
     except ValueError:
         raise HTTPException(502,'Resend mailbox API returned an invalid response') from None
-    if not isinstance(payload,dict) or ('?limit=' in path and not isinstance(payload.get('data'),list)):raise HTTPException(502,'Resend mailbox API returned an invalid response')
+    if not isinstance(payload,dict) or (path.split('?', 1)[0] in ('/emails', '/emails/receiving') and not isinstance(payload.get('data'), list)):raise HTTPException(502,'Resend mailbox API returned an invalid response')
     return payload

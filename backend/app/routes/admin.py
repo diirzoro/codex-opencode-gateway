@@ -1159,7 +1159,7 @@ def save_inbox_credential(data:SupportInboxCredential,actor:User=Depends(require
     if config is None:
         raise HTTPException(409,"Configure the Resend sender first")
     from ..services.email_delivery import read_resend
-    read_resend("/emails/receiving?limit=1",data.api_key)
+    read_resend("/emails/receiving",data.api_key)
     config["inbox_api_key"]=data.api_key
     admin_email_config.save(db,actor.id,config)
     return {"configured":True,"address":"support@opencode-gateway.codes"}
@@ -1296,7 +1296,7 @@ def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
     key=cfg.get("inbox_api_key")
     if not key:return {"configured":False,"items":[],"reason":"Receiving API key has not been configured"}
     from ..services.email_delivery import read_resend
-    payload=read_resend("/emails/receiving?limit=50",key)
+    payload=read_resend("/emails/receiving",key)
     items=[]
     mailboxes = _support_mailboxes(cfg)
     for message in payload.get("data",[]):

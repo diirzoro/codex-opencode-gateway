@@ -442,7 +442,7 @@
         const endpoint='/api/admin/service-integrations/'+(drafts?'drafts':sent?'sent-emails':'support-inbox');
         const result=await api(endpoint);if(!current())return;
         if(!drafts&&!result.configured){status.textContent=tr('Message access needs a read-capable Resend key. See Connection diagnostics.','قراءة الرسائل تحتاج مفتاح Resend بصلاحية القراءة. راجع تفاصيل الاتصال.');return;}
-        status.textContent=tr('Messages: ','الرسائل: ')+result.items.length+(result.has_more?tr(' · Showing the first 50',' · عرض أول 50 رسالة'):'');
+        status.textContent=tr('Messages: ','الرسائل: ')+result.items.length+(result.has_more?tr(' · More messages are available in Resend',' · توجد رسائل إضافية في Resend'):'');
         for(const msg of result.items){
           const row=document.createElement('button');row.type='button';row.className='mailbox-row';row.setAttribute('aria-pressed','false');
           const subject=msg.subject||tr('(No subject)','(بدون موضوع)');
