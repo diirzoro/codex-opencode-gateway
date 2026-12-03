@@ -9,7 +9,7 @@ from sqlalchemy import select, update, func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, AuthSession, Workspace, GithubConnection, Country, Region, City
-from ..models.management import BillingMethod, AccountAudit, PasswordReset
+from ..models.management import BillingMethod, AccountAudit, PasswordReset, SupportMessage
 from ..schemas.account import RegisterRequest
 from ..security.passwords import hash_password, verify_password
 from ..security.sessions import (hash_session_token, new_reactivation_token,
@@ -36,10 +36,6 @@ def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_
     from email.message import EmailMessage
     from ..services import admin_email_config, email_delivery, email_verification
 
-    recipient = (admin_email_config.read(db) or {}).get("feedback_recipient")
-    config = email_verification.smtp_settings(db)
-    if not recipient or not email_delivery.ready(config):
-        raise HTTPException(503, "Customer feedback email is temporarily unavailable")
     # Serialize submissions per customer and record the attempt before contacting
     # the provider. A timeout may occur after acceptance, so never auto-retry.
     db.execute(select(User.id).where(User.id == user.id).with_for_update())
@@ -50,18 +46,81 @@ def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_
             AccountAudit.created_at >= cutoff)) >= 3:
         raise HTTPException(429, "Too many messages. Please try again in ten minutes")
     audit(db, user, action)
+    record = SupportMessage(user_id=user.id, category=data.category, message=data.message)
+    db.add(record)
+    db.flush()
+    reference = record.id
     db.commit()
-
-    message = EmailMessage()
-    message["From"] = config["smtp_from"]
-    message["To"] = recipient
-    message["Subject"] = "OpenCode Gateway · Customer " + data.category
-    message.set_content(f"Customer email: {user.email}\n\n{data.message}")
     try:
+        recipient = (admin_email_config.read(db) or {}).get("feedback_recipient")
+        config = email_verification.smtp_settings(db)
+        if not recipient or not email_delivery.ready(config):
+            return {"accepted": True, "id": reference}
+        message = EmailMessage()
+        message["From"] = config["smtp_from"]
+        message["To"] = recipient
+        message["Subject"] = "OpenCode Gateway · Customer " + data.category
+        message["Reply-To"] = user.email
+        message.set_content(f"Reference: {reference}\nCustomer email: {user.email}\n\n{data.message}")
         email_delivery.send(config, message)
     except HTTPException:
-        raise HTTPException(502, "Feedback delivery could not be confirmed") from None
-    return {"accepted": True}
+        return {"accepted": True, "id": reference}
+    record.email_accepted = True
+    db.commit()
+    return {"accepted": True, "id": reference}
+
+
+class SupportReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=4000)
+
+
+def support_message_payload(record):
+    return {
+        "id": record.id,
+        "category": record.category,
+        "message": record.message,
+        "created_at": record.created_at,
+        "status": "replied" if record.replied_at else "received",
+        "reply": record.reply,
+        "replied_at": record.replied_at,
+    }
+
+
+@router.get("/support/feedback")
+def customer_feedback_history(user: User = Depends(require_user), db: Session = Depends(get_db),
+                              offset: int = Query(0, ge=0)):
+    query = select(SupportMessage).where(SupportMessage.user_id == user.id)
+    records = list(db.scalars(query.order_by(
+        SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)))
+    return {"items": [support_message_payload(record) for record in records[:25]], "has_more": len(records) > 25}
+
+
+@router.get("/admin/support/feedback")
+def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depends(get_db),
+                           offset: int = Query(0, ge=0)):
+    rows = db.execute(select(SupportMessage, User.email).join(User, User.id == SupportMessage.user_id)
+                      .order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
+    return {
+        "items": [{**support_message_payload(record), "email": email, "email_accepted": record.email_accepted}
+                  for record, email in rows[:25]],
+        "has_more": len(rows) > 25,
+    }
+
+
+@router.post("/admin/support/feedback/{message_id}/reply")
+def reply_to_feedback(message_id: uuid.UUID, data: SupportReply, actor: User = Depends(require_admin),
+                      db: Session = Depends(get_db)):
+    record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
+    if record is None:
+        raise HTTPException(404, "Support message not found")
+    if record.replied_at is not None:
+        raise HTTPException(409, "A reply has already been published")
+    record.reply = data.message
+    record.replied_at = now()
+    audit(db, actor, "support.feedback_reply", record.user_id)
+    db.commit()
+    return support_message_payload(record)
 
 
 def revoke(db,user):

@@ -8,7 +8,7 @@
     document.documentElement.classList.add('bootstrapping','restoring-initial-view');
   </script>
   <meta name="theme-color" content="#ffffff"><meta name="description" content="Your projects, conversations, and reviewed code changes in one Pi workspace."><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 20'%3E%3Cpath fill='%2324272d' d='M12 4H4V16H12V4ZM16 20H0V0H16V20Z'/%3E%3C/svg%3E"><title>Pi Gateway — Hosted Pi</title>
-  <link rel="stylesheet" href="styles.css?v=20261203-budget-continue-reminder">
+  <link rel="stylesheet" href="styles.css?v=20261203-support-message-history">
   <style>
     html.bootstrapping .page,html.restoring-initial-view .page { display:none!important }
     html.bootstrapping #welcomeSidebar,html.bootstrapping [data-header-guest] { display:none!important }
@@ -459,16 +459,17 @@
 body:has(#workspacePage.active) #floatingCustomerFeedback:not([aria-expanded=true]){display:inline-flex;align-items:center;position:fixed;z-index:45;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));min-height:44px;padding:0 14px;border-radius:999px;box-shadow:0 5px 18px #14376b30}
 #floatingCustomerFeedback::before{content:"";inline-size:9px;block-size:9px;margin-inline-end:10px;border-radius:50%;background:#16a34a;box-shadow:0 0 0 3px #22c55e35}
 @media(max-width:600px){body:has(#workspacePage.active) #floatingCustomerFeedback:not([aria-expanded=true]){bottom:calc(116px + env(safe-area-inset-bottom,0px));right:max(12px,env(safe-area-inset-right,0px))}}
-.support-panel header{position:static;display:flex;align-items:center;gap:12px;padding:13px 16px;border-block-end:1px solid var(--surface-edge);background:var(--control-fill)}
-.support-panel h2{margin:0;font-size:1rem;font-weight:750;flex:1}
+.support-panel header{position:static;display:flex;align-items:center;gap:12px;padding:18px 20px;border-block-end:1px solid var(--surface-edge);background:var(--soft)}
+.support-panel h2{margin:0;font-size:1.125rem;font-weight:750;flex:1}
+.support-character-count{justify-self:end;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
 .support-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--panel);color:var(--primary);border:1px solid var(--surface-edge)}
 .support-mark svg{width:21px;height:21px}
 .support-close{display:grid;place-items:center;inline-size:38px;block-size:38px;padding:0;background:transparent;color:var(--text);border:1px solid transparent;border-radius:10px;font-size:1.5rem;cursor:pointer}
 .support-close:hover{border-color:var(--surface-edge);background:var(--panel)}
-.support-panel form{display:grid;gap:12px;margin:0;padding:16px}
+.support-panel form{display:grid;gap:16px;margin:0;padding:20px}
 .support-panel label{display:grid;gap:5px;margin:0;font-weight:650;font-size:.83rem}
 .support-panel :is(select,textarea){width:100%;box-sizing:border-box;margin:0;padding:9px 11px;min-height:42px;border:1px solid var(--control-edge);border-radius:10px;background:var(--control-fill);color:var(--text);font:inherit;font-size:.95rem;line-height:1.45}
-.support-panel textarea{resize:vertical;min-height:108px;max-height:min(42dvh,260px)}
+.support-panel textarea{resize:vertical;min-height:140px;max-height:min(42dvh,260px)}
 .support-panel footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:0;background:transparent;border:0}
 .support-panel footer small{font-size:.75rem;color:var(--muted);flex:1 1 140px}
 .support-panel .support-send{min-height:42px;margin:0;white-space:nowrap}
@@ -697,19 +698,30 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 </section>
 </section>
 <section id="adminInboxTab" hidden>
+<details id="adminSupportHistory" class="mailbox-connection support-admin-history">
+  <summary data-i18n="adminSupportHistoryTitle">Customer feedback</summary>
+  <div id="adminSupportHistoryContent"></div>
+</details>
 <div class="mailbox">
 <aside class="mailbox-folders" aria-label="Mail folders">
-  <h2 data-i18n="adminMailMessagesTitle">Email Messages</h2>
-  <button type="button" class="button" id="adminMailComposeOpen">+ رسالة جديدة · Compose</button>
+  <div class="mailbox-brand">
+    <span class="mailbox-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg></span>
+    <h2 data-i18n="adminMailMessagesTitle">Email Messages</h2>
+  </div>
+  <button type="button" class="button" id="adminMailComposeOpen" data-i18n="adminMailComposeNew">New message</button>
   <nav aria-label="Mail folders">
     <button type="button" id="adminMailReceived" data-i18n="adminMailReceived" aria-current="page">Received</button>
     <button type="button" id="adminMailSent" data-i18n="adminMailSent">Sent</button>
     <button type="button" id="adminMailDrafts">مسودات · Drafts</button>
   </nav>
-  <p class="mailbox-address" dir="ltr">support@opencode-gateway.codes</p>
+  <div class="mailbox-addresses" dir="ltr">
+    <p class="mailbox-address">support@opencode-gateway.codes</p>
+    <p class="mailbox-address" id="mailboxFeedbackAddress" hidden></p>
+  </div>
 </aside>
 <div class="mailbox-main">
   <header class="mailbox-toolbar">
+    <h3 id="adminMailFolderTitle">Received</h3>
     <label class="mailbox-search"><span class="sr-only">بحث في الرسائل المحملة · Search loaded messages</span><input id="adminMailSearch" type="search" placeholder="بحث في الرسائل · Search mail" aria-label="Search loaded messages"></label>
     <button type="button" class="button ghost small" id="adminInboxRead" data-i18n="adminMailRefresh">Refresh messages</button>
   </header>
@@ -723,18 +735,18 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 </div>
 <div id="adminMailComposeBackdrop" class="mailbox-compose-backdrop" hidden></div>
 <div id="adminMailCompose" hidden class="mailbox-compose" role="dialog" aria-modal="true" aria-labelledby="adminComposeTitle">
-  <header class="mail-compose-head"><h3 id="adminComposeTitle">رسالة جديدة · New message</h3><div><button type="button" id="adminComposeExpand" class="button ghost small" aria-pressed="false" aria-label="Expand composer">تكبير · Expand</button><button type="button" id="adminComposeClose" class="button ghost small" aria-label="Close composer">×</button></div></header>
+  <header class="mail-compose-head"><h3 id="adminComposeTitle" data-i18n="adminMailComposeNew">New message</h3><div><button type="button" id="adminComposeExpand" class="button ghost small" aria-pressed="false" aria-label="Expand composer">تكبير · Expand</button><button type="button" id="adminComposeClose" class="button ghost small" aria-label="Close composer">×</button></div></header>
   <div class="mail-compose-fields">
-  <label class="field"><span>إلى · To</span><input type="email" id="adminComposeTo" maxlength="254" autocomplete="off" required></label>
-  <label class="field"><span>الموضوع · Subject</span><input type="text" id="adminComposeSubject" maxlength="300" required></label>
-  <label class="field"><span>الرسالة · Message</span><textarea id="adminComposeBody" rows="9" maxlength="100000" required></textarea></label>
+  <label class="field"><span data-i18n="adminMailComposeTo">To</span><input type="email" id="adminComposeTo" maxlength="254" autocomplete="off" required></label>
+  <label class="field"><span data-i18n="adminMailComposeSubject">Subject</span><input type="text" id="adminComposeSubject" maxlength="300" required></label>
+  <label class="field"><span data-i18n="adminMailComposeBody">Message</span><textarea id="adminComposeBody" rows="9" maxlength="100000" required></textarea></label>
   </div>
-  <footer class="mail-compose-footer"><p class="mail-compose-hint">رسالة نصية · بدون مرفقات / Plain text · no attachments</p>
-  <div class="mail-compose-actions"><button type="button" class="button" id="adminComposeSend">إرسال · Send</button><button type="button" class="button ghost" id="adminComposeSaveDraft">حفظ مسودة · Save draft</button><button type="button" class="button ghost" id="adminComposeCancel">إلغاء · Cancel</button></div>
+  <footer class="mail-compose-footer"><p class="mail-compose-hint" data-i18n="adminMailComposeHint">Plain text · no attachments</p>
+  <div class="mail-compose-actions"><button type="button" class="button" id="adminComposeSend" data-i18n="adminMailComposeSend">Send</button><button type="button" class="button ghost" id="adminComposeSaveDraft" data-i18n="adminMailComposeDraft">Save draft</button><button type="button" class="button ghost" id="adminComposeCancel" data-i18n="adminMailComposeCancel">Cancel</button></div>
   <p id="adminComposeStatus" role="status"></p></footer>
 </div>
 
-<details style="margin-top:18px"><summary data-i18n="adminMailConnection">Connection diagnostics</summary>
+<details class="mailbox-connection"><summary data-i18n="adminMailConnection">Connection diagnostics</summary>
 <p class="lead" data-i18n="adminMailConnectionHelp">Messages are retrieved from Resend, not fabricated.</p><p>للقراءة استخدم مفتاح Resend بصلاحية Full access؛ مفتاح Sending access للإرسال فقط. يُحفظ مفتاح القراءة منفصلًا ولا يغيّر مفتاح الإرسال. / Use a Resend Full access key for mailbox reads; sending credentials stay separate.</p>
 <label class="field"><span data-i18n="adminMailReadKey">Read-capable Resend API key</span><input id="adminInboxApiKey" type="password" autocomplete="new-password"></label>
 <button type="button" class="button ghost small" id="adminInboxSaveKey" data-i18n="adminMailSaveKey">Save encrypted key</button>
@@ -887,18 +899,30 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .email-services-upcoming{grid-column:1/-1;padding:16px 20px;border:1px solid var(--line);border-radius:14px}.email-services-upcoming summary{cursor:pointer;font-weight:600}.email-services-upcoming ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:16px 0;color:var(--muted)}
 #verifyEmailCode{width:100%;box-sizing:border-box;text-align:center;font-size:30px;font-variant-numeric:tabular-nums;letter-spacing:.35em;padding:15px!important}#verifyEmailForm .text-link{display:block;margin:14px auto 0}#verifyEmailDestination{overflow-wrap:anywhere}
 /* Scoped mailbox: native Resend data, separate folder/list/reader surfaces. */
-#adminInboxTab .mailbox{display:grid;grid-template-columns:190px minmax(0,1fr);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-height:540px;background:var(--panel)}
-#adminInboxTab .mailbox-folders{padding:20px 12px;background:var(--panel2);border-inline-end:1px solid var(--line)}
-#adminInboxTab .mailbox-folders h2{font-size:16px;margin:0 8px 20px}#adminInboxTab .mailbox-folders nav{display:grid;gap:4px;margin-top:20px}
+#adminInboxTab .mailbox{display:grid;grid-template-columns:210px minmax(0,1fr);border:1px solid var(--line);border-radius:22px;overflow:hidden;min-height:540px;background:var(--panel)}
+#adminInboxTab .mailbox-folders{padding:20px 14px;background:var(--panel2);border-inline-end:1px solid var(--line)}
+#adminInboxTab .mailbox-brand{display:flex;align-items:center;gap:10px;margin-block-end:20px}
+#adminInboxTab .mailbox-symbol{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:var(--soft);color:var(--primary)}
+#adminInboxTab .mailbox-symbol svg{width:21px;height:21px}
+#adminInboxTab .mailbox-folders h2{font-size:15px;margin:0;line-height:1.4}
+#adminMailComposeOpen{width:100%;min-height:44px}
+#adminMailFolderTitle{font-size:1.1rem;margin:0;flex:none}#adminInboxTab .mailbox-folders nav{display:grid;gap:4px;margin-top:20px}
 #adminInboxTab .mailbox-folders nav button{border:0;background:transparent;color:inherit;text-align:start;border-radius:10px;padding:11px 14px;font:inherit;cursor:pointer}
 #adminInboxTab .mailbox-folders nav button[aria-current=page]{background:var(--soft);font-weight:700;color:var(--text,#182d49)}
-#adminInboxTab .mailbox-address{font-size:11px;overflow-wrap:anywhere;margin:24px 8px;opacity:.7}
+#adminInboxTab .mailbox-addresses{margin-block-start:20px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#adminInboxTab .mailbox-address{font-size:11px;overflow-wrap:anywhere;margin:0;color:var(--muted)}
+#adminInboxTab .mailbox-address+.mailbox-address{margin-block-start:6px}
+#adminInboxTab .mailbox-connection{margin-block-start:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+#adminInboxTab .mailbox-connection summary{font-weight:650;cursor:pointer}
 #adminInboxTab .mailbox-main{min-width:0}#adminInboxTab .mailbox-toolbar{display:flex;gap:12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
 #adminInboxTab .mailbox-search{flex:1;min-width:0}#adminMailSearch{width:100%;border-radius:12px;padding:11px 14px}
 #adminMailSendReceipt:empty{display:none}#adminMailSendReceipt{margin:12px 16px;padding:12px 16px;border:1px solid var(--primary);background:var(--soft);color:var(--text);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
-#adminInboxStatus{margin:0;padding:10px 16px;font-size:13px;min-height:38px}#adminInboxTab .mailbox-columns{display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,1.15fr)}
+#adminInboxStatus{margin:0;padding:10px 16px;font-size:13px;min-height:38px}#adminInboxStatus[data-state=error]{margin:10px 14px;padding:10px 12px;border-inline-start:3px solid var(--danger);border-radius:8px;background:var(--panel2);overflow-wrap:anywhere}#adminInboxTab .mailbox-columns{display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,1.15fr)}
 #adminInboxTab .mailbox-list{min-width:0;max-height:620px;overflow:auto;border-inline-end:1px solid var(--line)}
-#adminInboxTab .mailbox-row{display:grid;width:100%;gap:6px;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+#adminInboxTab .mailbox-row{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;width:100%;gap:10px;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+#adminInboxTab .mailbox-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--soft);color:var(--primary);font-weight:750}
+#adminInboxTab .mailbox-row-content{display:grid;gap:4px;min-width:0}
+#adminInboxTab .mailbox-row-date{font-variant-numeric:tabular-nums}
 #adminInboxTab .mailbox-row[hidden]{display:none}
 #adminInboxTab .mailbox-row:hover,#adminInboxTab .mailbox-row[aria-pressed=true]{background:var(--soft)}#adminInboxTab .mailbox-row strong{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 #adminInboxTab .mailbox-row small{font-size:12px;opacity:.75;overflow-wrap:anywhere}#adminInboxTab .mailbox-row:focus-visible{outline:2px solid var(--primary);outline-offset:-3px}
@@ -919,9 +943,29 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 #adminInboxTab .mail-compose-hint{font-size:12px;color:var(--muted);margin:0 0 12px}#adminComposeStatus{margin:10px 0 0;font-size:13px;overflow-wrap:anywhere}
 #adminInboxTab .mailbox-compose.is-expanded{width:calc(100vw - 32px);height:calc(100dvh - 32px);max-height:calc(100dvh - 32px)}
 @media(max-width:650px){#adminInboxTab .mailbox-compose{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);min-height:calc(100dvh - 32px);border-radius:14px}#adminInboxTab .mail-compose-fields{padding:16px}#adminInboxTab .mail-compose-head,#adminInboxTab .mail-compose-footer{padding:14px 16px}#adminInboxTab .mailbox-compose textarea{min-height:230px}#adminInboxTab .mail-compose-head h3{font-size:16px}}
-@media(max-width:1050px){#adminInboxTab .mailbox{grid-template-columns:155px minmax(0,1fr)}#adminInboxTab .mailbox-columns{grid-template-columns:1fr}#adminInboxTab .mailbox-reader{border-top:1px solid var(--line)}}
-@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-folders h2,#adminInboxTab .mailbox-address{display:none}#adminInboxTab .mailbox-folders nav{display:flex;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%}}
+@media(max-width:1050px){#adminInboxTab .mailbox{grid-template-columns:175px minmax(0,1fr)}#adminInboxTab .mailbox-columns{grid-template-columns:1fr}#adminInboxTab .mailbox-reader{border-top:1px solid var(--line)}}
+@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-brand,#adminInboxTab .mailbox-addresses{display:none}#adminInboxTab .mailbox-folders nav{display:flex;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%;order:1}#adminInboxRead{margin-inline-start:auto}}
 .mailbox-compose input[type=email]{direction:ltr;text-align:start}
+.support-panel form[hidden],.support-history[hidden],.support-history button[hidden]{display:none}
+.support-tabs{display:flex;gap:8px;padding:9px 20px;border-block-end:1px solid var(--line)}
+.support-tabs button[aria-pressed=true]{background:var(--soft);color:var(--text);font-weight:750}
+.support-history{display:grid;gap:10px;padding:14px 20px}
+.support-history>button{justify-self:start}
+.support-history-status{margin:0;overflow-wrap:anywhere}
+.support-history-status:empty{display:none}
+.support-history-list{display:grid;gap:8px}
+.support-history-card{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.support-history-card summary{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;background:var(--panel2);cursor:pointer}
+.support-history-state{margin-inline-start:auto;padding:3px 8px;background:var(--soft);border-radius:8px;font-size:.8rem;font-weight:650}
+.support-history-preview{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.support-history-body{padding:10px 12px}
+.support-history-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.support-history-sender{overflow-wrap:anywhere}
+.support-history-reply{border-inline-start:3px solid var(--primary);background:var(--soft);padding:10px 12px}
+.support-history-reply small{margin-inline-start:8px}
+.support-history form label{display:grid;gap:6px}
+.support-history textarea{width:100%;box-sizing:border-box;margin-block-end:8px}
+#adminInboxTab .support-admin-history{margin-block:0 14px}
 .mailbox-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
   <script defer src="app.js?v=20261201-provider-status"></script>
@@ -929,7 +973,7 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
   <script defer src="native-session-client.js?v=20261201-sse-feedback"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261201-cloudflare-auth"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261203-budget-continue-reminder"></script>
+  <script defer src="dashboards.js?v=20261203-support-message-history"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.
@@ -985,7 +1029,7 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
     if (backdrop) backdrop.addEventListener('click', function () { setDrawer(false); });
     document.addEventListener('keydown', function (event) { if (event.key === 'Escape') setDrawer(false); });
     document.addEventListener('click', function (event) {
-      if (event.target.closest('#app-sidebar [data-go], #app-sidebar [data-client-view], #app-sidebar [data-admin-view], #app-sidebar [data-start], #app-sidebar [data-scroll], #app-sidebar #customerFeedback')) setDrawer(false);
+      if (event.target.closest('#app-sidebar [data-go], #app-sidebar [data-client-view], #app-sidebar [data-admin-view], #app-sidebar [data-start], #app-sidebar [data-scroll], #app-sidebar #customerFeedback, #app-sidebar #customerFeedbackHistory')) setDrawer(false);
     });
 
     // Back navigation in the fixed header: tracks pages and client/admin sections.

@@ -77,6 +77,16 @@
   Object.assign(copy.ar,{accountPageTitle:'حسابي وملفي الشخصي',accountPageLead:'بياناتك وتفضيلاتك، في مكان واضح وبسيط.',accountReturnWorkspace:'العودة لمساحة العمل',accountProfileTab:'ملفي الشخصي',accountSecurityTab:'الأمان والدخول',accountDetailsTitle:'بياناتي وتفضيلاتي',accountDetailsLead:'معلومات التواصل وإعدادات العرض.',accountLanguage:'اللغة',accountAppearance:'المظهر',accountLight:'فاتح',accountDark:'داكن',accountAdditional:'طرق الدخول والتخزين وسياسات البيانات'});
   Object.assign(copy.en,{adminEmailNav:'Email & Verification',adminEmailCenterTitle:'Email & Verification',adminEmailCenterLead:'Manage email delivery, verification, and support inbox securely.',adminEmailProviders:'Providers',adminEmailServices:'Services',adminEmailInbox:'Support Inbox',adminEmailRefresh:'Refresh status',adminEmailDelivery:'Email Delivery'});
   Object.assign(copy.ar,{adminEmailNav:'البريد والتحقق الإلكتروني',adminEmailCenterTitle:'البريد والتحقق الإلكتروني',adminEmailCenterLead:'إدارة إرسال البريد والتحقق من الحسابات وبريد الدعم بأمان.',adminEmailProviders:'المزوّدون',adminEmailServices:'الخدمات',adminEmailInbox:'بريد الدعم',adminEmailRefresh:'تحديث الحالة',adminEmailDelivery:'إرسال البريد الإلكتروني'});
+  Object.assign(copy.en,{
+    adminSupportHistoryTitle:'Customer feedback',adminMailComposeNew:'New message',adminMailComposeTo:'To',adminMailComposeSubject:'Subject',
+    adminMailComposeBody:'Message',adminMailComposeSend:'Send',adminMailComposeDraft:'Save draft',
+    adminMailComposeCancel:'Cancel',adminMailComposeHint:'Plain text · no attachments'
+  });
+  Object.assign(copy.ar,{
+    adminSupportHistoryTitle:'رسائل العملاء واقتراحاتهم',adminMailComposeNew:'رسالة جديدة',adminMailComposeTo:'إلى',adminMailComposeSubject:'الموضوع',
+    adminMailComposeBody:'الرسالة',adminMailComposeSend:'إرسال',adminMailComposeDraft:'حفظ مسودة',
+    adminMailComposeCancel:'إلغاء',adminMailComposeHint:'رسالة نصية · بدون مرفقات'
+  });
   Object.assign(copy.en,{adminMailMessagesTitle:'Email messages',adminMailReceived:'Received',adminMailSent:'Sent',adminMailRefresh:'Refresh messages',adminMailConnection:'Connection diagnostics',adminMailConnectionHelp:'Messages are retrieved from Resend, not fabricated.',adminMailReadKey:'Read-capable Resend API key',adminMailSaveKey:'Save encrypted key'});
   Object.assign(copy.ar,{adminMailMessagesTitle:'رسائل البريد الإلكتروني',adminMailReceived:'الوارد',adminMailSent:'المرسل',adminMailRefresh:'تحديث الرسائل',adminMailConnection:'تفاصيل الاتصال',adminMailConnectionHelp:'تُجلب الرسائل من Resend مباشرة ولا تُعرض بيانات وهمية.',adminMailReadKey:'مفتاح Resend بصلاحية القراءة',adminMailSaveKey:'حفظ المفتاح مشفّرًا'});
   Object.assign(copy.en,{subscriptionNoRefund:'Accepted payments cannot be cancelled or refunded.',clientAccountLead:'Personal details and preferences.'});
@@ -86,13 +96,109 @@
   q('clientNav').querySelector('[data-client-view=dashboard]')?.remove();
   q('clientNav').querySelector('[data-client-view=ai]')?.remove();q('clientNav').querySelector('[data-client-view=github]')?.remove();
   q('clientNav').append(navButton('clientConnections','connectionsSettings','#icon-settings','connectionsPage'));
+  function createSupportHistory(isAdmin){
+    const endpoint=isAdmin?'/api/admin/support/feedback':'/api/support/feedback';
+    const root=textElement('div','','support-history');
+    const status=textElement('p','','support-history-status');
+    status.setAttribute('role','status');
+    const list=textElement('div','','support-history-list');
+    const refresh=textElement('button',tr('Refresh','تحديث'),'button ghost small');
+    const more=textElement('button',tr('Load older messages','عرض الرسائل الأقدم'),'button ghost small');
+    refresh.type=more.type='button';
+    more.hidden=true;
+    root.append(refresh,status,list,more);
+    let revision=0,offset=0;
+    const dateFormat=new Intl.DateTimeFormat(lang==='ar'?'ar':'en',{dateStyle:'medium',timeStyle:'short'});
+    const dateLabel=value=>{
+      const date=new Date(value);
+      return value&&!Number.isNaN(date.getTime())?dateFormat.format(date):'';
+    };
+    async function load(append=false){
+      const owner=currentUser?.id, token=++revision;
+      const current=()=>root.isConnected&&currentUser?.id===owner&&token===revision&&(!isAdmin||admin());
+      if(!current())return;
+      if(!append){offset=0;list.replaceChildren();}
+      refresh.disabled=more.disabled=true;
+      more.hidden=true;
+      status.textContent=tr('Loading messages…','جارٍ تحميل الرسائل…');
+      try{
+        const result=await api(endpoint+'?offset='+offset);
+        if(!current())return;
+        for(const item of result.items){
+          const card=textElement('details','','support-history-card');
+          const category=item.category==='complaint'?tr('Complaint','شكوى'):tr('Suggestion','اقتراح');
+          const subject=textElement('summary','');
+          subject.append(textElement('strong',category),
+            textElement('small',dateLabel(item.created_at)),
+            textElement('span',item.status==='replied'?tr('Replied','تم الرد'):tr('Received','تم الاستلام'),
+              'support-history-state'));
+          const preview=textElement('span',item.message.slice(0,110),'support-history-preview');
+          subject.append(preview);
+          card.append(subject);
+          const body=textElement('div','','support-history-body');
+          if(isAdmin){
+            body.append(textElement('p',item.email,'support-history-sender'));
+            body.append(textElement('small',item.email_accepted?
+              tr('Email notification accepted','قَبِل مزوّد البريد الإشعار'):
+              tr('Email notification unconfirmed','لم يتأكد إرسال إشعار البريد')));
+          }
+          const original=textElement('p',item.message,'support-history-text');
+          original.dir='auto';body.append(original);
+          if(item.reply){
+            const reply=textElement('section','','support-history-reply');
+            reply.append(textElement('strong',tr('Support reply','رد الدعم')),
+              textElement('small',dateLabel(item.replied_at)));
+            const replyText=textElement('p',item.reply,'support-history-text');
+            replyText.dir='auto';reply.append(replyText);body.append(reply);
+          }else if(isAdmin){
+            const form=document.createElement('form');
+            const label=textElement('label',tr('Reply in the customer account','الرد داخل حساب العميل'));
+            const field=document.createElement('textarea');
+            field.required=true;field.maxLength=4000;field.rows=3;field.dir='auto';
+            const publish=textElement('button',tr('Publish reply','نشر الرد'),'button');
+            publish.type='submit';label.append(field);
+            const resultStatus=textElement('p','');resultStatus.setAttribute('role','status');
+            form.append(label,publish,resultStatus);body.append(form);
+            const replyCurrent=()=>card.isConnected&&currentUser?.id===owner&&admin();
+            form.onsubmit=async event=>{
+              event.preventDefault();
+              if(!replyCurrent()||publish.disabled||!field.value.trim())return;
+              publish.disabled=field.readOnly=true;
+              try{
+                await api(endpoint+'/'+encodeURIComponent(item.id)+'/reply',{method:'POST',
+                  body:JSON.stringify({message:field.value.trim()})});
+                if(replyCurrent())await load();
+              }catch(error){
+                if(replyCurrent())resultStatus.textContent=error.status===409?
+                  tr('A reply already exists. Refresh messages.','يوجد رد منشور لهذه الرسالة. حدّث القائمة.'):
+                  tr('Could not publish the reply.','تعذّر نشر الرد.');
+              }finally{publish.disabled=field.readOnly=false;}
+            };
+          }
+          card.append(body);list.append(card);
+        }
+        offset+=result.items.length;
+        more.hidden=!result.has_more;
+        status.textContent=offset?'':tr('No support messages yet.','لا توجد رسائل دعم بعد.');
+      }catch{
+        if(current()){
+          status.textContent=tr('Could not load support messages.','تعذّر تحميل رسائل الدعم.');
+          more.hidden=!append;
+        }
+      }finally{if(current())refresh.disabled=more.disabled=false;}
+    }
+    refresh.onclick=()=>void load();
+    more.onclick=()=>void load(true);
+    return {root,load};
+  }
+
   let feedbackPanel=null;
-  function showCustomerFeedback(){
+  function showCustomerFeedback(view='new'){
     const userId=currentUser?.id;
     if(!userId)return;
     const previous=feedbackPanel?.userId===userId?feedbackPanel:null;
     if(previous&&(previous.language===lang||previous.sending())){
-      previous.open();
+      previous.open(view);
       return;
     }
     const saved=previous?.draft();
@@ -108,7 +214,7 @@
     mark.className='support-mark';
     mark.setAttribute('aria-hidden','true');
     mark.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path stroke-linecap="round" d="M7 9h10m-10 4h6"/></svg>';
-    const heading=textElement('h2',tr('Gateway Support','دعم Gateway'));
+    const heading=textElement('h2',tr('Complaints and suggestions','الشكاوى والاقتراحات'));
     heading.id='customerFeedbackTitle';
     const close=textElement('button','×','support-close');
     close.type='button';
@@ -124,20 +230,26 @@
     const message=document.createElement('textarea');
     message.required=true;message.minLength=10;message.maxLength=4000;message.rows=4;
     message.dir='auto';
+    message.setAttribute('aria-describedby','customerFeedbackCount');
     message.placeholder=tr('Tell us what happened or what we could improve…','صف المشكلة أو اقترح تحسينًا…');
     const messageLabel=textElement('label',tr('Your message','رسالتك'));
-    messageLabel.append(message);
+    const count=textElement('small','','support-character-count');
+    count.id='customerFeedbackCount';
+    count.dir='ltr';
+    const updateCount=()=>{count.textContent=message.value.length+' / '+message.maxLength;};
+    messageLabel.append(message,count);
     if(saved){category.value=saved.category;message.value=saved.message;}
+    updateCount();
     const status=textElement('p','','support-status');
     status.setAttribute('role','status');
     const submit=textElement('button',tr('Send message','إرسال الرسالة'),'button support-send');
     submit.type='submit';
     const footer=document.createElement('footer');
-    footer.append(textElement('small',tr('Replies go to your account email.','يصلك الرد على بريد حسابك.')),submit);
+    footer.append(textElement('small',tr('Track the status and replies in My messages.','تابع حالة رسالتك والردود من «رسائلي».')),submit);
     form.append(categoryLabel,messageLabel,footer,status);
     const setOpen=opened=>{
       panel.hidden=!opened;
-      for(const launcher of [feedbackLauncher,floatingFeedback])launcher.setAttribute('aria-expanded',String(opened));
+      for(const launcher of [feedbackLauncher,historyLauncher,floatingFeedback])launcher.setAttribute('aria-expanded',String(opened));
       if(opened)panel.focus({preventScroll:true});
       else if(floatingFeedback.getClientRects().length)floatingFeedback.focus();
       else if(feedbackLauncher.getClientRects().length)feedbackLauncher.focus();
@@ -165,6 +277,7 @@
         if(currentUser?.id!==userId||!panel.isConnected)return;
         if(!result.accepted)throw Error('Submission unconfirmed');
         message.value='';
+        updateCount();
         status.dataset.state='success';
         status.textContent=tr('We received your message and will get back to you as soon as possible.',
           'تم استلام رسالتك. سنرد عليك في أقرب وقت ممكن.');
@@ -180,30 +293,59 @@
       }finally{submit.disabled=message.readOnly=category.disabled=false;}
     };
     form.addEventListener('input',()=>{
+      updateCount();
       if(submit.disabled)return;
       status.textContent='';
       delete status.dataset.state;
     });
-    panel.append(header,form);
+    const history=createSupportHistory(false);
+    const tabs=textElement('nav','','support-tabs');
+    tabs.setAttribute('aria-label',tr('Support views','أقسام الدعم'));
+    const newMessage=textElement('button',tr('New message','رسالة جديدة'),'button ghost small');
+    const myMessages=textElement('button',tr('My messages','رسائلي'),'button ghost small');
+    newMessage.type=myMessages.type='button';
+    function showView(view){
+      const showingHistory=view==='history';
+      form.hidden=showingHistory;history.root.hidden=!showingHistory;
+      newMessage.setAttribute('aria-pressed',String(!showingHistory));
+      myMessages.setAttribute('aria-pressed',String(showingHistory));
+      if(showingHistory)void history.load();
+    }
+    newMessage.onclick=()=>showView('new');
+    myMessages.onclick=()=>showView('history');
+    tabs.append(newMessage,myMessages);
+    panel.append(header,tabs,form,history.root);
     document.body.append(panel);
-    feedbackPanel={userId,element:panel,language:lang,open:()=>setOpen(true),
+    feedbackPanel={userId,element:panel,language:lang,
+      open:target=>{setOpen(true);showView(target);},
       sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value})};
-    setOpen(true);
+    feedbackPanel.open(view);
   }
-  const feedbackLauncher=btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',showCustomerFeedback);
-  feedbackLauncher.setAttribute('aria-expanded','false');
-  feedbackLauncher.setAttribute('aria-controls','customerFeedbackPanel');
-  q('clientNav').append(feedbackLauncher);
+  const feedbackLauncher=btn('customerFeedback','Complaints and suggestions','الشكاوى والاقتراحات',()=>showCustomerFeedback());
+  const historyLauncher=btn('customerFeedbackHistory','My support messages','رسائل الدعم',()=>showCustomerFeedback('history'));
+  for(const launcher of [feedbackLauncher,historyLauncher]){
+    launcher.setAttribute('aria-expanded','false');
+    launcher.setAttribute('aria-controls','customerFeedbackPanel');
+  }
+  q('clientNav').append(feedbackLauncher,historyLauncher);
   const floatingFeedback=btn('floatingCustomerFeedback','Complaints & suggestions','الشكاوى والاقتراحات',
-    showCustomerFeedback,'button ghost support-launcher');
+    ()=>showCustomerFeedback(),'button ghost support-launcher');
   floatingFeedback.setAttribute('aria-expanded','false');
   floatingFeedback.setAttribute('aria-controls','customerFeedbackPanel');
   q('workspacePage').after(floatingFeedback);
+  const adminSupportHistory=q('adminSupportHistory');
+  adminSupportHistory.ontoggle=()=>{
+    if(!adminSupportHistory.open||!admin())return;
+    const history=createSupportHistory(true);
+    q('adminSupportHistoryContent').replaceChildren(history.root);
+    void history.load();
+  };
   window.addEventListener('authentication-cleared',()=>{
     feedbackPanel?.element.remove();
     feedbackPanel=null;
-    feedbackLauncher.setAttribute('aria-expanded','false');
-    floatingFeedback.setAttribute('aria-expanded','false');
+    for(const launcher of [feedbackLauncher,historyLauncher,floatingFeedback])launcher.setAttribute('aria-expanded','false');
+    adminSupportHistory.open=false;
+    q('adminSupportHistoryContent').replaceChildren();
   });
   Object.assign(copy.en,{adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
@@ -282,11 +424,20 @@
         'بريد الاستقبال ومزوّد الإرسال مهيّآن. أرسل رسالة تجريبية لتأكيد وصولها.'):
       tr('Recipient saved. Configure an email provider to receive messages.',
         'بريد الاستقبال محفوظ. اضبط مزوّد إرسال البريد لتصلك الرسائل.');
+    const feedbackAddress=q('mailboxFeedbackAddress');
+    const showAddress=email=>{
+      const address=String(email||'').trim();
+      feedbackAddress.hidden=!address.toLowerCase().endsWith('@opencode-gateway.codes')||
+        address.toLowerCase()==='support@opencode-gateway.codes';
+      feedbackAddress.textContent=feedbackAddress.hidden?'':address;
+    };
+    showAddress('');
     field.value='';status.textContent='';button.disabled=true;
     try{
       const result=await api(endpoint);
       if(!isOwner())return;
       field.value=result.email||'';
+      showAddress(result.email);
       status.textContent=describe(result);
       button.disabled=false;
     }catch{
@@ -301,6 +452,7 @@
         const result=await api(endpoint,{method:'PUT',body:JSON.stringify({email:field.value.trim()})});
         if(!isOwner())return;
         field.value=result.email;
+        showAddress(result.email);
         status.textContent=describe(result);
       }catch{
         if(isOwner())status.textContent=tr('Could not save the recipient.','تعذّر حفظ بريد الاستقبال.');
@@ -416,6 +568,11 @@
       for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts']]){
         if(mailFolder===folder)q(id).setAttribute('aria-current','page');else q(id).removeAttribute('aria-current');
       }
+      const draftLabel=tr('Drafts','المسودّات');
+      q('adminMailDrafts').textContent=draftLabel;
+      const title=q('adminMailFolderTitle');
+      title.textContent=mailFolder==='received'?tr('Inbox','الوارد'):
+        mailFolder==='sent'?tr('Sent','المرسل'):draftLabel;
     }
     function filterMail(){
       const term=q('adminMailSearch').value.trim().toLocaleLowerCase();
@@ -434,6 +591,7 @@
       ++readerRevision;updateMailFolders();
       const status=q('adminInboxStatus'),list=q('adminInboxMessages'),reader=q('adminMailReader');
       const current=()=>mailAlive(owner)&&mailRevision===revision&&mailFolder===folder;
+      delete status.dataset.state;
       status.textContent=tr('Loading messages…','جارٍ تحميل الرسائل…');list.replaceChildren();reader.replaceChildren();
       q('adminInboxTab').querySelector('.mailbox')?.classList.remove('has-selection');
       reader.append(textElement('p',tr('Select a message to read','اختر رسالة لقراءتها'),'mailbox-empty'));
@@ -448,8 +606,17 @@
           const subject=msg.subject||tr('(No subject)','(بدون موضوع)');
           const party=drafts?msg.to:(sent?(Array.isArray(msg.to)?msg.to.join(', '):''):msg.from);
           row.dataset.mailSearch=[subject,party,msg.preview||''].join(' ').toLocaleLowerCase();
-          row.append(textElement('strong',subject),textElement('small',party||tr('No recipient','بدون مستلم')),textElement('small',(msg.created_at||msg.updated_at||'')+(sent?' · '+msg.status:'')));
-          if(drafts&&msg.preview)row.append(textElement('small',msg.preview));
+          const avatar=textElement('span',Array.from(String(party||'').trim())[0]?.toUpperCase()||'—','mailbox-avatar');
+          avatar.setAttribute('aria-hidden','true');
+          const content=textElement('span','','mailbox-row-content');
+          const rawDate=msg.created_at||msg.updated_at||'';
+          const date=new Date(rawDate);
+          const timestamp=Number.isNaN(date.getTime())?rawDate:
+            new Intl.DateTimeFormat(lang==='ar'?'ar':'en',{dateStyle:'medium',timeStyle:'short'}).format(date);
+          content.append(textElement('strong',subject),textElement('small',party||tr('No address','لا يوجد عنوان')),
+            textElement('small',timestamp+(sent&&msg.status?' · '+msg.status:''),'mailbox-row-date'));
+          if(drafts&&msg.preview)content.append(textElement('small',msg.preview));
+          row.append(avatar,content);
           row.onclick=async()=>{
             if(!current())return;
             if(drafts&&!preserveCompose())return;
@@ -497,7 +664,11 @@
         }
         if(!result.items.length)list.append(textElement('p',drafts?tr('No saved drafts.','لا توجد مسودات محفوظة.'):tr('No messages returned by Resend.','لم يُرجع Resend أي رسائل.'),'mailbox-empty'));
         filterMail();
-      }catch(error){if(current())status.textContent=error.message;}
+      }catch(error){
+        if(!current())return;
+        status.dataset.state='error';
+        status.textContent=tr('Could not load mail. ','تعذّر تحميل البريد. ')+error.message;
+      }
     }
     q('adminMailSearch').oninput=filterMail;
     const composePanel=q('adminMailCompose');
