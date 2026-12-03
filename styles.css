@@ -1978,3 +1978,30 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   inset-block-start: 12px;
   inset-inline-end: 12px;
 }
+
+
+.budget-scope-approval {
+  margin-block: .75rem;
+  padding: .75rem;
+  border: 2px solid currentColor;
+  border-radius: .65rem;
+}
+.budget-scope-approval[hidden] { display: none; }
+.budget-scope-label {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  align-items: center;
+  gap: .65rem;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+.budget-scope-label input[type="checkbox"] {
+  appearance: auto;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  margin: 0;
+}
+.budget-scope-approval:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.budget-scope-approval p { margin-block: .3rem .6rem; }
+.budget-scope-files summary { cursor: pointer; }
+.budget-scope-files ul { direction: ltr; text-align: left; overflow-wrap: anywhere; }

@@ -2240,13 +2240,25 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     reanalyze.hidden=true;
     const planPreview=textElement('details','','budget-review-plan');
     const planSummary=textElement('summary',tr('Review plan, files and tests','مراجعة الخطة والملفات والاختبارات'));
-    const reuseScope=textElement('label','');
+    const reuseScope=textElement('section','','budget-scope-approval');
+    reuseScope.hidden=true;
+    const reuseScopeLabel=textElement('label','','budget-scope-label');
     const reuseScopeInput=document.createElement('input');
     reuseScopeInput.type='checkbox';
-    reuseScope.hidden=true;
-    reuseScope.append(reuseScopeInput,document.createTextNode(' '+tr(
+    const reuseScopeTitle=textElement('strong',tr(
       'Use the current request and limit edits to the listed files.',
-      'نفّذ الطلب الحالي مع حصر التعديل في الملفات المدرجة.')));
+      'نفّذ الطلب الحالي مع حصر التعديل في الملفات المدرجة.'));
+    const reuseScopeHint=textElement('p',tr(
+      'Check this box, then choose a model to enable Continue.',
+      'فعّل هذا الخيار واختر نموذجًا لتفعيل زر «متابعة».'));
+    reuseScopeHint.id='budget-scope-hint';
+    reuseScopeInput.setAttribute('aria-describedby',reuseScopeHint.id);
+    reuseScopeLabel.append(reuseScopeInput,reuseScopeTitle);
+    const scopeFiles=textElement('details','','budget-scope-files');
+    const scopeFilesSummary=textElement('summary','');
+    const scopeFilesList=textElement('ul','');
+    scopeFiles.append(scopeFilesSummary,scopeFilesList);
+    reuseScope.append(reuseScopeLabel,reuseScopeHint,scopeFiles);
     const planText=textElement('pre','');planText.style.whiteSpace='pre-wrap';
     planText.style.maxHeight='180px';planText.style.overflow='auto';
     planPreview.append(planSummary,planText);
@@ -2263,7 +2275,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
     choices.style.flexWrap='wrap';
     choices.append(close,reanalyze,proceed);
-    dialog.append(header,status,planPreview,reuseScope,search,cards,capNote,choices);
+    dialog.append(header,status,reuseScope,planPreview,search,cards,capNote,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2290,8 +2302,13 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           scopeRequired=state.plan_requires_scope===true;
           stalePlan=state.plan_stale===true||scopeRequired;
           reanalyze.hidden=!stalePlan||policy.budget_modes.analysis!==true;
-          reuseScope.hidden=!stalePlan||scopeRequired||!inventoryFingerprint;
-          planPreview.open=true;
+          const files=state.plan_files||[];
+          reuseScope.hidden=!stalePlan||scopeRequired||!inventoryFingerprint||!files.length;
+          if(!reuseScope.hidden){
+            scopeFilesSummary.textContent=tr('Review files','راجع الملفات')+' ('+files.length+')';
+            scopeFilesList.replaceChildren(...files.map(file=>textElement('li',file)));
+          }
+          planPreview.open=reuseScope.hidden;
           planText.textContent=String(state.plan);
           if(!scopeRequired)planText.textContent+='\n\n'+tr(
             'Files approved for editing when you continue. Shell commands are unavailable for this plan.',
@@ -2347,8 +2364,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         status.textContent=scopeRequired?
           tr('Run Analysis again to create a plan with an explicit file list.',
              'أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
-          stalePlan?tr('Project files changed. Analyze again or approve the listed files for the current request.',
-             'تغيّرت ملفات المشروع. أعد التحليل أو وافق على الملفات المدرجة لتنفيذ الطلب الحالي.'):
+          stalePlan?tr('Project files have changed since the last analysis.',
+             'تغيّرت ملفات المشروع منذ التحليل السابق.'):
           results.length?
             tr('Choose a model.','اختر نموذجًا.'):
             tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
