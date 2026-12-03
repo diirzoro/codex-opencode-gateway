@@ -1273,6 +1273,21 @@ def resend_sent_emails(_:User=Depends(require_admin),db:Session=Depends(get_db))
         for item in payload.get("data",[]) if isinstance(item,dict)
     ],"has_more":bool(payload.get("has_more",False))}
 
+def _support_mailboxes(config: dict) -> set[str]:
+    addresses = {"support@opencode-gateway.codes"}
+    feedback_address = str(config.get("feedback_recipient") or "").strip().lower()
+    if feedback_address.rpartition("@")[2] == "opencode-gateway.codes":
+        addresses.add(feedback_address)
+    return addresses
+
+
+def _is_support_mail(recipients, mailboxes: set[str]) -> bool:
+    return isinstance(recipients, list) and any(
+        isinstance(address, str) and address.strip().lower() in mailboxes
+        for address in recipients
+    )
+
+
 @router.get("/service-integrations/support-inbox")
 def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
     """Admin-only, read-only metadata for messages addressed to support mailbox."""
@@ -1283,10 +1298,11 @@ def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
     from ..services.email_delivery import read_resend
     payload=read_resend("/emails/receiving?limit=50",key)
     items=[]
+    mailboxes = _support_mailboxes(cfg)
     for message in payload.get("data",[]):
         if not isinstance(message,dict):continue
         recipients=message.get("to") or []
-        if not isinstance(recipients,list) or not any(str(x).lower()=="support@opencode-gateway.codes" for x in recipients):
+        if not _is_support_mail(recipients, mailboxes):
             continue
         items.append({"id":str(message.get("id","")),"from":str(message.get("from",""))[:254],
                       "subject":str(message.get("subject",""))[:300],
@@ -1319,7 +1335,7 @@ def support_inbox_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db
     from ..services.email_delivery import read_resend
     email=read_resend("/emails/receiving/"+str(message_id),key)
     recipients=email.get("to") or []
-    if not isinstance(recipients,list) or not any(str(x).lower()=="support@opencode-gateway.codes" for x in recipients):
+    if not _is_support_mail(recipients, _support_mailboxes(cfg)):
         raise HTTPException(404,"Support email not found")
     # Plain text only; never render untrusted email HTML.
     return {"id":str(message_id),"subject":str(email.get("subject",""))[:300],

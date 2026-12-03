@@ -124,12 +124,18 @@ def read_resend(path, key):
     import re
     if not re.fullmatch(r'/emails(?:/receiving)?(?:/[0-9a-f-]{36})?(?:\?limit=(?:1|50))?', path):
         raise ValueError('Unsupported Resend read endpoint')
-    request=Request('https://api.resend.com'+path,headers={'Authorization':'Bearer '+key,'Accept':'application/json'})
+    request = Request('https://api.resend.com' + path, headers={
+        'Authorization': 'Bearer ' + key,
+        'Accept': 'application/json',
+        'User-Agent': 'OpenCode-Gateway/1.0',
+    })
     try:
         with urlopen(request,timeout=10) as response:payload=json.load(response)
     except HTTPError as error:
-        if error.code in (401,403):
-            raise HTTPException(502,f'Resend refused mailbox access (HTTP {error.code}). Sending access cannot read email. Save a valid Resend Full access key in Connection diagnostics; the sending key remains unchanged.') from None
+        if error.code == 401:
+            raise HTTPException(502, 'Resend could not authenticate the mailbox request (HTTP 401). Check the saved reading key.') from None
+        if error.code == 403:
+            raise HTTPException(502, 'Resend refused the mailbox request (HTTP 403). Check the receiving API log and the saved reading key in Connection diagnostics.') from None
         if error.code==429:raise HTTPException(503,'Resend mailbox rate limit reached (HTTP 429). Try again later; no automatic retry was made') from None
         if error.code==404:raise HTTPException(404,'Resend email resource was not found (HTTP 404)') from None
         raise HTTPException(502,f'Resend mailbox request failed (HTTP {error.code}); no permission verdict was made') from None
