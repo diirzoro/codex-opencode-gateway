@@ -34,9 +34,18 @@ class SupportMessage(Base):
     __tablename__ = 'support_messages'
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    folder: Mapped[str] = mapped_column(String(12), index=True, server_default="received")
     category: Mapped[str] = mapped_column(String(20))
     message: Mapped[str] = mapped_column(Text)
     email_accepted: Mapped[bool] = mapped_column(Boolean, server_default='false')
     reply: Mapped[str | None] = mapped_column(Text)
     replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class SupportEmailPlacement(Base):
+    __tablename__ = 'support_email_placements'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    folder: Mapped[str] = mapped_column(String(12), index=True)
+    sender: Mapped[str] = mapped_column(String(254))
+    subject: Mapped[str] = mapped_column(String(300))
+    received_at: Mapped[str] = mapped_column(String(64))

@@ -973,7 +973,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
     try { var s = await api('/api/opencode/status'); panel.replaceChildren(textElement('p', 'Runtime mode: ' + s.runtime_mode + ' · healthy: ' + (s.healthy ? 'yes' : 'no')), textElement('p', 'Connect a provider inside a workspace so the key stays server-side.')); }
     catch (error) { panel.replaceChildren(textElement('p', error.message)); }
   }
-  var CLIENT_LOADERS = { dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, security: async function () {} };
+  var CLIENT_LOADERS = { support: async function () { window.renderClientSupport?.(); }, dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, security: async function () {} };
   function setClientView(name) {
     clientView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-client-panel:'+currentUser.id,name);}catch{}

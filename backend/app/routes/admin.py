@@ -1,16 +1,18 @@
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import uuid as _uuid
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import BillingMethod, GithubConnection, PaymentOrder, Plan, PlatformPolicy, Project, Subscription, User, Workspace, WorkspaceSession
 from ..models.platform import get_policy
+from ..models.management import SupportEmailPlacement, SupportMessage
 from ..services import github
 from ..services.accounts import user_payload
 from .dependencies import require_admin
@@ -1273,6 +1275,13 @@ def resend_sent_emails(_:User=Depends(require_admin),db:Session=Depends(get_db))
         for item in payload.get("data",[]) if isinstance(item,dict)
     ],"has_more":bool(payload.get("has_more",False))}
 
+def _is_mail_uuid(value: str) -> bool:
+    try:
+        return str(_uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 def _support_mailboxes(config: dict) -> set[str]:
     addresses = {"support@opencode-gateway.codes"}
     feedback_address = str(config.get("feedback_recipient") or "").strip().lower()
@@ -1289,8 +1298,16 @@ def _is_support_mail(recipients, mailboxes: set[str]) -> bool:
 
 
 @router.get("/service-integrations/support-inbox")
-def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
+def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db),
+                  folder: Literal["received", "archive", "trash"] = "received"):
     """Admin-only, read-only metadata for messages addressed to support mailbox."""
+    if folder != "received":
+        records = list(db.scalars(select(SupportEmailPlacement).where(SupportEmailPlacement.folder == folder)
+                                  .order_by(SupportEmailPlacement.received_at.desc(), SupportEmailPlacement.id.desc())))
+        return {"configured": True, "items": [
+            {"id": str(item.id), "from": item.sender, "subject": item.subject, "created_at": item.received_at}
+            for item in records
+        ], "has_more": False}
     from ..services import admin_email_config
     cfg=admin_email_config.read(db) or {}
     key=cfg.get("inbox_api_key")
@@ -1307,7 +1324,19 @@ def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
         items.append({"id":str(message.get("id","")),"from":str(message.get("from",""))[:254],
                       "subject":str(message.get("subject",""))[:300],
                       "created_at":str(message.get("created_at",""))})
-    return {"configured":True,"items":items,"has_more":bool(payload.get("has_more",False))}
+    ids = [_uuid.UUID(item["id"]) for item in items if _is_mail_uuid(item["id"])]
+    moved = {str(value) for value in db.scalars(select(SupportEmailPlacement.id)
+                                                .where(SupportEmailPlacement.id.in_(ids)))} if ids else set()
+    notices = {}
+    for item in items:
+        match = re.fullmatch(r"OpenCode Gateway · Customer (?:complaint|suggestion) · ([0-9a-f-]{36})",
+                             item["subject"])
+        if match and _is_mail_uuid(match[1]):
+            notices[item["id"]] = _uuid.UUID(match[1])
+    saved = set(db.scalars(select(SupportMessage.id).where(SupportMessage.id.in_(list(notices.values()))))) if notices else set()
+    return {"configured":True,"items":[item for item in items if item["id"] not in moved
+                                       and notices.get(item["id"]) not in saved],
+            "has_more":bool(payload.get("has_more",False))}
 
 @router.get("/service-integrations/sent-emails/{message_id}")
 def resend_sent_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db:Session=Depends(get_db)):
@@ -1340,8 +1369,36 @@ def support_inbox_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db
     # Plain text only; never render untrusted email HTML.
     return {"id":str(message_id),"subject":str(email.get("subject",""))[:300],
             "from":str(email.get("from",""))[:254],
+            "to":[str(address)[:254] for address in recipients[:10]],
             "text":str(email.get("text") or "")[:50000],
             "created_at":str(email.get("created_at",""))}
+
+class SupportEmailFolderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: Literal["received", "archive", "trash"]
+
+
+@router.put("/service-integrations/support-inbox/{message_id}/folder")
+def move_support_email(message_id: _uuid.UUID, data: SupportEmailFolderChange,
+                       actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from sqlalchemy.dialects.postgresql import insert
+
+    existing = db.get(SupportEmailPlacement, message_id)
+    if data.folder == "received":
+        db.execute(delete(SupportEmailPlacement).where(SupportEmailPlacement.id == message_id))
+    else:
+        if existing:
+            sender, subject, received_at = existing.sender, existing.subject, existing.received_at
+        else:
+            mail = support_inbox_message(message_id, actor, db)
+            sender, subject, received_at = mail["from"], mail["subject"], mail["created_at"][:64]
+        statement = insert(SupportEmailPlacement).values(id=message_id, folder=data.folder,
+                                                          sender=sender, subject=subject, received_at=received_at)
+        db.execute(statement.on_conflict_do_update(index_elements=[SupportEmailPlacement.id],
+                                                   set_={"folder": data.folder}))
+    db.commit()
+    return {"folder": data.folder}
+
 
 class EmailServiceToggle(BaseModel):
     model_config=ConfigDict(extra="forbid")

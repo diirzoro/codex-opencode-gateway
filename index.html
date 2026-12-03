@@ -453,36 +453,12 @@
 @media(prefers-reduced-motion:reduce){:root .button,:root input,:root select,:root textarea{transition:none}:root .button:not(:disabled):hover{transform:none}}
 </style>
 <style id="centered-action-forms">
-.support-panel{position:fixed;z-index:75;right:max(20px,env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:min(440px,calc(100% - 40px));max-height:calc(100dvh - 40px);overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--text);border:1px solid var(--surface-edge);border-radius:20px;box-shadow:0 18px 55px #0b1f403b;text-align:start}
-.support-panel[hidden]{display:none}
-#floatingCustomerFeedback{display:none}
-body:has(#workspacePage.active) #floatingCustomerFeedback:not([aria-expanded=true]){display:inline-flex;align-items:center;position:fixed;z-index:45;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));min-height:44px;padding:0 14px;border-radius:999px;box-shadow:0 5px 18px #14376b30}
-#floatingCustomerFeedback::before{content:"";inline-size:9px;block-size:9px;margin-inline-end:10px;border-radius:50%;background:#16a34a;box-shadow:0 0 0 3px #22c55e35}
-@media(max-width:600px){body:has(#workspacePage.active) #floatingCustomerFeedback:not([aria-expanded=true]){bottom:calc(116px + env(safe-area-inset-bottom,0px));right:max(12px,env(safe-area-inset-right,0px))}}
-.support-panel header{position:static;display:flex;align-items:center;gap:12px;padding:18px 20px;border-block-end:1px solid var(--surface-edge);background:var(--soft)}
-.support-panel h2{margin:0;font-size:1.125rem;font-weight:750;flex:1}
 .support-character-count{justify-self:end;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
-.support-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--panel);color:var(--primary);border:1px solid var(--surface-edge)}
-.support-mark svg{width:21px;height:21px}
-.support-close{display:grid;place-items:center;inline-size:38px;block-size:38px;padding:0;background:transparent;color:var(--text);border:1px solid transparent;border-radius:10px;font-size:1.5rem;cursor:pointer}
-.support-close:hover{border-color:var(--surface-edge);background:var(--panel)}
-.support-panel form{display:grid;gap:16px;margin:0;padding:20px}
-.support-panel label{display:grid;gap:5px;margin:0;font-weight:650;font-size:.83rem}
-.support-panel :is(select,textarea){width:100%;box-sizing:border-box;margin:0;padding:9px 11px;min-height:42px;border:1px solid var(--control-edge);border-radius:10px;background:var(--control-fill);color:var(--text);font:inherit;font-size:.95rem;line-height:1.45}
-.support-panel textarea{resize:vertical;min-height:140px;max-height:min(42dvh,260px)}
-.support-panel footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:0;background:transparent;border:0}
-.support-panel footer small{font-size:.75rem;color:var(--muted);flex:1 1 140px}
-.support-panel .support-send{min-height:42px;margin:0;white-space:nowrap}
-.support-panel :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .support-status{margin:0;font-size:.84rem;line-height:1.5}
 .support-status:empty{display:none}
 .support-status[data-state]{padding:8px 10px;border-radius:9px;background:var(--control-fill);border-inline-start:3px solid var(--primary)}
 .support-status[data-state=success]{font-size:1rem;font-weight:700;line-height:1.65;padding:10px 12px;border-inline-start-color:#16a34a;color:var(--text)}
 .support-status[data-state=error]{border-inline-start-color:#c06328}
-@media(max-width:600px){
-  .support-panel{left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));width:auto;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-height:calc(100dvh - 24px)}
-  .support-panel :is(select,textarea){font-size:16px}
-}
 .action-form-dialog{position:fixed;inset:0;margin:auto;width:min(600px,calc(100% - 32px));max-height:calc(100dvh - 48px);padding:0;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--surface-edge);border-radius:20px;box-shadow:0 24px 90px rgba(15,35,75,.24)}
 .action-form-dialog::backdrop,.grid-modal::backdrop{background:rgba(15,23,42,.4);backdrop-filter:blur(4px)}
 .action-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:22px 26px;background:var(--control-fill);border:0}
@@ -621,7 +597,10 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 </div></main>
 
 
-  <main class="page portal-page" id="clientPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Pi <b>Gateway</b></span></button><span class="preview-badge" data-i18n="clientDashboardBadge">CLIENT DASHBOARD</span><button class="text-link" id="logoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button><button class="button ghost" data-go="onboarding"><span data-i18n="ui3">New project</span></button><button class="button ghost" data-go="adminPage" hidden data-i18n="adminConsole">Admin Console</button></header><section class="admin-shell"><aside class="portal-nav" id="clientNav"><b data-i18n="clientNavTitle">Client</b><button type="button" data-client-view="dashboard" class="active" data-i18n="clientDashboard">Dashboard</button><button type="button" data-client-view="projects" data-i18n="clientProjects">Projects</button><button type="button" data-client-view="ai" data-i18n="clientAi">Pi</button><button type="button" data-client-view="github" data-i18n="adminGithub">GitHub</button><button type="button" data-client-view="billing" data-i18n="ui61">Plan &amp; Billing</button><button type="button" data-client-view="account" data-i18n="clientAccount">Account / Profile</button><button type="button" data-client-view="security" data-i18n="ui64">Security</button></aside><div class="portal-content client-content">
+  <main class="page portal-page" id="clientPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Pi <b>Gateway</b></span></button><span class="preview-badge" data-i18n="clientDashboardBadge">CLIENT DASHBOARD</span><button class="text-link" id="logoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button><button class="button ghost" data-go="onboarding"><span data-i18n="ui3">New project</span></button><button class="button ghost" data-go="adminPage" hidden data-i18n="adminConsole">Admin Console</button></header><section class="admin-shell"><aside class="portal-nav" id="clientNav"><b data-i18n="clientNavTitle">Client</b><button type="button" data-client-view="dashboard" class="active" data-i18n="clientDashboard">Dashboard</button><button type="button" data-client-view="projects" data-i18n="clientProjects">Projects</button><button type="button" data-client-view="ai" data-i18n="clientAi">Pi</button><button type="button" data-client-view="github" data-i18n="adminGithub">GitHub</button><button type="button" data-client-view="billing" data-i18n="ui61">Plan &amp; Billing</button><button type="button" data-client-view="account" data-i18n="clientAccount">Account / Profile</button><button type="button" data-client-view="security" data-i18n="ui64">Security</button><button type="button" data-client-view="support">
+      <svg class="nav-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <span data-i18n="clientSupportTitle">Complaints and suggestions</span>
+    </button></aside><div class="portal-content client-content">
   <section class="client-view active" data-client-panel="dashboard"><div class="page-head"><div><h1 data-i18n="clientDashboard">Dashboard</h1><p class="lead" data-i18n="clientDashboardLead">Your trial, connections, projects and recent activity in one place.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div class="quick-actions" id="clientQuickActions"></div><div class="card-grid" id="clientSummary"></div><div class="section-title" data-i18n="clientRecentProjects">Recent projects</div><div id="clientRecentProjects"></div><div class="section-title" data-i18n="clientRecentSessionsTitle">Recent sessions</div><div id="clientRecentSessions"></div></section>
   <section class="client-view" data-client-panel="projects"><div class="page-head"><div><h1 data-i18n="clientProjects">Projects</h1><p class="lead" data-i18n="clientProjectsLead">Your projects and workspaces.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div id="clientProjectsList"></div></section>
   
@@ -641,6 +620,14 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
       <div class="card-grid" id="accountSummary"></div>
     </div>
     <details class="account-extra-details" id="accountDetails"><summary data-i18n="accountAdditional">Sign-in methods, storage and data policies</summary><div id="accountDetailsBody"></div></details>
+  </section>
+  <section class="client-view client-support-page" data-client-panel="support">
+    <div class="page-head client-support-header">
+      <div><h1 data-i18n="clientSupportTitle">Complaints and suggestions</h1>
+      <p class="lead" data-i18n="clientSupportLead">Send feedback and follow its status and replies from your account.</p></div>
+      <svg class="client-support-symbol" aria-hidden="true"><use href="#icon-chat"/></svg>
+    </div>
+    <div id="clientSupportContent" class="client-support-content"></div>
   </section>
   <section class="client-view" data-client-panel="security"><div class="page-head"><div><h1 data-i18n="ui64">Security</h1><p class="lead" data-i18n="clientSecurityLead">Session and account security.</p></div></div><div id="clientSecurityPanel"></div></section>
   </div></section></main>
@@ -698,10 +685,6 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 </section>
 </section>
 <section id="adminInboxTab" hidden>
-<details id="adminSupportHistory" class="mailbox-connection support-admin-history">
-  <summary data-i18n="adminSupportHistoryTitle">Customer feedback</summary>
-  <div id="adminSupportHistoryContent"></div>
-</details>
 <div class="mailbox">
 <aside class="mailbox-folders" aria-label="Mail folders">
   <div class="mailbox-brand">
@@ -713,6 +696,8 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     <button type="button" id="adminMailReceived" data-i18n="adminMailReceived" aria-current="page">Received</button>
     <button type="button" id="adminMailSent" data-i18n="adminMailSent">Sent</button>
     <button type="button" id="adminMailDrafts">مسودات · Drafts</button>
+    <button type="button" id="adminMailArchive">Archive</button>
+    <button type="button" id="adminMailTrash">Trash</button>
   </nav>
   <div class="mailbox-addresses" dir="ltr">
     <p class="mailbox-address">support@opencode-gateway.codes</p>
@@ -731,6 +716,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     <div id="adminInboxMessages" class="mailbox-list" aria-live="polite"></div>
     <section id="adminMailReader" class="mailbox-reader" aria-label="Message reader"><p>اختر رسالة لقراءتها · Select a message to read</p></section>
   </div>
+  <button type="button" id="adminLoadOlderFeedback" class="button ghost small" data-i18n="adminLoadOlderFeedback" hidden>Load older customer messages</button>
 </div>
 </div>
 <div id="adminMailComposeBackdrop" class="mailbox-compose-backdrop" hidden></div>
@@ -944,9 +930,30 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 #adminInboxTab .mailbox-compose.is-expanded{width:calc(100vw - 32px);height:calc(100dvh - 32px);max-height:calc(100dvh - 32px)}
 @media(max-width:650px){#adminInboxTab .mailbox-compose{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);min-height:calc(100dvh - 32px);border-radius:14px}#adminInboxTab .mail-compose-fields{padding:16px}#adminInboxTab .mail-compose-head,#adminInboxTab .mail-compose-footer{padding:14px 16px}#adminInboxTab .mailbox-compose textarea{min-height:230px}#adminInboxTab .mail-compose-head h3{font-size:16px}}
 @media(max-width:1050px){#adminInboxTab .mailbox{grid-template-columns:175px minmax(0,1fr)}#adminInboxTab .mailbox-columns{grid-template-columns:1fr}#adminInboxTab .mailbox-reader{border-top:1px solid var(--line)}}
-@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-brand,#adminInboxTab .mailbox-addresses{display:none}#adminInboxTab .mailbox-folders nav{display:flex;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%;order:1}#adminInboxRead{margin-inline-start:auto}}
+@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-brand,#adminInboxTab .mailbox-addresses{display:none}#adminInboxTab .mailbox-folders nav{display:flex;flex-wrap:wrap;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%;order:1}#adminInboxRead{margin-inline-start:auto}}
 .mailbox-compose input[type=email]{direction:ltr;text-align:start}
-.support-panel form[hidden],.support-history[hidden],.support-history button[hidden]{display:none}
+.client-support-composer[hidden],.support-history[hidden],.support-history button[hidden]{display:none}
+.client-support-page{max-width:1120px;margin-inline:auto}
+.client-support-header{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:clamp(18px,4vw,36px);margin-block-end:20px;border:1px solid var(--line);border-radius:20px;background:var(--soft)}
+.client-support-header h1{margin:0;font-size:clamp(1.45rem,3vw,2rem)}
+.client-support-header .lead{margin:.55rem 0 0;color:var(--text)}
+.client-support-symbol{width:46px;height:46px;flex:none;color:var(--primary)}
+.client-support-content{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
+.client-support-content .support-tabs{padding:12px clamp(14px,3vw,28px);background:var(--panel2)}
+.client-support-content .support-tabs button{min-height:42px;padding-inline:16px}
+.client-support-body{padding:clamp(16px,4vw,36px)}
+.client-support-composer h2{margin:0 0 18px;font-size:1.2rem}
+.client-support-composer form{display:grid;gap:18px}
+.client-support-composer label{display:grid;gap:8px;font-weight:650}
+.client-support-composer :is(select,textarea){box-sizing:border-box;max-width:100%;width:100%;padding:12px 14px;border:1px solid var(--control-edge,var(--line));border-radius:12px;background:var(--control-fill,var(--panel2));color:var(--text);font:inherit;font-size:1rem;font-weight:400}
+.client-support-composer select{max-width:380px;min-height:46px}
+.client-support-composer textarea{min-height:230px;resize:vertical;line-height:1.75}
+.client-support-composer footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-block-start:1px solid var(--line);padding-block-start:16px}
+.client-support-composer footer small{color:var(--muted)}
+.client-support-composer .support-send{min-height:44px;padding-inline:23px}
+.client-support-body>.support-history{padding:0}
+.client-support-content :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media(max-width:600px){.client-support-symbol{display:none}.client-support-composer textarea{min-height:180px}.client-support-composer .support-send{width:100%}}
 .support-tabs{display:flex;gap:8px;padding:9px 20px;border-block-end:1px solid var(--line)}
 .support-tabs button[aria-pressed=true]{background:var(--soft);color:var(--text);font-weight:750}
 .support-history{display:grid;gap:10px;padding:14px 20px}
@@ -965,15 +972,25 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .support-history-reply small{margin-inline-start:8px}
 .support-history form label{display:grid;gap:6px}
 .support-history textarea{width:100%;box-sizing:border-box;margin-block-end:8px}
-#adminInboxTab .support-admin-history{margin-block:0 14px}
+#adminInboxTab .mailbox-message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-block-end:12px}
+#adminInboxTab .mailbox-message-actions .button{min-height:40px}
+#adminLoadOlderFeedback{margin:14px}
+#adminLoadOlderFeedback[hidden]{display:none}
+#adminInboxTab .mailbox-message-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin:12px 0 18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+#adminInboxTab .mailbox-message-details dt{color:var(--muted);font-size:.8rem}
+#adminInboxTab .mailbox-message-details dd{margin:4px 0 0;overflow-wrap:anywhere;unicode-bidi:plaintext}
+#adminInboxTab .mailbox-row .support-history-state{justify-self:start;margin:0}
+#adminInboxTab .mailbox-reader .support-history-reply{margin-block-start:18px}
+#adminInboxTab .mailbox-reader .support-history-reply label{display:grid;gap:8px}
+#adminInboxTab .mailbox-reader .support-history-reply textarea{width:100%;box-sizing:border-box;margin-block-end:8px}
 .mailbox-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
   <script defer src="app.js?v=20261201-provider-status"></script>
-  <script defer src="enhancements.js?v=20261201-admin-project-navigation"></script>
+  <script defer src="enhancements.js?v=20261203-full-support-page"></script>
   <script defer src="native-session-client.js?v=20261201-sse-feedback"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261201-cloudflare-auth"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261203-support-message-history"></script>
+  <script defer src="dashboards.js?v=20261203-support-mail-folders"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.
@@ -1029,7 +1046,7 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
     if (backdrop) backdrop.addEventListener('click', function () { setDrawer(false); });
     document.addEventListener('keydown', function (event) { if (event.key === 'Escape') setDrawer(false); });
     document.addEventListener('click', function (event) {
-      if (event.target.closest('#app-sidebar [data-go], #app-sidebar [data-client-view], #app-sidebar [data-admin-view], #app-sidebar [data-start], #app-sidebar [data-scroll], #app-sidebar #customerFeedback, #app-sidebar #customerFeedbackHistory')) setDrawer(false);
+      if (event.target.closest('#app-sidebar [data-go], #app-sidebar [data-client-view], #app-sidebar [data-admin-view], #app-sidebar [data-start], #app-sidebar [data-scroll]')) setDrawer(false);
     });
 
     // Back navigation in the fixed header: tracks pages and client/admin sections.

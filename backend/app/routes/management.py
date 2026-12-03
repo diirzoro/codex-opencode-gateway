@@ -59,7 +59,7 @@ def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_
         message = EmailMessage()
         message["From"] = config["smtp_from"]
         message["To"] = recipient
-        message["Subject"] = "OpenCode Gateway · Customer " + data.category
+        message["Subject"] = f"OpenCode Gateway · Customer {data.category} · {reference}"
         message["Reply-To"] = user.email
         message.set_content(f"Reference: {reference}\nCustomer email: {user.email}\n\n{data.message}")
         email_delivery.send(config, message)
@@ -98,14 +98,34 @@ def customer_feedback_history(user: User = Depends(require_user), db: Session = 
 
 @router.get("/admin/support/feedback")
 def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depends(get_db),
-                           offset: int = Query(0, ge=0)):
-    rows = db.execute(select(SupportMessage, User.email).join(User, User.id == SupportMessage.user_id)
+                           offset: int = Query(0, ge=0),
+                           folder: Literal["received", "archive", "trash"] = "received"):
+    rows = db.execute(select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
+                      .where(SupportMessage.folder == folder)
                       .order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
     return {
-        "items": [{**support_message_payload(record), "email": email, "email_accepted": record.email_accepted}
-                  for record, email in rows[:25]],
+        "items": [{**support_message_payload(record), "email": email, "username": username,
+                   "email_accepted": record.email_accepted} for record, email, username in rows[:25]],
         "has_more": len(rows) > 25,
     }
+
+
+class SupportFolderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: Literal["received", "archive", "trash"]
+
+
+@router.put("/admin/support/feedback/{message_id}/folder")
+def move_support_feedback(message_id: uuid.UUID, data: SupportFolderChange, actor: User = Depends(require_admin),
+                          db: Session = Depends(get_db)):
+    record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
+    if record is None:
+        raise HTTPException(404, "Support message not found")
+    if record.folder != data.folder:
+        record.folder = data.folder
+        audit(db, actor, "support.feedback_" + data.folder, record.user_id)
+        db.commit()
+    return {"folder": data.folder}
 
 
 @router.post("/admin/support/feedback/{message_id}/reply")
@@ -114,6 +134,8 @@ def reply_to_feedback(message_id: uuid.UUID, data: SupportReply, actor: User = D
     record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
     if record is None:
         raise HTTPException(404, "Support message not found")
+    if record.folder == "trash":
+        raise HTTPException(409, "Restore this support message before replying")
     if record.replied_at is not None:
         raise HTTPException(409, "A reply has already been published")
     record.reply = data.message
