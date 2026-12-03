@@ -283,10 +283,10 @@
     q('clientSupportContent').replaceChildren();
     feedbackPanel=null;
   });
-  Object.assign(copy.en,{clientSupportTitle:'Complaints and suggestions',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
+  Object.assign(copy.en,{clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
-  Object.assign(copy.ar,{clientSupportTitle:'الشكاوى والاقتراحات',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
+  Object.assign(copy.ar,{clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
     adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
     feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
   const oldClientView=window.openClientView;
@@ -501,16 +501,19 @@
     let mailRevision=0, readerRevision=0;
     const mailAlive=owner=>admin()&&currentUser?.id===owner&&q('adminInboxTab')?.isConnected;
     function updateMailFolders(){
-      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts'],['adminMailArchive','archive'],['adminMailTrash','trash']]){
+      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts'],['adminMailArchive','archive'],['adminMailTrash','trash'],['adminMailComplaints','complaint'],['adminMailSuggestions','suggestion']]){
         if(mailFolder===folder)q(id).setAttribute('aria-current','page');else q(id).removeAttribute('aria-current');
       }
       const draftLabel=tr('Drafts','المسودّات');
       q('adminMailDrafts').textContent=draftLabel;
       const title=q('adminMailFolderTitle');
       const labels={received:tr('Inbox','الوارد'),sent:tr('Sent','المرسل'),drafts:draftLabel,
-        archive:tr('Archive','الأرشيف'),trash:tr('Trash','المحذوفات')};
+        archive:tr('Archive','الأرشيف'),trash:tr('Trash','المحذوفات'),
+        complaint:tr('Complaints','الشكاوى'),suggestion:tr('Suggestions','الاقتراحات')};
       q('adminMailArchive').textContent=labels.archive;
       q('adminMailTrash').textContent=labels.trash;
+      q('adminMailComplaints').textContent=labels.complaint;
+      q('adminMailSuggestions').textContent=labels.suggestion;
       title.textContent=labels[mailFolder];
     }
     function filterMail(){
@@ -543,9 +546,16 @@
       return details;
     }
     const feedbackState=item=>item.status==='replied'?tr('Replied','تم الرد'):tr('Received','تم الاستلام');
+    const supportCategory=folder=>folder==='complaint'||folder==='suggestion'?folder:null;
     async function loadIncomingMail(endpoint,folder,older){
       const previous=older?incomingFeedback:[];
-      const [mail,feedback]=await Promise.allSettled([api(endpoint+'?folder='+folder),api(feedbackEndpoint+'?folder='+folder+'&offset='+previous.length)]);
+      const category=supportCategory(folder);
+      const placement=category?'received':folder;
+      const feedbackQuery=new URLSearchParams({folder:placement,offset:String(previous.length)});
+      if(category)feedbackQuery.set('category',category);
+      const externalRequest=category?Promise.resolve({configured:true,items:[]}):api(endpoint+'?folder='+placement);
+      const feedbackRequest=folder==='received'?Promise.resolve({items:[]}):api(feedbackEndpoint+'?'+feedbackQuery);
+      const [mail,feedback]=await Promise.allSettled([externalRequest,feedbackRequest]);
       const support=previous.concat(feedback.status==='fulfilled'?feedback.value.items:[]);
       const external=mail.status==='fulfilled'?mail.value.items:[];
       const items=external.concat(support.map(item=>({
@@ -694,7 +704,7 @@
               );
               const metadata=mailMetadata(fields);
               reader.append(back,textElement('h3',subject),metadata);
-              if(incoming)renderMailActions(reader,msg,endpoint,folder,selected);
+              if(incoming)renderMailActions(reader,msg,endpoint,supportCategory(folder)?'received':folder,selected);
               const body=textElement('div',drafts?item.body:msg.feedback?item.message:(item.text||tr('No plain text body available','لا يوجد نص للرسالة')),'support-mail-text');body.dir='auto';reader.append(body);
               if(drafts){
                 const remove=textElement('button',tr('Delete draft','حذف المسودة'),'button ghost');remove.type='button';
@@ -813,6 +823,8 @@
     q('adminMailDrafts').onclick=()=>{mailFolder='drafts';readSupportInbox();};
     q('adminMailArchive').onclick=()=>{mailFolder='archive';readSupportInbox();};
     q('adminMailTrash').onclick=()=>{mailFolder='trash';readSupportInbox();};
+    q('adminMailComplaints').onclick=()=>{mailFolder='complaint';readSupportInbox();};
+    q('adminMailSuggestions').onclick=()=>{mailFolder='suggestion';readSupportInbox();};
     q('adminInboxRead').onclick=readSupportInbox;
     const webhookEndpoint='/api/admin/service-integrations/resend-webhook';
     const webhookField=q('adminResendWebhookSecret');

@@ -599,7 +599,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 
   <main class="page portal-page" id="clientPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Pi <b>Gateway</b></span></button><span class="preview-badge" data-i18n="clientDashboardBadge">CLIENT DASHBOARD</span><button class="text-link" id="logoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button><button class="button ghost" data-go="onboarding"><span data-i18n="ui3">New project</span></button><button class="button ghost" data-go="adminPage" hidden data-i18n="adminConsole">Admin Console</button></header><section class="admin-shell"><aside class="portal-nav" id="clientNav"><b data-i18n="clientNavTitle">Client</b><button type="button" data-client-view="dashboard" class="active" data-i18n="clientDashboard">Dashboard</button><button type="button" data-client-view="projects" data-i18n="clientProjects">Projects</button><button type="button" data-client-view="ai" data-i18n="clientAi">Pi</button><button type="button" data-client-view="github" data-i18n="adminGithub">GitHub</button><button type="button" data-client-view="billing" data-i18n="ui61">Plan &amp; Billing</button><button type="button" data-client-view="account" data-i18n="clientAccount">Account / Profile</button><button type="button" data-client-view="security" data-i18n="ui64">Security</button><button type="button" data-client-view="support">
       <svg class="nav-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
-      <span data-i18n="clientSupportTitle">Complaints and suggestions</span>
+      <span data-i18n="clientSupportTitle">Contact and support</span>
     </button></aside><div class="portal-content client-content">
   <section class="client-view active" data-client-panel="dashboard"><div class="page-head"><div><h1 data-i18n="clientDashboard">Dashboard</h1><p class="lead" data-i18n="clientDashboardLead">Your trial, connections, projects and recent activity in one place.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div class="quick-actions" id="clientQuickActions"></div><div class="card-grid" id="clientSummary"></div><div class="section-title" data-i18n="clientRecentProjects">Recent projects</div><div id="clientRecentProjects"></div><div class="section-title" data-i18n="clientRecentSessionsTitle">Recent sessions</div><div id="clientRecentSessions"></div></section>
   <section class="client-view" data-client-panel="projects"><div class="page-head"><div><h1 data-i18n="clientProjects">Projects</h1><p class="lead" data-i18n="clientProjectsLead">Your projects and workspaces.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div id="clientProjectsList"></div></section>
@@ -623,7 +623,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
   </section>
   <section class="client-view client-support-page" data-client-panel="support">
     <div class="page-head client-support-header">
-      <div><h1 data-i18n="clientSupportTitle">Complaints and suggestions</h1>
+      <div><h1 data-i18n="clientSupportTitle">Contact and support</h1>
       <p class="lead" data-i18n="clientSupportLead">Send feedback and follow its status and replies from your account.</p></div>
       <svg class="client-support-symbol" aria-hidden="true"><use href="#icon-chat"/></svg>
     </div>
@@ -695,6 +695,8 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
   <nav aria-label="Mail folders">
     <button type="button" id="adminMailReceived" data-i18n="adminMailReceived" aria-current="page">Received</button>
     <button type="button" id="adminMailSent" data-i18n="adminMailSent">Sent</button>
+    <button type="button" id="adminMailComplaints">Complaints</button>
+    <button type="button" id="adminMailSuggestions">Suggestions</button>
     <button type="button" id="adminMailDrafts">مسودات · Drafts</button>
     <button type="button" id="adminMailArchive">Archive</button>
     <button type="button" id="adminMailTrash">Trash</button>
@@ -998,11 +1000,11 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .mailbox-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
   <script defer src="app.js?v=20261201-provider-status"></script>
-  <script defer src="enhancements.js?v=20261203-full-support-page"></script>
+  <script defer src="enhancements.js?v=20261203-customer-support-navigation"></script>
   <script defer src="native-session-client.js?v=20261201-sse-feedback"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261201-cloudflare-auth"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261203-resend-inbound-webhook"></script>
+  <script defer src="dashboards.js?v=20261203-customer-support-navigation"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.

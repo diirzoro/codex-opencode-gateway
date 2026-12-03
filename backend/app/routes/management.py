@@ -144,10 +144,13 @@ def customer_feedback_history(user: User = Depends(require_user), db: Session = 
 @router.get("/admin/support/feedback")
 def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depends(get_db),
                            offset: int = Query(0, ge=0),
-                           folder: Literal["received", "archive", "trash"] = "received"):
-    rows = db.execute(select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
-                      .where(SupportMessage.folder == folder)
-                      .order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
+                           folder: Literal["received", "archive", "trash"] = "received",
+                           category: Literal["complaint", "suggestion"] | None = None):
+    query = select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
+    query = query.where(SupportMessage.folder == folder)
+    if category:
+        query = query.where(SupportMessage.category == category)
+    rows = db.execute(query.order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
     return {
         "items": [{**support_message_payload(record), "email": email, "username": username,
                    "email_accepted": record.email_accepted} for record, email, username in rows[:25]],
