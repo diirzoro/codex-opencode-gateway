@@ -1009,7 +1009,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var planName = data.plan ? data.plan.name : tr('No plan assigned', 'لا توجد خطة');
       const end=data.access.ends_at;
       const days=data.access.remaining_days;
-      summary.append(billingCard(tr('Current plan','الخطة الحالية'),data.access.kind==='subscription'?planName:tr('Core trial','تجربة الأساس')));
+      summary.append(billingCard(tr('Current plan','الخطة الحالية'),data.access.kind==='admin_plan'?planName+' · '+tr('Granted by administration','منح من الإدارة'):data.access.kind==='subscription'?planName:tr('Core trial','تجربة الأساس')));
       summary.append(billingCard(tr('Days remaining','الأيام المتبقية'),days+' '+tr('days','يوم')));
       summary.append(billingCard(tr('Access status','حالة الوصول'),data.access.allowed?tr('Active','نشط'):tr('Expired — renew to continue','انتهت المدة — جدّد للمتابعة')));
       summary.append(billingCard(tr('Expiry','تاريخ الانتهاء'),fmtDate(end)));
@@ -1757,6 +1757,42 @@ window.renderGithubConfirmation=function(root,status,refresh){
     } catch (error) { apiMessage('adminUserMessage', error.message, true); }
   }
 
+  async function openCustomerPlanForm(user) {
+    try {
+      const plans = (await api('/api/admin/plans')).filter(plan => plan.active);
+      const empty = user ? tr('Remove administrative plan', 'إلغاء الخطة الممنوحة')
+                         : tr('Standard free trial', 'التجربة المجانية');
+      const planFields = [
+        {name:'plan_id', label:tr('Plan access', 'صلاحية الخطة'), value:String(user?.admin_plan_id || 'none'),
+         options:[{value:'none',label:empty}, ...plans.map(plan=>({value:String(plan.id),label:plan.name}))]},
+        {name:'plan_days', type:'number', min:1, max:3650,
+         label:tr('Days of access (blank uses the plan duration)', 'مدة الوصول بالأيام (فارغ لاستخدام مدة الخطة)')},
+      ];
+      const accountFields = [
+        {name:'username',label:tr('Username','اسم المستخدم'),minLength:6,maxLength:50,required:true},
+        {name:'email',label:tr('Email','البريد الإلكتروني'),type:'email',required:true},
+        {name:'password',label:tr('Initial password (number and symbol required)','كلمة المرور الأولى (تتضمن رقمًا ورمزًا)'),
+         type:'password',minLength:8,maxLength:128,required:true},
+        {name:'postal_code',label:tr('Dialing code','مفتاح الاتصال الدولي'),value:'+967',required:true},
+        {name:'phone',label:tr('Phone','الهاتف'),type:'tel',minLength:6,required:true},
+      ];
+      const fields = user ? planFields : [...accountFields,...planFields];
+      const title = user ? tr('Manage plan access','إدارة صلاحية الخطة')+' · '+user.username
+                         : tr('Create active customer','إنشاء حساب عميل نشط');
+      const result = await window.requestForm(title, fields, user ? tr('Save','حفظ') : tr('Create customer','إنشاء حساب عميل'));
+      if (!result) return;
+      result.plan_id = result.plan_id === 'none' ? null : Number(result.plan_id);
+      result.plan_days = result.plan_days ? Number(result.plan_days) : null;
+      await api(user ? '/api/admin/users/'+user.id+'/admin-plan' : '/api/admin/users', {
+        method:user?'PUT':'POST', body:JSON.stringify(result),
+      });
+      apiMessage('adminUserMessage',user ? tr('Plan access updated.','تم تحديث صلاحية الخطة.')
+                                         : tr('Customer created and activated.','تم إنشاء حساب العميل وتفعيله.'));
+      await gridUsers();
+    } catch (error) { apiMessage('adminUserMessage',error.message,true); }
+  }
+  document.getElementById('adminCreateCustomer').onclick = () => openCustomerPlanForm(null);
+
   async function gridUsers() {
     var list = await api('/api/admin/users');
     var body = document.getElementById('adminUsersBody');
@@ -1779,7 +1815,9 @@ window.renderGithubConfirmation=function(root,status,refresh){
       row.append(el('td', '', statusText(u.status)));
       row.append(el('td', '', u.trial_remaining_days + ' ' + tr('days', 'يوم')));
       row.append(el('td', '', fmtDate(u.trial_ends_at)));
-      row.append(el('td', '', u.plan || tr('Not assigned', 'غير محدد')));
+      row.append(el('td', '', u.admin_plan
+        ? u.admin_plan+' · '+tr('Administrative grant','منح إداري')+' · '+fmtDate(u.admin_plan_ends_at)
+        : u.plan || tr('Not assigned', 'غير محدد')));
       row.append(el('td', '', u.last_login_at ? new Date(u.last_login_at).toLocaleString() : tr('Never', 'أبدًا')));
       row.append(el('td', '', fmtDate(u.created_at)));
       row.append(el('td', '', (u.projects_count || 0) + ' / ' + (u.workspaces_count || 0)));
@@ -1805,6 +1843,12 @@ window.renderGithubConfirmation=function(root,status,refresh){
             finally { activate.disabled = false; }
           };
           actions.prepend(activate);
+        }
+        if (u.status === 'active' && u.role === 'customer') {
+          const plan = el('button', 'button small', tr('Plan access', 'صلاحية الخطة'));
+          plan.type = 'button';
+          plan.onclick = () => openCustomerPlanForm(u);
+          actions.prepend(plan);
         }
         return actions;
       },

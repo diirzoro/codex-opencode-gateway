@@ -1921,3 +1921,6 @@ navigationReady.then(async()=>{
   }catch(_error){clearEmailCodeState();}
  }
 }).catch(()=>{});
+
+Object.assign(copy.en,{adminCreateCustomer:"Create customer"});
+Object.assign(copy.ar,{adminCreateCustomer:"إنشاء حساب عميل"});

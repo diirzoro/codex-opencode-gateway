@@ -61,8 +61,9 @@ def subscription_payload(db, user) -> dict:
     paid_remaining = max(0, ceil((paid_end - now).total_seconds() / 86400)) if paid_end else 0
     plans = [plan_payload(p) for p in db.scalars(select(Plan).where(Plan.active.is_(True), ~Plan.code.in_(LEGACY_PLAN_CODES)).order_by(Plan.sort_order, Plan.id))]
     access = access_payload(db, user)
+    grant_id = access["admin_plan"]["plan_id"]
     return {
-        "plan": plan_payload(user.plan),
+        "plan": plan_payload(db.get(Plan, grant_id) if grant_id else user.plan),
         "selected_plan": plan_payload(db.get(Plan, row.plan_id)) if row.plan_id else None,
         "trial": {"started_at": user.trial_started_at, "ends_at": user.trial_ends_at, "remaining_days": access["core_trial"]["remaining_days"], "active": access["core_trial"]["active"]},
         "subscription": {"status": row.status, "started_at": row.started_at, "current_period_end": row.current_period_end, "cancelled_at": row.cancelled_at, "admin_suspended_at": row.admin_suspended_at, "auto_renew": bool(row.auto_renew)},

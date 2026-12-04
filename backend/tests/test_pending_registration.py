@@ -116,3 +116,51 @@ def test_manual_activation_is_admin_only_and_cannot_restart_an_active_trial(sign
         )).one()
         assert str(entry.subject_id) == pending['id']
         assert db.get(User, entry.actor_id).username == 'qa-admin'
+
+
+def test_admin_creates_active_customer_with_real_plan_limits_and_no_payment(signup):
+    from datetime import timedelta
+
+    from app.models import PaymentOrder, Plan
+    from app.services.entitlements import access_payload
+    from app.services.preview_npm_cache import user_dependency_limits
+    from app.services.storage_policy import quota_mb
+
+    customer, manager, account, codes, engine = signup
+    with Session(engine) as db:
+        plan = Plan(name='Gateway Plus', code='gateway_250', price_cents=500,
+                    storage_mb=250, duration_days=30)
+        db.add(plan)
+        db.flush()
+        plan_id = plan.id
+        db.commit()
+    payload = {**account, 'plan_id': plan_id, 'plan_days': 2}
+    assert customer.post('/api/admin/users', json=payload).status_code == 401
+    created = manager.post('/api/admin/users', json=payload)
+    assert created.status_code == 201
+    assert created.json()['status'] == 'active'
+    assert created.json()['trial_remaining_days'] == 0
+    assert not codes
+    assert customer.post('/api/auth/login', json={
+        'identity': account['username'], 'password': account['password'],
+    }).status_code == 200
+    grant_path = '/api/admin/users/' + created.json()['id'] + '/admin-plan'
+    assert customer.put(grant_path, json={'plan_id': None}).status_code == 403
+
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == account['username']))
+        assert user.admin_plan_id == plan_id
+        access = access_payload(db, user)
+        assert access['allowed'] and access['kind'] == 'admin_plan'
+        assert access['remaining_days'] == 2
+        assert not access['paid_access']['active']
+        assert quota_mb(db, user.id) == 250
+        assert user_dependency_limits(db, user) == (640, 40)
+        assert list(db.scalars(select(PaymentOrder))) == []
+        assert not access_payload(db, user, now=datetime.now(timezone.utc) + timedelta(days=3))['allowed']
+
+    assert manager.put(grant_path, json={'plan_id': None}).status_code == 200
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == account['username']))
+        assert not access_payload(db, user)['allowed']
+        assert quota_mb(db, user.id) == 50

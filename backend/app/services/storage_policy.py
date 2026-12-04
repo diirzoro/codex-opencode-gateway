@@ -24,20 +24,21 @@ def quota_mb(db, user_id):
 
 def verified_storage_plan(db, user_id):
     row = db.scalar(select(Subscription).where(Subscription.user_id == user_id))
-    if row is None or row.status != "active" or not row.plan_id or not row.current_period_end:
+    from .entitlements import active_admin_plan_id, aware
+
+    now = datetime.now(timezone.utc)
+    if row and row.admin_suspended_at:
         return None
-    end = row.current_period_end
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=timezone.utc)
-    if end <= datetime.now(timezone.utc):
-        return None
-    # An unverified checkout cannot increase storage. It must have a paid order.
-    approved = db.scalar(select(PaymentOrder.id).where(
-        PaymentOrder.user_id == user_id, PaymentOrder.status == "paid"
-    ).limit(1))
-    if not approved:
-        return None
-    return db.get(Plan, row.plan_id)
+    if (row and row.status == "active" and row.plan_id
+            and row.current_period_end and aware(row.current_period_end) > now):
+        approved = db.scalar(select(PaymentOrder.id).where(
+            PaymentOrder.user_id == user_id, PaymentOrder.status == "paid"
+        ).limit(1))
+        if approved:
+            return db.get(Plan, row.plan_id)
+    user = db.get(User, user_id)
+    plan_id = active_admin_plan_id(user, now) if user else None
+    return db.get(Plan, plan_id) if plan_id else None
 
 
 def capacity_label(db, user_id):

@@ -53,7 +53,7 @@ class PlanPatch(BaseModel):
     active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=10000)
 
-from ..schemas import ProfilePatch
+from ..schemas import ProfilePatch, RegisterRequest
 
 class UserAdminPatch(ProfilePatch):
     model_config = ConfigDict(extra="forbid")
@@ -95,12 +95,81 @@ def plan_payload(row: Plan) -> dict:
             "description_ar": row.description_ar, "description_en": row.description_en,
             "includes_ai_api": False}
 
+class AdminCustomerCreate(RegisterRequest):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: int | None = Field(default=None, ge=1)
+    plan_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class AdminPlanAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: int | None = Field(ge=1)
+    plan_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+def assign_customer_plan(db, user, plan_id, plan_days):
+    if plan_id is None:
+        user.admin_plan_id = None
+        user.admin_plan_ends_at = None
+        return
+    plan = db.get(Plan, plan_id)
+    if not plan or not plan.active or plan.code in {"monthly", "two_months", "three_months"}:
+        raise HTTPException(422, "Choose an active plan")
+    user.admin_plan_id = plan.id
+    user.admin_plan_ends_at = datetime.now(timezone.utc) + timedelta(days=plan_days or plan.duration_days)
+
+
+@router.post("/users", status_code=201)
+def create_customer(data: AdminCustomerCreate, actor: User = Depends(require_admin),
+                    db: Session = Depends(get_db)):
+    if data.social_signup:
+        raise HTTPException(422, "Social signup is unavailable for administrator-created accounts")
+    from ..services.registration_drafts import normalized
+    from .management import audit
+
+    now = datetime.now(timezone.utc)
+    user = User(**normalized(data, db), role="customer", status="active",
+                trial_started_at=now, trial_ends_at=now if data.plan_id else now + timedelta(days=CORE_TRIAL_DAYS))
+    assign_customer_plan(db, user, data.plan_id, data.plan_days)
+    try:
+        db.add(user)
+        db.flush()
+        audit(db, actor, "account.admin_created", user.id)
+        if data.plan_id:
+            audit(db, actor, "account.admin_plan_assigned", user.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Email, username or phone is already registered") from None
+    return user_payload(user)
+
+
+@router.put("/users/{user_id}/admin-plan")
+def set_customer_plan(user_id: _uuid.UUID, data: AdminPlanAssignment, actor: User = Depends(require_admin),
+                      db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None:
+        raise HTTPException(404, "User not found")
+    if user.role != "customer" or user.status != "active":
+        raise HTTPException(409, "Only active customer accounts can receive plan access")
+    assign_customer_plan(db, user, data.plan_id, data.plan_days)
+    from .management import audit
+    audit(db, actor, "account.admin_plan_assigned" if data.plan_id else "account.admin_plan_revoked", user.id)
+    db.commit()
+    return {"admin_plan_id": user.admin_plan_id, "admin_plan_ends_at": user.admin_plan_ends_at}
+
+
 @router.get("/users")
 def users(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(User).order_by(User.created_at.desc())))
     project_counts = dict(db.execute(select(Project.user_id, func.count()).group_by(Project.user_id)).all())
     workspace_counts = dict(db.execute(select(Workspace.user_id, func.count()).group_by(Workspace.user_id)).all())
-    return [{**user_payload(u), "country_id":u.country_id,"region_id":u.region_id,"city_id":u.city_id,"created_at":u.created_at,"plan_id": u.plan_id, "plan": u.plan.name if u.plan else None,
+    grants = {p.id: p.name for p in db.scalars(select(Plan).where(Plan.id.in_(
+        {u.admin_plan_id for u in rows if u.admin_plan_id}
+    )))}
+    return [{**user_payload(u), "admin_plan_id": u.admin_plan_id,
+             "admin_plan": grants.get(u.admin_plan_id), "admin_plan_ends_at": u.admin_plan_ends_at,
+             "country_id":u.country_id,"region_id":u.region_id,"city_id":u.city_id,"created_at":u.created_at,"plan_id": u.plan_id, "plan": u.plan.name if u.plan else None,
              "projects_count": project_counts.get(u.id, 0), "workspaces_count": workspace_counts.get(u.id, 0)} for u in rows]
 
 @router.patch("/users/{user_id}")

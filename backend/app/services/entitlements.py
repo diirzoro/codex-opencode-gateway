@@ -12,16 +12,24 @@ ACCOUNT_RETENTION_DAYS = 90
 def aware(value):
     return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
+def active_admin_plan_id(user, now):
+    end = aware(getattr(user, "admin_plan_ends_at", None))
+    if end and end > now and user.role == "customer" and user.status == "active":
+        return user.admin_plan_id
+    return None
+
+
 def access_payload(db, user, *, now=None):
     now = now or datetime.now(timezone.utc)
     core_end = aware(user.trial_ends_at)
     row = db.scalar(select(Subscription).where(Subscription.user_id == user.id))
     suspended = bool(row and row.admin_suspended_at)
     paid = bool(row and not suspended and row.status == "active" and row.plan_id and aware(row.current_period_end) and aware(row.current_period_end) > now)
+    grant = None if paid or suspended else active_admin_plan_id(user, now)
     admin = user.role in {"admin", "owner"}
-    core = admin or paid or bool(core_end and core_end > now)
+    core = admin or paid or bool(grant or (core_end and core_end > now))
     advanced = core
-    reason = "administration" if admin else "subscription" if paid else "trial" if core else "subscription_required"
+    reason = "administration" if admin else "subscription" if paid else "admin_plan" if grant else "trial" if core else "subscription_required"
     # First verified payment permanently supersedes the one-time 30-day trial.
     # An expired paid subscription never reactivates the original trial.
     # Paid history is authoritative even if a later checkout changes status.
@@ -31,7 +39,7 @@ def access_payload(db, user, *, now=None):
     paid_history = bool(db.scalar(select(PaymentOrder.id).where(
         PaymentOrder.user_id == user.id,
         PaymentOrder.status == "paid").limit(1)))
-    if paid_history and not paid:
+    if paid_history and not paid and not grant:
         core = admin
         advanced = admin
         reason = "administration" if admin else "subscription_required"
@@ -40,6 +48,8 @@ def access_payload(db, user, *, now=None):
         advanced = False
         reason = "subscription_suspended"
     end = aware(row.current_period_end) if paid_history and row and row.current_period_end else core_end
+    if grant:
+        end = aware(user.admin_plan_ends_at)
     # Account retention is independent of workspace-file/cache lifetimes. This
     # marks archival rather than deletion of customer/billing relationships.
     from .customer_lifecycle import archive_deadline
@@ -47,7 +57,7 @@ def access_payload(db, user, *, now=None):
         return max(0, ceil((end - now).total_seconds() / 86400)) if end else None
     return {
         "allowed": core, "reason": reason,
-        "kind": "administration" if admin else "subscription" if paid_history else "trial",
+        "kind": "administration" if admin else "admin_plan" if grant else "subscription" if paid_history else "trial",
         "ends_at": end, "remaining_days": None if admin else days(end),
         "account_retention": {"minimum_days": ACCOUNT_RETENTION_DAYS,
                               "archive_at": archive_deadline(user, row) if not core else None},
@@ -58,6 +68,7 @@ def access_payload(db, user, *, now=None):
         "paid_access": {"active": paid, "ends_at": aware(row.current_period_end) if paid else None,
                         "remaining_days": days(aware(row.current_period_end)) if paid else 0,
                         "plan_id": row.plan_id if paid else None},
+        "admin_plan": {"plan_id": grant, "ends_at": end if grant else None},
         "core_trial": {"started_at": user.trial_started_at, "ends_at": core_end, "remaining_days": 0 if paid_history else days(core_end), "active": bool(not suspended and not paid_history and core_end and core_end > now)},
         "advanced_trial": {"started_at": None, "ends_at": None,
                            "remaining_days": 0, "duration_days": 0, "state": "disabled"},

@@ -42,6 +42,8 @@ class User(Base):
     region_id: Mapped[int | None] = mapped_column(ForeignKey("regions.id"), nullable=True)
     city_id: Mapped[int | None] = mapped_column(ForeignKey("cities.id"), nullable=True)
     plan_id: Mapped[int | None] = mapped_column(ForeignKey("plans.id"), nullable=True)
+    admin_plan_id: Mapped[int | None] = mapped_column(ForeignKey("plans.id", ondelete="SET NULL"), nullable=True)
+    admin_plan_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     role: Mapped[str] = mapped_column(String(20), default="customer")
     status: Mapped[str] = mapped_column(String(20), default="active")
     preferred_language: Mapped[str] = mapped_column(String(5), default="ar")
@@ -55,7 +57,7 @@ class User(Base):
     country: Mapped[Country] = relationship()
     region: Mapped[Region | None] = relationship()
     city: Mapped[City | None] = relationship()
-    plan = relationship("Plan", lazy="selectin")
+    plan = relationship("Plan", foreign_keys=[plan_id], lazy="selectin")
 
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
