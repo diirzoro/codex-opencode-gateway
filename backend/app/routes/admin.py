@@ -16,6 +16,7 @@ from ..models.management import SupportEmailPlacement, SupportMessage
 from ..services import github
 from ..services.resend_webhook import is_support_mail as _is_support_mail, support_mailboxes as _support_mailboxes
 from ..services.accounts import user_payload
+from ..services.entitlements import CORE_TRIAL_DAYS
 from .dependencies import require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -106,7 +107,7 @@ def users(_: User = Depends(require_admin), db: Session = Depends(get_db)):
 def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     import uuid as _uuid
     try:
-        user = db.get(User, _uuid.UUID(user_id))
+        user = db.scalar(select(User).where(User.id == _uuid.UUID(user_id)).with_for_update())
     except ValueError:
         raise HTTPException(422, "Invalid user id")
     if user is None:
@@ -115,6 +116,8 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
         raise HTTPException(409, 'Released archived identities cannot be edited or reactivated')
     if user.id == actor.id or user.role == 'owner' or (actor.role != 'owner' and user.role == 'admin'):
         raise HTTPException(403, 'Cannot change this administrator account')
+    if user.status == 'pending_email' and (data.status is not None or data.role is not None):
+        raise HTTPException(409, 'Use manual activation for accounts awaiting email verification')
     if data.role is not None and actor.role != 'owner':
         raise HTTPException(403, 'Owner role required')
     values=data.model_dump(exclude_unset=True,exclude={'plan_id','status','role','trial_days'})
@@ -160,6 +163,27 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
     if 'email' in values:audit(db,actor,'account.email_changed',user.id)
     db.commit(); db.refresh(user)
     return {**user_payload(user), "plan_id": user.plan_id, "plan": user.plan.name if user.plan else None}
+
+@router.post('/users/{user_id}/activate-without-email')
+def activate_without_email(user_id: _uuid.UUID, actor: User = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update()
+                     .execution_options(populate_existing=True))
+    if user is None:
+        raise HTTPException(404, 'User not found')
+    if user.role != 'customer':
+        raise HTTPException(403, 'Manual activation is limited to customer accounts')
+    if user.status != 'pending_email':
+        raise HTTPException(409, 'Account is not awaiting email verification')
+    now = datetime.now(timezone.utc)
+    user.status = 'active'
+    user.trial_started_at = now
+    user.trial_ends_at = now + timedelta(days=CORE_TRIAL_DAYS)
+    from .management import audit
+    audit(db, actor, 'account.admin_activated_without_email', user.id)
+    db.commit()
+    return user_payload(user)
+
 
 @router.delete('/users/{user_id}')
 def archive_user(user_id:_uuid.UUID,actor:User=Depends(require_admin),db:Session=Depends(get_db)):

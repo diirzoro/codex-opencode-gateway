@@ -650,7 +650,7 @@ $$('[data-start]').forEach(el=>el.onclick=()=>{if(!currentUser)$('[data-auth-tab
 $$('[data-auth-tab]').forEach(el=>el.onclick=()=>{authViewRevision++;socialSignupPending=false;setAuthIntent(el.dataset.authTab);$$('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b===el));$$('[data-auth-form]').forEach(f=>f.classList.toggle('active',f.dataset.authForm===el.dataset.authTab))});
 $('#registerCountry').onchange=async()=>{try{await fillSelect('registerRegion',value('registerCountry')?`/api/locations/countries/${value('registerCountry')}/regions`:null,'Optional');await fillSelect('registerCity',null,'Optional')}catch(error){toast(error.message)}};
 $('#registerRegion').onchange=async()=>{try{await fillSelect('registerCity',value('registerRegion')?`/api/locations/regions/${value('registerRegion')}/cities`:null,'Optional')}catch(error){toast(error.message)}};
-/* Signup proof: only a validated code creates a User. */
+/* Email verification keeps the account pending until activation. */
 let verificationState=null,verificationTimer=null;
 function clearEmailCodeState(){
  verificationState=null;clearTimeout(verificationTimer);verificationTimer=null;
@@ -660,7 +660,7 @@ function clearEmailCodeState(){
 window.clearEmailCodeState=clearEmailCodeState;
 function showEmailCodeStep(result,email){
  if(!result.verification_challenge)throw Error('Missing verification challenge');
- const staged=result.status==='pending_verification'||result.staged===true||verificationState?.staged===true;
+ const staged=result.staged??(result.status==='pending_verification'||verificationState?.staged===true);
  verificationState={challenge:result.verification_challenge,email:email||result.email||'',
   staged,expiresAt:result.expiresAt||Date.now()+1000*(result.verification_expires_in??60),
   resendAt:result.resendAt||Date.now()+1000*(result.resend_in??60)};
@@ -672,6 +672,7 @@ function showEmailCodeStep(result,email){
  $('#verifyEmailCode').value='';$('#verifyEmailCode').removeAttribute('aria-invalid');
  apiMessage('verifyEmailMessage','');
  $('#verifyEmailCancel').hidden=!staged;
+ $('#verifyEmailBack').hidden=!staged;
  clearTimeout(verificationTimer);
  const tick=()=>{
   if(!verificationState)return;
@@ -680,7 +681,7 @@ function showEmailCodeStep(result,email){
   $('#resendVerificationCode').disabled=cooldown>0;
   $('#resendVerificationCode').textContent=(lang==='ar'?'إعادة إرسال الرمز':'Resend code')+(cooldown?' · '+cooldown+'s':'');
   $('#verifyEmailCountdown').textContent=remaining
-   ?(lang==='ar'?'تبقى '+remaining+' ثانية. لم يُنشأ الحساب بعد.':'Expires in '+remaining+' seconds. Account not created yet.')
+   ?(lang==='ar'?'يتبقى '+remaining+' ثانية لانتهاء الرمز.':'Code expires in '+remaining+' seconds.')
    :(lang==='ar'?'انتهت صلاحية الرمز؛ أعد الإرسال أو صحّح البريد.':'Code expired; resend or correct your email.');
   verificationTimer=setTimeout(tick,1000);
  };
@@ -787,13 +788,15 @@ $('#registerForm').onsubmit=async event=>{
   }
   const prefs={preferred_language:lang,preferred_theme:dark?'dark':'light'};
   const registered=await api('/api/auth/register',{method:'POST',body:JSON.stringify(registrationPayload())});
-  if(registered.verification_challenge||['pending_email','pending_verification'].includes(registered.status)){
-   // A late registration response must never override the customer's explicit Login choice.
-   if(submissionRevision!==authViewRevision)return;
+  if(submissionRevision!==authViewRevision)return;
+  if(registered.status==='pending_email'&&!registered.verification_challenge){
+   showPendingAccountLogin(registered.email,true);
+   return;
+  }
+  if(registered.verification_challenge){
    showEmailCodeStep({...registered,staged:registered.status==='pending_verification'},value('registerEmail'));return;
   }
-  if(submissionRevision!==authViewRevision)return;
-  // Plain email signup MUST yield an OTP challenge, never an active profile.
+  // Plain email signup must remain pending, never yield an active profile.
   // Even an older or unexpected server response must not skip verification.
   if(!socialSignupPending){
    try{if(await recoverPendingRegistrationFor(value('registerEmail'),submissionRevision))return;}catch(_error){}
@@ -823,13 +826,8 @@ $('#registerForm').onsubmit=async event=>{
   if(error.status===409&&!isEdit){
     const m=error.message||'';
     if(m.startsWith('EMAIL_PENDING')){
-      // Pending account: send a fresh verification code and show the OTP step,
-      // not just a warning.
-      try{
-       const result=await api('/api/auth/pending/resend-code',{method:'POST',body:JSON.stringify({email:value('registerEmail')})});
-       if(submissionRevision!==authViewRevision)return;
-       showEmailCodeStep({...result,staged:false},result.email||value('registerEmail'));
-      }catch(resendError){apiMessage('registerMessage',resendError.message,true);}
+      if(submissionRevision!==authViewRevision)return;
+      showPendingAccountLogin(value('registerEmail'),false);
       return;
     }
     if(/^EMAIL_(ACTIVE|ARCHIVED)/i.test(m)){
@@ -890,6 +888,16 @@ async function offerExistingAccountRecovery(email,context){
     :'If the email belongs to an eligible account, you will receive a recovery email. Check inbox/spam. The link expires after 60 seconds; archived accounts may require reactivation.');
   return true;
 }
+function showPendingAccountLogin(email,deliveryFailed){
+ clearEmailCodeState();
+ document.querySelector('[data-auth-tab="login"]').click();
+ $('#loginIdentity').value=email;
+ $('#registerPassword').value='';
+ apiMessage('loginMessage',deliveryFailed
+  ?(lang==='ar'?'حُفظ حسابك بانتظار التفعيل، وتعذّر إرسال الرمز. أدخل كلمة المرور واختر «إعادة إرسال رسالة التفعيل» لاحقًا، أو تواصل مع الدعم.':'Your account was saved pending activation, but we could not send the code. Enter your password and use Resend verification later, or contact support.')
+  :(lang==='ar'?'هذا الحساب بانتظار التفعيل. أدخل كلمة المرور واختر «إعادة إرسال رسالة التفعيل».':'This account is awaiting activation. Enter your password and use Resend verification.'),deliveryFailed);
+ $('#loginPassword').focus();
+}
 $('#loginForm').onsubmit=async event=>{
  event.preventDefault();if($('#loginSubmit').disabled||!event.currentTarget.reportValidity())return;
  const button=$('#loginSubmit');button.disabled=true;
@@ -900,15 +908,15 @@ $('#loginForm').onsubmit=async event=>{
   await openWorkspaceAfterLogin();
  }catch(error){
   apiMessage('loginMessage',error.status===403&&error.message.startsWith('Confirm your email')
-    ?(lang==='ar'?'حسابك مسجل ولكنه غير مفعّل. يمكنك استرجاع الحساب عبر البريد المسجّل وتعيين كلمة مرور جديدة بعد التحقق.':'Your existing account is not activated. You can recover it through its registered email and set a new password after verification.')
+    ?(lang==='ar'?'حسابك بانتظار التفعيل. اختر «إعادة إرسال رسالة التفعيل» أو تواصل مع الدعم.':'Your account is awaiting activation. Use Resend verification or contact support.')
     :error.message,true);
-  if(error.status===403&&/Confirm your email|Account archived|Account is not active/.test(error.message)){
+  if(error.status===403&&/Account archived|Account is not active/.test(error.message)){
     try{await offerExistingAccountRecovery(value('loginIdentity'),'loginMessage');}
     catch(recoveryError){apiMessage('loginMessage',recoveryError.message,true);}
   }
  }finally{button.disabled=false;}
 };
-$('#resendEmailVerification').onclick=async()=>{const identity=value('loginIdentity').trim();const password=$('#loginPassword').value;if(!identity||!password){apiMessage('loginMessage',lang==='ar'?'أدخل البريد أو اسم المستخدم وكلمة المرور لإعادة إرسال التفعيل.':'Enter your email or username and password to resend verification.',true);return}const button=$('#resendEmailVerification');const resendRevision=authViewRevision;button.disabled=true;try{const result=await api('/api/auth/resend-verification',{method:'POST',body:JSON.stringify({identity,password})});$('#loginPassword').value='';if(resendRevision===authViewRevision)showEmailCodeStep(result,result.email||identity)}catch(error){apiMessage('loginMessage',error.message,true)}finally{button.disabled=false}};
+$('#resendEmailVerification').onclick=async()=>{const identity=value('loginIdentity').trim();const password=$('#loginPassword').value;if(!identity||!password){apiMessage('loginMessage',lang==='ar'?'أدخل البريد أو اسم المستخدم وكلمة المرور لإعادة إرسال التفعيل.':'Enter your email or username and password to resend verification.',true);return}const button=$('#resendEmailVerification');const resendRevision=authViewRevision;button.disabled=true;try{const result=await api('/api/auth/resend-verification',{method:'POST',body:JSON.stringify({identity,password})});$('#loginPassword').value='';if(resendRevision===authViewRevision)showEmailCodeStep({...result,staged:false},result.email||identity)}catch(error){apiMessage('loginMessage',error.message,true)}finally{button.disabled=false}};
 $('#logoutButton').onclick=()=>window.logoutSession().catch(error=>toast(error.message));
 
 $$('[data-preview-action]').forEach(el=>{el.disabled=true;el.title='Not available yet'});

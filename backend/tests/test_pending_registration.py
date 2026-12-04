@@ -1,0 +1,118 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.config import settings
+from app.database import Base, get_db
+from app.models import AccountAudit, User
+from app.routes import admin, auth
+from app.security.passwords import hash_password
+from app.services import credentials, email_verification
+
+
+@pytest.fixture
+def signup(monkeypatch):
+    engine = create_engine('sqlite://', poolclass=StaticPool,
+                           connect_args={'check_same_thread': False})
+    Base.metadata.create_all(engine)
+    app = FastAPI()
+    app.include_router(auth.router)
+    app.include_router(admin.router)
+
+    def test_db():
+        with Session(engine) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = test_db
+    codes = {}
+    monkeypatch.setattr(email_verification, 'smtp_ready', lambda db: True)
+    monkeypatch.setattr(credentials, 'settings', replace(
+        credentials.settings, credentials_encryption_key=Fernet.generate_key().decode('ascii'),
+    ))
+    monkeypatch.setattr(email_verification, 'send_code',
+                        lambda email, code, db: codes.update({email: code}))
+    now = datetime.now(timezone.utc)
+    password = 'Signup-Test-9!'
+    with Session(engine) as db:
+        db.add(User(username='qa-admin', email='admin@example.com', role='admin',
+                    password_hash=hash_password(password), phone='', postal_code='',
+                    trial_started_at=now, trial_ends_at=now))
+        db.commit()
+    account = {'username': 'pending-user', 'email': 'new-user@example.com',
+               'password': password, 'phone': '2025550147', 'postal_code': '+1'}
+    with TestClient(app, base_url='https://testserver') as customer, TestClient(
+        app, base_url='https://testserver'
+    ) as manager:
+        assert manager.post('/api/auth/login', json={
+            'identity': 'qa-admin', 'password': password,
+        }).status_code == 200
+        yield customer, manager, account, codes, engine
+    engine.dispose()
+
+
+def test_failed_email_keeps_account_visible_and_allows_a_later_retry(signup, monkeypatch):
+    customer, manager, account, codes, _ = signup
+    with monkeypatch.context() as mail:
+        def fail_delivery(email, code, db):
+            raise HTTPException(503, 'provider unavailable')
+
+        mail.setattr(email_verification, 'send_code', fail_delivery)
+        registered = customer.post('/api/auth/register', json=account)
+    assert registered.status_code == 201
+    assert registered.json() == {'status': 'pending_email', 'email': account['email'], 'sent': False}
+    assert settings.session_cookie_name not in customer.cookies
+    users = manager.get('/api/admin/users').json()
+    pending = next(user for user in users if user['email'] == account['email'])
+    assert pending['status'] == 'pending_email'
+    assert pending['trial_remaining_days'] == 0
+
+    login = {'identity': account['username'], 'password': account['password']}
+    assert customer.post('/api/auth/login', json=login).status_code == 403
+    assert customer.post('/api/auth/pending/resend-code', json={'email': account['email']}).status_code == 422
+    resent = customer.post('/api/auth/resend-verification', json=login)
+    assert resent.status_code == 200
+    verified = customer.post('/api/auth/verify-email-code', json={
+        'challenge_id': resent.json()['verification_challenge'], 'code': codes[account['email']],
+    })
+    assert verified.status_code == 200
+    assert verified.json()['status'] == 'active'
+    assert verified.json()['trial_remaining_days'] == 30
+
+
+def test_manual_activation_is_admin_only_and_cannot_restart_an_active_trial(signup):
+    customer, manager, account, codes, engine = signup
+    registered = customer.post('/api/auth/register', json=account)
+    assert registered.status_code == 201
+    users = manager.get('/api/admin/users').json()
+    pending = next(user for user in users if user['email'] == account['email'])
+    path = '/api/admin/users/' + pending['id']
+    activation = path + '/activate-without-email'
+    assert customer.post(activation).status_code == 401
+    assert manager.patch(path, json={'status': 'active'}).status_code == 409
+    activated = manager.post(activation)
+    assert activated.status_code == 200
+    assert activated.json()['status'] == 'active'
+    assert activated.json()['trial_remaining_days'] == 30
+    assert manager.post(activation).status_code == 409
+
+    assert customer.post('/api/auth/verify-email-code', json={
+        'challenge_id': registered.json()['verification_challenge'], 'code': codes[account['email']],
+    }).status_code == 400
+    assert customer.post('/api/auth/login', json={
+        'identity': account['email'], 'password': account['password'],
+    }).status_code == 200
+    assert customer.post(activation).status_code == 403
+
+    with Session(engine) as db:
+        entry = db.scalars(select(AccountAudit).where(
+            AccountAudit.action == 'account.admin_activated_without_email',
+        )).one()
+        assert str(entry.subject_id) == pending['id']
+        assert db.get(User, entry.actor_id).username == 'qa-admin'

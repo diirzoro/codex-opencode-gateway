@@ -1066,11 +1066,16 @@ window.renderGithubConfirmation=function(root,status,refresh){
       $('#loginPassword').value = '';
       try{if(remember)localStorage.setItem('og-login-identity',identity);else localStorage.removeItem('og-login-identity');}catch(error){}
       await routeHome();
-    } catch (error) { apiMessage('loginMessage', error.message, true); }
+    } catch (error) {
+      apiMessage('loginMessage', error.status===403 && error.message.startsWith('Confirm your email')
+        ? tr('Your account is awaiting activation. Use Resend verification or contact support.',
+             'حسابك بانتظار التفعيل. اختر «إعادة إرسال رسالة التفعيل» أو تواصل مع الدعم.')
+        : error.message, true);
+    }
     finally { button.disabled = false; }
   };
   // app.js owns registerForm.onsubmit: password signup must display the
-  // pending_verification OTP step and MUST NOT call /api/profile before proof.
+  // email verification step and MUST NOT call /api/profile before activation.
   // Do not override registration here; enhancement routing applies only to login.
 
   navigationReady.then(async function () {
@@ -1100,7 +1105,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   function emptyState(iconHref, title, desc, actionLabel, actionFn) { var box = textElement('div', '', 'empty-state'); var ic = textElement('div', '', 'es-icon'); ic.appendChild(navIcon(iconHref)); box.append(ic); box.append(textElement('h3', title)); if (desc) box.append(textElement('p', desc)); if (actionLabel && actionFn) { var b = textElement('button', actionLabel, 'button'); b.onclick = actionFn; box.append(b); } return box; }
   function listCard(iconHref, title, subtitle) { var card = textElement('div', '', 'list-card'); var ic = textElement('div', '', 'lc-icon'); ic.appendChild(navIcon(iconHref)); card.append(ic); var main = textElement('div', '', 'lc-main'); main.append(textElement('b', title)); if (subtitle) main.append(textElement('small', subtitle)); card.append(main); card.append(textElement('div', '', 'lc-actions')); return card; }
   function statusBadge(status) { var map = { ready: ['good', tr('Ready', 'جاهز')], creating: ['info', tr('Creating', 'جارٍ الإنشاء')], failed: ['danger', tr('Failed', 'فشل')], pushed: ['good', tr('Pushed', 'تم الدفع')], active: ['good', tr('Active', 'نشط')], suspended: ['danger', tr('Suspended', 'موقوف')], cancelled: ['danger', tr('Cancelled', 'ملغى')], pending_payment: ['info', tr('Pending payment', 'بانتظار الدفع')], trial: ['info', tr('Trial', 'تجريبي')], completed: ['good', tr('Completed', 'مكتمل')], idle: ['muted', tr('Idle', 'خامل')], submitted: ['info', tr('Running', 'قيد التشغيل')] }; var m = map[status]; return badge(m ? m[1] : status, m ? m[0] : 'muted'); }
-  function statusText(status) { var m = { ready: tr('Ready', 'جاهز'), creating: tr('Creating', 'جارٍ الإنشاء'), failed: tr('Failed', 'فشل'), pushed: tr('Pushed', 'تم الدفع'), active: tr('Active', 'نشط'), suspended: tr('Suspended', 'موقوف'), cancelled: tr('Cancelled', 'ملغى'), pending_payment: tr('Pending payment', 'بانتظار الدفع'), trial: tr('Trial', 'تجريبي'), completed: tr('Completed', 'مكتمل'), idle: tr('Idle', 'خامل'), submitted: tr('Running', 'قيد التشغيل'), expired: tr('Expired', 'منتهي'), archived: tr('Archived', 'مؤرشف'), identity_released: tr('Identity released', 'تم تحرير بيانات التسجيل') }; return m[status] || status; }
+  function statusText(status) { var m = { ready: tr('Ready', 'جاهز'), creating: tr('Creating', 'جارٍ الإنشاء'), failed: tr('Failed', 'فشل'), pushed: tr('Pushed', 'تم الدفع'), active: tr('Active', 'نشط'), pending_email: tr('Awaiting activation', 'بانتظار التفعيل'), suspended: tr('Suspended', 'موقوف'), cancelled: tr('Cancelled', 'ملغى'), pending_payment: tr('Pending payment', 'بانتظار الدفع'), trial: tr('Trial', 'تجريبي'), completed: tr('Completed', 'مكتمل'), idle: tr('Idle', 'خامل'), submitted: tr('Running', 'قيد التشغيل'), expired: tr('Expired', 'منتهي'), archived: tr('Archived', 'مؤرشف'), identity_released: tr('Identity released', 'تم تحرير بيانات التسجيل') }; return m[status] || status; }
   function projectSourceIcon(source) { return source === 'github' ? '#icon-github' : (source === 'template' ? '#icon-grid' : '#icon-folder'); }
 
   function injectNavIcons() {
@@ -1739,6 +1744,19 @@ window.renderGithubConfirmation=function(root,status,refresh){
     const modal=openModal(tr('Manage account · '+u.username,'إدارة الحساب · '+u.username),body,[archive,remove]);
   }
 
+  async function activatePendingCustomer(user) {
+    const confirmed = await window.confirmAction(tr(
+      'Activate ' + user.username + ' without confirming ownership of their email address?',
+      'تفعيل حساب ' + user.username + ' دون التحقق من ملكية البريد الإلكتروني؟'
+    ));
+    if (!confirmed) return;
+    try {
+      await api('/api/admin/users/' + user.id + '/activate-without-email', {method:'POST'});
+      apiMessage('adminUserMessage', tr('Account activated without email verification.', 'تم تفعيل الحساب دون التحقق من البريد.'));
+      await gridUsers();
+    } catch (error) { apiMessage('adminUserMessage', error.message, true); }
+  }
+
   async function gridUsers() {
     var list = await api('/api/admin/users');
     var body = document.getElementById('adminUsersBody');
@@ -1755,7 +1773,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
         if (r === u.role) o.selected = true;
         select.append(o);
       });
-      select.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner';select.onchange = function () { adminPatchUser(u.id, { role: select.value }); };
+      select.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner'||u.status==='pending_email';select.onchange = function () { adminPatchUser(u.id, { role: select.value }); };
       roleTd.append(select);
       row.append(roleTd);
       row.append(el('td', '', statusText(u.status)));
@@ -1771,13 +1789,24 @@ window.renderGithubConfirmation=function(root,status,refresh){
     enhanceGrid(body, {
       actions: function (row) {
         var u = list[Number(row.dataset.rowId)];
-        return cellActions([
+        const actions = cellActions([
           ['icon-eye', tr('View details', 'عرض التفاصيل'), function () { openUserModal(u, false); }],
           ['icon-edit', tr('Edit user', 'تعديل المستخدم'), function () { openUserModal(u, true); }],
-          ['icon-close', u.status==='active'?tr('Suspend','تعليق'):tr('Activate','تفعيل'), function(){return adminPatchUser(u.id,{status:u.status==='active'?'suspended':'active'});},u.id===currentUser.id||u.role==='owner'||['archived','identity_released'].includes(u.status)||(currentUser.role!=='owner'&&u.role==='admin')],
+          ['icon-close', u.status==='active'?tr('Suspend','تعليق'):tr('Activate','تفعيل'), function(){return adminPatchUser(u.id,{status:u.status==='active'?'suspended':'active'});},u.id===currentUser.id||u.role==='owner'||u.status==='pending_email'||['archived','identity_released'].includes(u.status)||(currentUser.role!=='owner'&&u.role==='admin')],
           ['icon-plus',tr('Extend trial','تمديد التجربة'),async function(){var value=await window.requestInput(tr('Trial days','أيام التجربة'),'10');if(value===null)return;var days=Number(value);if(!Number.isInteger(days)||days<0||days>3650){toast(tr('Invalid days','عدد أيام غير صالح'));return;}await adminPatchUser(u.id,{trial_days:days});}],
           ['icon-trash',tr('Choose archive or permanent login-identity removal','اختيار الأرشفة أو حذف هوية الدخول نهائيًا'),function(){openAdminAccountRemoval(u);},u.id===currentUser.id||['admin','owner'].includes(u.role)||u.status==='identity_released'],
         ]);
+        if (u.status === 'pending_email' && u.role === 'customer') {
+          const activate = el('button', 'button small', tr('Activate without email verification', 'تفعيل دون تحقق البريد'));
+          activate.type = 'button';
+          activate.onclick = async () => {
+            activate.disabled = true;
+            try { await activatePendingCustomer(u); }
+            finally { activate.disabled = false; }
+          };
+          actions.prepend(activate);
+        }
+        return actions;
       },
     });
   }
@@ -1804,9 +1833,11 @@ window.renderGithubConfirmation=function(root,status,refresh){
       if (r === u.role) o.selected = true;
       roleSel.append(o);
     });
-    roleSel.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner';
+    roleSel.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner'||u.status==='pending_email';
     var statusSel = document.createElement('select');
-    ['active', 'suspended'].forEach(function (r) {
+    const pendingActivation = u.status === 'pending_email';
+    statusSel.disabled = pendingActivation;
+    (pendingActivation ? ['pending_email'] : ['active', 'suspended']).forEach(function (r) {
       var o = document.createElement('option'); o.value = r; o.textContent = statusText(r);
       if (r === u.status) o.selected = true;
       statusSel.append(o);
@@ -1844,7 +1875,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
       for(const [key,input] of Object.entries(profileFields)){if(input.value!==String(u[key]||''))patch[key]=input.value;}
       for(const [key,input] of Object.entries(locationInputs)){if(!input.disabled&&String(u[key]||'')!==input.value)patch[key]=input.value?Number(input.value):null;}
       if(!planSel.disabled&&String(u.plan_id||'')!==planSel.value)patch.plan_id=planSel.value?Number(planSel.value):null;
-      if(currentUser.role==='owner' && roleSel.value!==u.role)patch.role=roleSel.value;
+      if(!roleSel.disabled && roleSel.value!==u.role)patch.role=roleSel.value;
       try{if(await adminPatchUser(u.id,patch))modal.close();}catch(error){toast(error.message);}finally{save.disabled=false;}
     };
     openModal(tr('Edit user', 'تعديل المستخدم') + ' · ' + u.username, body, [save]);
