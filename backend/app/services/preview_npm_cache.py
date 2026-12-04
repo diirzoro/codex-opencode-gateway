@@ -22,7 +22,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 MAX_PACKAGE = 8 * 1024 * 1024
 MAX_TOTAL = 40 * 1024 * 1024
 MAX_PACKAGES = 640
-PREVIEW_PLAN_LIMITS = ((250, MAX_PACKAGES, 40), (150, 500, 32), (100, 400, 25), (0, 300, 20))
+PREVIEW_PLAN_LIMITS = ((250, MAX_PACKAGES, 40), (150, 550, 32), (100, 400, 25), (0, 300, 20))
 MAX_CACHE = 128 * 1024 * 1024
 FETCH_WORKERS = 8
 FETCH_SECONDS = 45
@@ -32,7 +32,12 @@ class PackagePreparationError(ValueError):
     pass
 
 class PlanDependencyLimit(PackagePreparationError):
-    pass
+    def __init__(self, message, *, metric, limit, required=None):
+        super().__init__(message)
+        self.detail = {
+            "code": "preview_dependency_limit", "metric": metric,
+            "limit": limit, "required": required, "message": message,
+        }
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -204,7 +209,9 @@ def prepare(snapshot,*,cache_root=None,storage_mb=250):
     packages = _snapshot_packages(snapshot)
     package_limit, size_limit_mib = dependency_limits(storage_mb)
     if len(packages) > package_limit:
-        raise PlanDependencyLimit(f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.')
+        raise PlanDependencyLimit(
+            f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
+            metric='packages', limit=package_limit, required=len(packages))
     root=Path(cache_root) if cache_root is not None else _cache_root()
     # Only immutable public archives are shared. No project output is cached here.
     files=[];size=0
@@ -223,7 +230,9 @@ def prepare(snapshot,*,cache_root=None,storage_mb=250):
             for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
                 total+=len(body)
                 if total > size_limit_mib * 1024 * 1024:
-                    raise PlanDependencyLimit(f'Preview packages exceed your plan limit of {size_limit_mib} MiB.')
+                    raise PlanDependencyLimit(
+                        f'Preview packages exceed your plan limit of {size_limit_mib} MiB.',
+                        metric='mib', limit=size_limit_mib)
                 record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
                 if name is not None:
                     record['mirror_name'] = name

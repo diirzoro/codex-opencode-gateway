@@ -195,7 +195,7 @@ def _start(workspace, *, fresh=False, storage_mb=50):
         if info.get('build_static'):
             from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit
             try:packages=prepare(snapshot,storage_mb=storage_mb)
-            except PlanDependencyLimit as exc:raise HTTPException(402,str(exc)) from exc
+            except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
                 raise HTTPException(413,'Combined preview source and packages exceed 50 MiB')

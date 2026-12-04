@@ -313,8 +313,23 @@
     panel.append(tabs,body);
     feedbackPanel={userId,language:lang,refresh:()=>{if(view==='history')void history.load();},
       sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value}),
-      showView,move:target=>target.append(form),restore:()=>composer.append(form)};
+      showView,move:target=>target.append(form),restore:()=>composer.append(form),
+      addCapacityRequest(value){
+        if(submit.disabled)return;
+        showView('new');
+        if(!message.value.includes(value)){
+          const draft=message.value.trim();
+          const next=draft?draft+'\n\n'+value:value;
+          if(next.length<=message.maxLength)message.value=next;
+        }
+        updateCount();
+        message.focus();
+      }};
     showView('new');
+  };
+  window.openPreviewCapacityRequest=async message=>{
+    await window.openClientView('support');
+    feedbackPanel?.addCapacityRequest(message);
   };
   window.addEventListener('authentication-cleared',()=>{
     closeQuickSupport();
@@ -1897,6 +1912,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   const previewPath=document.createElement('input');previewPath.value='index.html';previewPath.setAttribute('aria-label',tr('Preview HTML entry','ملف HTML للمعاينة'));
   const previewStatus=text('p','Select Start to check this project’s preview availability.','اختر التشغيل للتحقق من توفر معاينة هذا المشروع.');
+  const capacityNotice=textElement('section','','preview-capacity-notice');
+  capacityNotice.hidden=true;
   previewStatus.className='preview-status';previewStatus.setAttribute('role','status');previewStatus.setAttribute('aria-live','polite');
   const frame=document.createElement('iframe');frame.title=tr('Project preview','معاينة المشروع');frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('referrerpolicy','no-referrer');frame.hidden=true;
   let previewRevision=0,previewResourceMode=null;
@@ -1910,7 +1927,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     for(let index=3;index<5;index++)buttons[index].disabled=state!=='ready';
     previewPanel.setAttribute('aria-busy',String(state==='loading'));
   }
-  function clearPreview(){previewRevision++;previewResourceMode=null;frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
+  function clearPreview(){previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
   async function previewBrowserURL(id){
     const access=await api('/api/workspaces/'+id+'/preview/access',{method:'POST'});
     const url=new URL(access.url),gateway=new URL(location.href);
@@ -2007,7 +2024,45 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         }
         throw staticError;
       }
-    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');previewStatus.textContent=error.message;}}
+    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');if(error.detail?.code==='preview_dependency_limit')showPreviewCapacity(error.detail,previewRevision);else previewStatus.textContent=error.message;}}
+  }
+  function showPreviewCapacity(limit, revision){
+    const count=limit.metric==='packages';
+    const detail=count
+      ?tr(`Your plan allows ${limit.limit} packages per preview. This project needs ${limit.required}.`,
+          `تسمح خطتك بـ ${limit.limit} حزمة لكل معاينة. يحتاج هذا المشروع إلى ${limit.required} حزمة.`)
+      :tr(`The project's packages exceed the ${limit.limit} MiB build allowance for your plan.`,
+          `تتجاوز حزم المشروع حد البناء في خطتك البالغ ${limit.limit} MiB.`);
+    previewStatus.textContent=detail;
+    capacityNotice.hidden=false;
+    const projectName=activeProject?.name||'';
+    const guidance=text('p',
+      'Remove unused and duplicate dependencies. Prefer built-in features and lightweight libraries. For simple sites, HTML, CSS and JavaScript often need few or no packages.',
+      'راجع الحزم واحذف ما لا يستخدمه المشروع أو ما يكرر وظيفة موجودة. فضّل الميزات المدمجة والمكتبات الخفيفة. للمواقع البسيطة، غالبًا تكفي HTML وCSS وJavaScript مع حزم قليلة أو دون حزم.');
+    const quote=text('p',
+      'Request a quote from administration for extra packages or storage. The price depends on the requested capacity.',
+      'يمكنك طلب زيادة حد الحزم أو المساحة من الإدارة. تحدد الإدارة سعر الإضافة بحسب السعة المطلوبة.');
+    const price=textElement('p');
+    const request=btn('', 'Request extra capacity and pricing','اطلب زيادة السعة والسعر',()=>{
+      const draft=tr(
+        `Preview capacity request for ${projectName}. ${detail} Please quote the extra packages or storage needed for this project.`,
+        `أطلب زيادة سعة المعاينة لمشروع ${projectName}. ${detail} يرجى تزويدي بسعر زيادة الحزم أو المساحة المطلوبة.`);
+      void window.openPreviewCapacityRequest?.(draft);
+    },'button ghost small');
+    capacityNotice.replaceChildren(guidance,quote,price,request);
+    void api('/api/plans').then(plans=>{
+      if(previewRevision!==revision||!price.isConnected||!Array.isArray(plans))return;
+      const eligible=plans.filter(plan=>{
+        const allowance=plan.preview_dependency_limits?.[limit.metric];
+        return Number.isFinite(allowance)&&(count?allowance>=limit.required:allowance>limit.limit);
+      }).sort((a,b)=>a.storage_mb-b.storage_mb);
+      const plan=eligible[0];
+      if(!plan)return;
+      const amount=new Intl.NumberFormat(lang==='ar'?'ar':'en',{style:'currency',currency:plan.currency}).format(plan.price_cents/100);
+      price.textContent=tr(
+        `Plan option: ${plan.name} · ${amount} for ${plan.duration_days} days.`,
+        `خيار الاشتراك ${plan.name} بسعر ${amount} لكل ${plan.duration_days} يومًا.`);
+    }).catch(()=>{});
   }
   async function refreshPreview(){
     if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true});return;}
@@ -2083,7 +2138,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
   [...previewActions.children].forEach((button,index)=>{const label=button.textContent;button.title=label;button.setAttribute('aria-label',label);button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+previewIcons[index]+'</svg>';});
   const previewToolbar=textElement('div','','preview-toolbar');previewToolbar.style.cssText='min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap;overflow:hidden';previewToolbar.append(previewPath,previewActions);
-  const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,frame);
+  const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,capacityNotice,frame);
   previewPanel.style.minWidth='0';previewPanel.style.overflowX='hidden';
   previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewIdentity,previewToolbar,previewCanvas);
   setPreviewState('idle');

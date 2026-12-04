@@ -519,7 +519,7 @@ const api=async(path,options={})=>{
           typeof body.detail.provider_hint==='string'&&/^[a-zA-Z0-9 .,:;()\[\]/_=-]{1,320}$/.test(body.detail.provider_hint)?[body.detail.provider_hint]:[]
         ).join(' · ')||('Request failed (HTTP '+response.status+')'):
       (body.detail||'Request failed'));
-  const error=new Error(readable);error.status=response.status;
+  const error=new Error(readable);error.status=response.status;error.detail=body.detail;
   throw error;
  }
  invalidateProviderMutation(path,options.method);return body;
