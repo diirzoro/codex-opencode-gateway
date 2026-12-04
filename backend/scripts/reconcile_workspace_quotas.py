@@ -27,10 +27,30 @@ def project_state(path):
         os.close(fd)
 
 
+def reconcile_project(path, mount, project_id, visible_bytes, target_mb, *, apply):
+    target_bytes = target_mb * MIB
+    if visible_bytes != target_bytes:
+        direction = "increase" if visible_bytes < target_bytes else "decrease"
+        print(f"{path.name}: XFS project {project_id}, {direction} {visible_bytes} bytes -> {target_mb} MiB")
+    if not apply:
+        return
+
+    # statvfs may reflect the soft limit while the hard limit is still different.
+    # Set both, even when the visible capacity is already correct.
+    if project_state(path)[:2] != (project_id, True):
+        raise RuntimeError("project ID or inheritance changed after discovery")
+    subprocess.run(
+        ["xfs_quota", "-x", "-c", f"limit -p bsoft={target_mb}m bhard={target_mb}m {project_id}", mount],
+        check=True,
+    )
+    if project_state(path) != (project_id, True, target_bytes):
+        raise RuntimeError("XFS did not expose the expected quota after update")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--username", help="Scope the run to one Gateway account")
-    parser.add_argument("--apply", action="store_true", help="Update differing XFS limits")
+    parser.add_argument("--apply", action="store_true", help="Synchronize both XFS limits with the effective plan")
     args = parser.parse_args()
     root = settings.workspace_root
     mount = subprocess.check_output(
@@ -65,17 +85,12 @@ def main():
                 print(f"{user_id}: invalid project mapping or quota; skipped")
                 failures += 1
                 continue
-            if visible_bytes == mb * MIB:
-                continue
-            print(f"{user_id}: XFS project {project_id}, {visible_bytes} bytes -> {mb} MiB")
-            if args.apply:
-                subprocess.run(
-                    ["xfs_quota", "-x", "-c", f"limit -p bsoft={mb}m bhard={mb}m {project_id}", mount[0]],
-                    check=True,
-                )
-                if project_state(root / str(user_id)) != (project_id, True, mb * MIB):
-                    print(f"{user_id}: XFS did not expose the expected quota after update")
-                    failures += 1
+            try:
+                reconcile_project(root / str(user_id), mount[0], project_id, visible_bytes, mb,
+                                  apply=args.apply)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+                print(f"{user_id}: quota reconciliation failed: {exc}")
+                failures += 1
     return bool(failures)
 
 
