@@ -2771,6 +2771,15 @@ const server=http.createServer(async(req,res)=>{
               (a.budgetInventory?.files||[]).join("\n")+"\n\n"+
               "READ-ONLY PROJECT ANALYSIS. Do not alter any file, run commands, or disclose secrets. "+
               "Inspect only the files needed with available read-only tools. "+
+              "For application and preview tasks, inspect relevant dependency manifests and lockfiles when available. "+
+              "If the evidence shows heavy, redundant, overlapping, or apparently unused direct dependencies, "+
+              "include a short dependency review with package names, the evidence, and practical alternatives. "+
+              "Suggest built-in APIs, lighter libraries, or plain HTML/CSS/JavaScript for simple sites where appropriate. "+
+              "Distinguish direct from transitive dependencies and development-only from runtime use. "+
+              "Do not assume a package is unused because no import was observed; flag configuration, build, plugin, and dynamic usage to verify. "+
+              "Explain which functionality and tests must be preserved before removing or replacing anything. "+
+              "Mention any verified preview dependency limits separately from storage and avoid claiming exact usage or savings without evidence. "+
+              "Keep dependency recommendations advisory unless the user explicitly asks to include them in the edit plan. "+
               "Provide a structured plan: scope, relevant files examined, proposed edits, "+
               "risks, and tests. Enclose only a completed plan between <pi-budget-plan> and "+
               "</pi-budget-plan> on separate lines, as JSON with a summary string and a files array. "+
