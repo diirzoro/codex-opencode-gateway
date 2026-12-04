@@ -218,6 +218,7 @@ def stage(packages,directory):
     """Worker-side verification before staging opaque tgz files for the sandbox."""
     if not isinstance(packages,list) or len(packages)>MAX_PACKAGES:raise PackagePreparationError('Invalid package cache')
     directory.mkdir(mode=0o755)
+    directory.chmod(0o755)  # The isolated builder runs under a different UID.
     total=0
     for index,item in enumerate(packages):
         if not isinstance(item,dict):raise PackagePreparationError('Invalid package cache entry')
