@@ -268,13 +268,13 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
         assert identifier == workspace_id and owner == user_id
         return workspace
 
-    def start(current):
-        assert current is workspace
+    def start(current, *, expanded):
+        assert current is workspace and not expanded
         calls.append('start')
         return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
 
     monkeypatch.setattr(route.manager, 'owned', owned)
-    monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True})
+    monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
     monkeypatch.setattr(runner, 'status', lambda current: {
         'state': 'blocked', 'mode': 'isolated_runner_required',
         'launch': {'source_subdir': 'frontend', 'profile_available': True}})
@@ -326,3 +326,26 @@ def test_yarn_classic_mirror_uses_verified_npm_tarballs(tmp_path, monkeypatch):
     packages[0]['mirror_name'] = '../outside.tgz'
     with pytest.raises(cache.PackagePreparationError):
         cache.stage(packages, tmp_path / 'invalid')
+
+
+def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monkeypatch):
+    body = b'verified tarball fixture'
+    checksum = integrity(body)
+    lock = '# yarn lockfile v1\n\n' + '\n'.join(
+        f'package-{index}@1.0.0:\n'
+        '  version "1.0.0"\n'
+        f'  resolved "https://registry.npmjs.org/package-{index}/-/package-{index}-1.0.0.tgz"\n'
+        f'  integrity {checksum}\n'
+        for index in range(537)
+    )
+    monkeypatch.setattr(cache, '_fetch', lambda item, root, deadline: (checksum, body))
+    mirror = tmp_path / 'mirror'
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+    with pytest.raises(cache.TrialDependencyLimit, match='300 packages'):
+        cache.prepare(snapshot, cache_root=tmp_path, expanded=False)
+    packages = cache.prepare(snapshot, cache_root=tmp_path, expanded=True)
+    cache.stage(packages, mirror)
+    assert len(list(mirror.iterdir())) == 537
+    assert (mirror / 'package-536-1.0.0.tgz').read_bytes() == body
+    with pytest.raises(cache.PackagePreparationError, match='Invalid package cache'):
+        cache.stage([packages[0]] * (cache.MAX_PACKAGES + 1), tmp_path / 'over-limit')

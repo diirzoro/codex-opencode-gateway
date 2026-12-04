@@ -384,7 +384,8 @@ def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_
 def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False):
     from ..services.preview_runner import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
-    return start(workspace,fresh=True) if fresh else start(workspace)
+    access = access_payload(db, user)
+    return start(workspace, fresh=fresh, expanded=access["reason"] in {"subscription", "administration"})
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the
@@ -420,7 +421,8 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             or not normal_access_ready(login.user)):
         raise HTTPException(401, "Preview session expired")
     workspace = manager.owned(db, Workspace, workspace_id, login.user_id)
-    if not access_payload(db, login.user)["allowed"]:
+    access = access_payload(db, login.user)
+    if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
 
     state = preview_runner.status(workspace)
@@ -432,9 +434,9 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             return {"state": "blocked", "reason": "unsupported_preview_profile",
                     "frontend_only": frontend_only}
         try:
-            state = preview_runner.start(workspace)
+            state = preview_runner.start(workspace, expanded=access["reason"] in {"subscription", "administration"})
         except HTTPException as error:
-            reason = {413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
+            reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
             return {"state": "blocked", "reason": reason, "frontend_only": frontend_only}
     result = {"state": state["state"], "mode": state.get("mode"),

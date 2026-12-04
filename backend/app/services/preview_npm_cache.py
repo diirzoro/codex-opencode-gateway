@@ -20,13 +20,21 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 MAX_PACKAGE = 8 * 1024 * 1024
-MAX_TOTAL = 20 * 1024 * 1024
-MAX_PACKAGES = 250
+MAX_TOTAL = 40 * 1024 * 1024
+MAX_PACKAGES = 640
+TRIAL_MAX_PACKAGES = 300
+TRIAL_MAX_TOTAL = 20 * 1024 * 1024
 MAX_CACHE = 128 * 1024 * 1024
+FETCH_WORKERS = 8
+FETCH_SECONDS = 45
 INTEGRITY = re.compile(r'^sha512-([A-Za-z0-9+/]{86}==)$')
 
 class PackagePreparationError(ValueError):
     pass
+
+class TrialDependencyLimit(PackagePreparationError):
+    pass
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -189,8 +197,11 @@ def _fetch(item,root,deadline):
     finally:Path(path).unlink(missing_ok=True)
     return integrity,body
 
-def prepare(snapshot,*,cache_root=None):
-    packages=_snapshot_packages(snapshot);root=Path(cache_root) if cache_root is not None else _cache_root()
+def prepare(snapshot,*,cache_root=None,expanded=True):
+    packages = _snapshot_packages(snapshot)
+    if not expanded and len(packages) > TRIAL_MAX_PACKAGES:
+        raise TrialDependencyLimit('The trial preview supports up to 300 packages. An active subscription increases this limit.')
+    root=Path(cache_root) if cache_root is not None else _cache_root()
     # Only immutable public archives are shared. No project output is cached here.
     files=[];size=0
     for file in root.iterdir():
@@ -200,14 +211,16 @@ def prepare(snapshot,*,cache_root=None):
     for modified,file,length in sorted(files):
         if size<=MAX_CACHE and remaining_files<=512 and time.time()-modified<86400:break
         file.unlink(missing_ok=True);size-=length;remaining_files-=1
-    result=[];total=0;deadline=time.monotonic()+30
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for offset in range(0,len(packages),4):
-            batch = packages[offset:offset+4]
+    result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        for offset in range(0,len(packages),FETCH_WORKERS):
+            batch = packages[offset:offset+FETCH_WORKERS]
             fetched = pool.map(lambda item:_fetch(item[:2],root,deadline), batch)
             for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
                 total+=len(body)
-                if total>MAX_TOTAL:raise PackagePreparationError('Preview dependency cache exceeds 20 MiB')
+                if not expanded and total > TRIAL_MAX_TOTAL:
+                    raise TrialDependencyLimit('The trial preview supports up to 20 MiB of packages. An active subscription increases this limit.')
+                if total>MAX_TOTAL:raise PackagePreparationError(f'Preview dependency cache exceeds {MAX_TOTAL // (1024 * 1024)} MiB')
                 record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
                 if name is not None:
                     record['mirror_name'] = name
