@@ -50,7 +50,15 @@ const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')
 if(typeof manifest.scripts?.build!=='string'){
  process.stderr.write('A build script that produces dist/index.html is required');process.exit(2);
 }
-run(['run','build',...flags]);
+const buildCommand=manifest.scripts.build;
+const viteBuild=buildCommand.match(/^(tsc -b && )?vite build((?: [A-Za-z0-9_./=-]+)*)$/);
+if(viteBuild){
+ if(viteBuild[1])run(['node_modules/typescript/bin/tsc','-b'],'node');
+ const viteArgs=viteBuild[2].trim().split(' ').filter(Boolean);
+ run(['node_modules/vite/bin/vite.js','build',...viteArgs],'node');
+}else{
+ run(['run','build',...flags]);
+}
 const entry=path.join(root,'dist/index.html');
 if(!fs.existsSync(entry)||!fs.statSync(entry).isFile()||fs.lstatSync(entry).isSymbolicLink())process.exit(3);
 fs.writeFileSync('/build/complete','ready');
