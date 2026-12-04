@@ -318,7 +318,7 @@ def test_yarn_classic_mirror_uses_verified_npm_tarballs(tmp_path, monkeypatch):
         return locked_integrity, body
 
     monkeypatch.setattr(cache, '_fetch', fetch)
-    packages = cache.prepare(snapshot, cache_root=tmp_path)
+    packages = cache.prepare(snapshot, cache_root=tmp_path, allow_download=True)
     cache.stage(packages, tmp_path / 'mirror')
     assert (tmp_path / 'mirror/@scope-package-1.0.0.tgz').read_bytes() == body
     invalid_lock = lock.replace('registry.yarnpkg.com', 'packages.example.org')
@@ -346,7 +346,7 @@ def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monke
         cache.prepare(snapshot, cache_root=tmp_path, storage_mb=50)
     assert [cache.dependency_limits(mb) for mb in [50, 100, 150, 250, 1000]] == [
         (300, 20), (400, 25), (550, 32), (640, 40), (640, 40)]
-    packages = cache.prepare(snapshot, cache_root=tmp_path, storage_mb=250)
+    packages = cache.prepare(snapshot, cache_root=tmp_path, storage_mb=250, allow_download=True)
     cache.stage(packages, mirror)
     assert len(list(mirror.iterdir())) == 537
     assert (mirror / 'package-536-1.0.0.tgz').read_bytes() == body
@@ -395,3 +395,51 @@ def test_shared_package_cache_retains_reused_archive_within_disk_budget(tmp_path
     cache._prune_cache(tmp_path)
 
     assert list(tmp_path.iterdir()) == [popular]
+
+
+def test_yarn_preview_skips_unused_oxide_oxlint_and_typescript_binaries():
+    names = [
+        '@tailwindcss/oxide-win32-x64-msvc', '@tailwindcss/oxide-linux-x64-gnu',
+        '@tailwindcss/oxide-linux-x64-musl', '@tailwindcss/oxide-wasm32-wasi',
+        '@oxlint/binding-darwin-arm64', '@oxlint/binding-linux-x64-musl',
+        '@typescript/typescript-aix-ppc64', '@typescript/typescript-linux-mips64el',
+        '@typescript/typescript-linux-x64',
+    ]
+    lines = []
+    for name in names:
+        basename = name.split('/')[-1]
+        lines.append(
+            f'"{name}@1.0.0":\n  version "1.0.0"\n'
+            f'  resolved "https://registry.npmjs.org/{name}/-/{basename}-1.0.0.tgz"\n'
+            f'  integrity {integrity(name.encode())}\n'
+        )
+    lock = '# yarn lockfile v1\n\n' + '\n'.join(lines)
+    packages = cache._snapshot_packages(tgz({'yarn.lock': lock.encode()}, mode='w'))
+    assert [url.split('/-/')[0].removeprefix('https://registry.npmjs.org/') for url, _, _ in packages] == [
+        '@tailwindcss/oxide-linux-x64-musl', '@tailwindcss/oxide-wasm32-wasi',
+        '@oxlint/binding-linux-x64-musl', '@typescript/typescript-linux-x64',
+    ]
+
+
+def test_customer_preview_reuses_only_verified_local_archives(tmp_path, monkeypatch):
+    import hashlib
+
+    body = b'shared verified tarball'
+    checksum = integrity(body)
+    lock = '# yarn lockfile v1\n\nfoo@1.0.0:\n  version "1.0.0"\n'
+    lock += '  resolved "https://registry.npmjs.org/foo/-/foo-1.0.0.tgz"\n'
+    lock += f'  integrity {checksum}\n'
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+
+    def forbidden(*args):
+        pytest.fail('A customer preview attempted to download a package')
+
+    monkeypatch.setattr(cache, '_fetch', forbidden)
+    with pytest.raises(cache.PreviewPackagesNotCached):
+        cache.prepare(snapshot, cache_root=tmp_path)
+    path = tmp_path / hashlib.sha256(cache.digest_for(checksum)).hexdigest()
+    path.write_bytes(body)
+    assert len(cache.prepare(snapshot, cache_root=tmp_path)) == 1
+    path.write_bytes(b'corrupted')
+    with pytest.raises(cache.PreviewPackagesNotCached):
+        cache.prepare(snapshot, cache_root=tmp_path)

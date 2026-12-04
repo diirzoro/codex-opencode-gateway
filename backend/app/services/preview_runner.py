@@ -193,9 +193,14 @@ def _start(workspace, *, fresh=False, limits=None):
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
         if info.get('build_static'):
-            from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit
+            from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
             try:packages=prepare(snapshot, storage_mb=50, limits=limits)
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
+            except PreviewPackagesNotCached as exc:
+                raise HTTPException(422, {
+                    'code': 'preview_packages_not_cached',
+                    'message': str(exc),
+                }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
                 raise HTTPException(413,'Combined preview source and packages exceed 50 MiB')

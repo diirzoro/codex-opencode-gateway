@@ -91,7 +91,7 @@ try:
  from app.services import preview_npm_cache
  # Operator cache is temporary and distinct from the Gateway service-user cache.
  with tempfile.TemporaryDirectory(prefix='pi-react-public-acceptance-') as cache:
-  packages=preview_npm_cache.prepare(snapshot,cache_root=Path(cache))
+  packages=preview_npm_cache.prepare(snapshot,cache_root=Path(cache),allow_download=True)
   try:
    assert call('prepare',framework='vite',build_static=True,packages=packages,archive=base64.b64encode(snapshot).decode())['state']=='ready'
    assert call('start')['state']=='building'
