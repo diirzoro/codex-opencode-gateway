@@ -752,6 +752,19 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
   <section class="admin-view" data-admin-panel="security"><div class="page-head"><div><h1 data-i18n="adminSecurity">Security</h1><p class="lead" data-i18n="aNay">Not available yet.</p></div></div><div class="admin-section"><p data-i18n="aAdminSecurityNotAvail">Admin security settings are not available yet.</p></div></section>
   <section class="admin-view" data-admin-panel="account"><div class="page-head"><div><h1 data-i18n="adminPersonal">Personal account</h1><p class="lead" data-i18n="aPersonalLead">Your own account. Administrative controls are on the other pages.</p></div></div><div id="adminAccountPanel"></div></section>
   </div></section></main>
+  <button id="quickSupportLauncher" class="button quick-support-launcher" type="button" aria-expanded="false" aria-controls="quickSupportDialog">
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+    <span data-i18n="quickSupportTitle">Quick support</span>
+  </button>
+  <dialog id="quickSupportDialog" class="quick-support-dialog" aria-labelledby="quickSupportTitle">
+    <header class="quick-support-header">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <h2 id="quickSupportTitle" data-i18n="quickSupportTitle">Quick support</h2>
+      <button id="quickSupportClose" class="button ghost small" type="button" aria-label="Close quick support"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </header>
+    <div id="quickSupportBody" class="client-support-composer"></div>
+    <div class="quick-support-actions"><button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">View my messages</button></div>
+  </dialog>
   <div class="toast" id="toast"></div><div class="backdrop" id="backdrop"></div>
   <script>
   // Unified App Shell (DOM structure only). Loaded before app.js so the existing
@@ -953,6 +966,20 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .client-support-header .lead{margin:.55rem 0 0;color:var(--text)}
 .client-support-symbol{width:46px;height:46px;flex:none;color:var(--primary)}
 .client-support-content{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
+.quick-support-launcher{display:none;position:fixed;z-index:46;right:max(18px,env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));min-height:44px;align-items:center;gap:8px;border-radius:999px;padding-inline:16px;box-shadow:var(--shadow)}
+body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active) .quick-support-launcher:not([aria-expanded=true]){display:inline-flex}
+.quick-support-dialog{position:fixed;inset:auto max(18px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) auto;z-index:70;margin:0;padding:0;width:min(420px,calc(100% - 36px));max-height:calc(100dvh - 36px);overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 18px 56px #101e3f40}
+.quick-support-header{position:static;display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--soft);border-block-end:1px solid var(--line)}
+.quick-support-header h2{flex:1;margin:0;font-size:1.08rem}
+.quick-support-header .ui-icon{color:var(--primary)}
+.quick-support-dialog #quickSupportBody{padding:16px}
+.quick-support-dialog #quickSupportBody form{gap:12px}
+.quick-support-dialog #quickSupportBody textarea{min-height:112px;height:112px;font-size:16px}
+.quick-support-actions{padding:0 16px 14px}
+@media(max-width:600px){
+  body:has(#workspacePage.active) .quick-support-launcher{bottom:calc(116px + env(safe-area-inset-bottom,0px))}
+  .quick-support-dialog{right:max(10px,env(safe-area-inset-right,0px));width:min(420px,calc(100% - 20px))}
+}
 .client-support-content .support-tabs{padding:12px clamp(14px,3vw,28px);background:var(--panel2)}
 .client-support-content .support-tabs button{min-height:42px;padding-inline:16px}
 .client-support-body{padding:clamp(16px,4vw,36px)}
@@ -1004,7 +1031,7 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
   <script defer src="native-session-client.js?v=20261201-sse-feedback"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261201-cloudflare-auth"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261203-customer-support-navigation"></script>
+  <script defer src="dashboards.js?v=20261203-quick-support"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.

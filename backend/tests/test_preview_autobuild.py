@@ -300,3 +300,29 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
     with pytest.raises(HTTPException) as error:
         route.agent_preview(workspace_id, request_body, request, db)
     assert error.value.status_code == 401 and calls == ['start']
+
+
+def test_yarn_classic_mirror_uses_verified_npm_tarballs(tmp_path, monkeypatch):
+    body = b'verified archive'
+    locked_integrity = integrity(body)
+    lock = ('# yarn lockfile v1\n\n"@scope/package@1.0.0":\n'
+            '  version "1.0.0"\n'
+            '  resolved "https://registry.yarnpkg.com/@scope/package/-/package-1.0.0.tgz#'
+            + 'a' * 40 + '"\n  integrity ' + locked_integrity + '\n')
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+    expected = 'https://registry.npmjs.org/@scope/package/-/package-1.0.0.tgz'
+
+    def fetch(item, root, deadline):
+        assert item == (expected, locked_integrity)
+        return locked_integrity, body
+
+    monkeypatch.setattr(cache, '_fetch', fetch)
+    packages = cache.prepare(snapshot, cache_root=tmp_path)
+    cache.stage(packages, tmp_path / 'mirror')
+    assert (tmp_path / 'mirror/@scope-package-1.0.0.tgz').read_bytes() == body
+    invalid_lock = lock.replace('registry.yarnpkg.com', 'packages.example.org')
+    with pytest.raises(cache.PackagePreparationError):
+        cache.prepare(tgz({'yarn.lock': invalid_lock.encode()}, mode='w'), cache_root=tmp_path)
+    packages[0]['mirror_name'] = '../outside.tgz'
+    with pytest.raises(cache.PackagePreparationError):
+        cache.stage(packages, tmp_path / 'invalid')

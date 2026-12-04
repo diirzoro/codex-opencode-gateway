@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enable automatic builds globally using the existing cached Node runtime.
+# Enable automatic builds globally using a pinned Node runtime.
 set -euo pipefail
 umask 077
 [[ $(id -u) -eq 0 ]] || exit 1
@@ -15,15 +15,22 @@ if subprocess.check_output(docker+['ps','--quiet','--filter','label=opencode.pre
  raise SystemExit('Active dynamic preview; build activation refused')
 if shutil.disk_usage('/var/lib/preview-worker').free<6*1024**3:raise SystemExit('Insufficient disk reserve')
 values={}
-for row in Path('/etc/opencode-preview-worker-test.env').read_text().splitlines():
+worker_env=Path('/etc/opencode-preview-worker-test.env')
+for row in worker_env.read_text().splitlines():
  if '=' in row and not row.startswith('#'):
   key,value=row.split('=',1);values[key]=value.strip().strip('"').strip("'")
 image=values.get('PREVIEW_IMAGE_NODE','')
-if not re.fullmatch(r'(?:[a-z0-9._/-]+@)?sha256:[0-9a-f]{64}',image):raise SystemExit('Pinned Node runtime required')
+if not image:
+ node_tag='docker.io/library/node:22-alpine'
+ subprocess.run(docker+['pull',node_tag],check=True,timeout=300)
+ image=subprocess.check_output(docker+['image','inspect','--format','{{.Id}}',node_tag],text=True).strip()
+if not re.fullmatch(r'(?:[a-z0-9._/-]+@)?sha256:[0-9a-f]{64}',image):
+ raise SystemExit('Pinned Node runtime required')
 subprocess.run(docker+['image','inspect',image],stdout=subprocess.DEVNULL,check=True)
 backup=Path('/var/backups/opencode-preview-activation')/datetime.now(timezone.utc).strftime('react-build-%Y%m%dT%H%M%S%fZ')
 backup.mkdir(parents=True,mode=0o700)
 env=app/'.env';shutil.copy2(env,backup/'gateway.env')
+shutil.copy2(worker_env,backup/'worker.env')
 index=app/'index.html';shutil.copy2(index,backup/'index.html')
 asset_pattern=r'(src=["\x27](?:/)?dashboards\.js\?v=)[^"\x27]+'
 original_asset=re.search(asset_pattern,index.read_text()).group(0)
@@ -51,6 +58,9 @@ def call(operation,**extra):
   raise
 try:
  subprocess.run(['systemctl','stop','opencode-preview-worker-test.service'],check=True)
+ if 'PREVIEW_IMAGE_NODE' not in values or not values['PREVIEW_IMAGE_NODE']:
+  rows=[row for row in worker_env.read_text().splitlines() if not row.startswith('PREVIEW_IMAGE_NODE=')]
+  worker_env.write_text('\n'.join(rows+['PREVIEW_IMAGE_NODE='+image])+'\n')
  for source,destination,old,existed in changes:shutil.copy2(source,destination)
  lines=[row for row in env.read_text().splitlines() if not row.startswith('PREVIEW_REACT_BUILD_ENABLED=')]
  env.write_text('\n'.join(lines+['PREVIEW_REACT_BUILD_ENABLED=1'])+'\n')
@@ -69,7 +79,7 @@ try:
  if b'PREVIEW_REACT_BUILD_ENABLED=1' not in Path('/proc/'+pid+'/environ').read_bytes().split(b'\0'):
   raise RuntimeError('Global preview build flag was not loaded')
  # Only generated public fixture source is used; no customer workspace is read.
- files={name:(stage/'preview-react-fixture'/name).read_bytes() for name in ['package.json','package-lock.json']}
+ files={name:(stage/'preview-react-fixture'/name).read_bytes() for name in ['package.json','yarn.lock']}
  files['index.html']=b'<div id="root"></div><script type="module" src="/src/main.jsx"></script>'
  files['src/main.jsx']=b'''import React from 'react';import {createRoot} from 'react-dom/client';function App(){const [n,setN]=React.useState(0);return <main><h1>Automatic React Build Test</h1><button onClick={()=>setN(n+1)}>Count: {n}</button></main>}createRoot(document.getElementById('root')).render(<App/>);'''
  stream=io.BytesIO()
@@ -106,6 +116,7 @@ try:
 except Exception:
  subprocess.run(['systemctl','stop','opencode-preview-worker-test.service'],check=False)
  old_flag=[row for row in (backup/'gateway.env').read_text().splitlines() if row.startswith('PREVIEW_REACT_BUILD_ENABLED=')]
+ worker_env.write_bytes((backup/'worker.env').read_bytes())
  current=[row for row in env.read_text().splitlines() if not row.startswith('PREVIEW_REACT_BUILD_ENABLED=')]
  env.write_text('\n'.join(current+old_flag)+'\n')
  index.write_text(re.sub(asset_pattern,lambda match:original_asset,index.read_text()))

@@ -63,9 +63,10 @@ jobs:
           mkdir -p preview-wheels
           mkdir -p preview-react-fixture
           if [[ "$OPERATION" == react_build_activate ]]; then
-            node -e 'require("fs").writeFileSync("preview-react-fixture/package.json",JSON.stringify({name:"pi-preview-react-fixture",version:"1.0.0",private:true,scripts:{build:"vite build --base=./"},dependencies:{react:"^19.0.0","react-dom":"^19.0.0"},devDependencies:{vite:"^7.0.0"}}))'
+            node -e 'require("fs").writeFileSync("preview-react-fixture/package.json",JSON.stringify({name:"pi-preview-react-fixture",version:"1.0.0",private:true,scripts:{build:"vite build --base=./"},dependencies:{react:"19.0.0","react-dom":"19.0.0"},devDependencies:{vite:"8.1.5"}}))'
             mkdir -p /tmp/pi-preview-npm-home
-            (cd preview-react-fixture && env -i PATH="$PATH" HOME=/tmp/pi-preview-npm-home npm install --package-lock-only --ignore-scripts --include=dev --no-audit --no-fund --registry=https://registry.npmjs.org)
+            (cd preview-react-fixture && env -i PATH="$PATH" HOME=/tmp/pi-preview-npm-home npm exec --yes --package=yarn@1.22.22 -- yarn install --ignore-scripts --non-interactive --registry=https://registry.npmjs.org)
+            rm -rf preview-react-fixture/node_modules
           fi
           if [[ "$OPERATION" == prepare ]]; then
             python3 -m pip download --only-binary=:all: --python-version 312 \

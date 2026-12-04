@@ -21,12 +21,31 @@ const env={PATH:process.env.PATH,HOME:'/build/home',TMPDIR:'/build/tmp',
  npm_config_userconfig:'/build/user.npmrc',npm_config_globalconfig:'/build/global.npmrc',
  npm_config_registry:'https://registry.npmjs.org',npm_config_cache:cache};
 const flags=['--offline','--ignore-scripts','--no-audit','--no-fund'];
-function run(args){const r=cp.spawnSync('npm',args,{cwd:root,env,encoding:'utf8',
+function run(args,command='npm'){const r=cp.spawnSync(command,args,{cwd:root,env,encoding:'utf8',
  timeout:90000,maxBuffer:100000});if(r.status!==0){process.stderr.write((r.stderr||r.stdout||'Build command failed').slice(-8000));process.exit(1)}}
 const packages=fs.readdirSync('/preview-packages').sort();
-if(packages.some(file=>!/^\d{4}\.tgz$/.test(file)))process.exit(2);
-if(packages.length)run(['cache','add',...packages.map(file=>'/preview-packages/'+file),...flags]);
-run(['ci','--include=dev',...flags]);
+if(fs.existsSync(path.join(root,'package-lock.json'))){
+ if(packages.some(file=>!/^\d{4}\.tgz$/.test(file)))process.exit(2);
+ if(packages.length)run(['cache','add',...packages.map(file=>'/preview-packages/'+file),...flags]);
+ run(['ci','--include=dev',...flags]);
+}else{
+ const lockPath=path.join(root,'yarn.lock');
+ const libc=process.report.getReport().header.glibcVersionRuntime?'gnu':'musl';
+ const native=/^(?:@rolldown\/binding-|@rollup\/rollup-|@esbuild\/|@swc\/core-|lightningcss-)(android|darwin|freebsd|linux|netbsd|openbsd|openharmony|sunos|win32)-(arm|arm64|ia32|loong64|mips64el|ppc64|riscv64|s390x|x64)(?:-|$)/;
+ let optional=false;
+ const lock=fs.readFileSync(lockPath,'utf8').split(/\r?\n/).filter(line=>{
+   if(!line.startsWith('    ')){optional=line==='  optionalDependencies:';return true;}
+   if(!optional)return true;
+   const name=line.match(/^    "?([^" ]+)"? /)?.[1]||'';
+   const platform=name.match(native);
+   return !platform||(platform[1]==='linux'&&platform[2]==='x64'&&
+      (!/-(gnu|musl)$/.test(name)||name.endsWith('-'+libc)));
+ });
+ fs.writeFileSync(lockPath,lock.join('\n'));
+ fs.writeFileSync(path.join(root,'.yarnrc'),'yarn-offline-mirror "/preview-packages"\n');
+ run(['install','--offline','--ignore-scripts','--frozen-lockfile','--non-interactive',
+      '--cache-folder','/build/yarn-cache'],'yarn');
+}
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 if(typeof manifest.scripts?.build!=='string'){
  process.stderr.write('A build script that produces dist/index.html is required');process.exit(2);

@@ -173,6 +173,41 @@
   }
 
   let feedbackPanel=null;
+  const quickSupport=q('quickSupportDialog');
+  const quickSupportLauncher=q('quickSupportLauncher');
+  const quickSupportBody=q('quickSupportBody');
+  function restoreSupportForm(){
+    feedbackPanel?.restore();
+    quickSupportLauncher.setAttribute('aria-expanded','false');
+  }
+  function closeQuickSupport(){
+    if(!quickSupport.open)return;
+    quickSupport.close();
+    restoreSupportForm();
+  }
+  quickSupport.addEventListener('close',()=>{
+    if(!quickSupport.open)restoreSupportForm();
+  });
+  quickSupport.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();closeQuickSupport();quickSupportLauncher.focus();}
+  });
+  quickSupportLauncher.onclick=()=>{
+    if(!currentUser||admin())return;
+    if(quickSupport.open){closeQuickSupport();return;}
+    window.renderClientSupport();
+    if(!feedbackPanel)return;
+    feedbackPanel.showView('new');
+    feedbackPanel.move(quickSupportBody);
+    q('quickSupportClose').setAttribute('aria-label',tr('Close quick support','إغلاق الدعم السريع'));
+    quickSupport.show();
+    quickSupportLauncher.setAttribute('aria-expanded','true');
+  };
+  q('quickSupportClose').onclick=()=>{closeQuickSupport();quickSupportLauncher.focus();};
+  q('quickSupportHistory').onclick=async()=>{
+    closeQuickSupport();
+    await window.openClientView('support');
+    feedbackPanel?.showView('history');
+  };
   window.renderClientSupport=function(){
     const userId=currentUser?.id;
     if(!userId||admin())return;
@@ -182,6 +217,7 @@
       return;
     }
     const saved=previous?.draft();
+    closeQuickSupport();
     const panel=q('clientSupportContent');
     panel.replaceChildren();
     const form=document.createElement('form');
@@ -276,17 +312,20 @@
     tabs.append(newMessage,myMessages);
     panel.append(tabs,body);
     feedbackPanel={userId,language:lang,refresh:()=>{if(view==='history')void history.load();},
-      sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value})};
+      sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value}),
+      showView,move:target=>target.append(form),restore:()=>composer.append(form)};
     showView('new');
   };
   window.addEventListener('authentication-cleared',()=>{
+    closeQuickSupport();
     q('clientSupportContent').replaceChildren();
+    quickSupportBody.replaceChildren();
     feedbackPanel=null;
   });
-  Object.assign(copy.en,{clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
+  Object.assign(copy.en,{quickSupportTitle:'Quick support',quickSupportHistory:'View my messages',clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
-  Object.assign(copy.ar,{clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
+  Object.assign(copy.ar,{quickSupportTitle:'الدعم السريع',quickSupportHistory:'عرض رسائلي',clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
     adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
     feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
   const oldClientView=window.openClientView;
@@ -1122,7 +1161,7 @@
   }
   async function refreshEntitlement(){if(!currentUser||admin())return;entitlement=await api('/api/profile/access');workAccess=entitlement.access.allowed;if(!workAccess){if(activeSession&&!q('stopAgent').disabled){try{await api('/api/sessions/'+activeSession.id+'/stop',{method:'POST'});}catch(error){toast(error.message);}q('stopAgent').disabled=true;}stopEvents();}renderEntitlement();showDemoInvite();}
   const previousPage=page;page=async function(id){await authReady;await interfaceReady;if(admin()&&['workspaceHomePage','connectionsPage'].includes(id))id='adminPage';if(id==='workspacePage'&&currentUser&&!admin())initializeWorkspace();await previousPage(id);if(!currentUser)return;if(!admin()&&['workspaceHomePage','workspacePage','onboarding'].includes(id))refreshEntitlement().then(()=>updateSend()).catch(error=>toast(error.message));if(!admin()&&id==='workspacePage'&&activeWorkspace){refreshChoices().catch(error=>toast(error.message));loadWorkspaceDetails();}if(admin())return;if(q(id)?.classList.contains('active')){if(id==='workspaceHomePage')loadHome().catch(error=>toast(error.message));if(id==='connectionsPage')loadConnections().catch(error=>toast(error.message));}};
-  const previousShow=showPage;showPage=function(id){if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
+  const previousShow=showPage;showPage=function(id){closeQuickSupport();if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
   const lazyOpenWorkspace=async function(project,workspace,options={}){
     if(options.navigate===false&&!workspaceInitialized){
       if(!await usableWorkspace(workspace))return;

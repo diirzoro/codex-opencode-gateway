@@ -83,6 +83,74 @@ def lock_from_snapshot(snapshot):
     except (KeyError,ValueError,tarfile.TarError,UnicodeError) as exc:
         raise PackagePreparationError('A valid package-lock.json is required for automatic preview builds') from exc
 
+MIRROR_NAME = re.compile(r'@?[A-Za-z0-9_.+-]{1,220}\.tgz')
+
+
+# Yarn Classic records native optional packages for all platforms but does
+# not record their os/cpu constraints. Filter only known platform-qualified
+# binary families for the Linux x64 Alpine worker.
+YARN_LINUX_LIBC = "musl"
+YARN_NATIVE_PACKAGE = re.compile(
+    r'(?:@rolldown/binding-|@rollup/rollup-|@esbuild/|@swc/core-|lightningcss-)'
+    r'(android|darwin|freebsd|linux|netbsd|openbsd|openharmony|sunos|win32)-'
+    r'(arm|arm64|ia32|loong64|mips64el|ppc64|riscv64|s390x|x64)(?:-|$)'
+)
+
+
+def _yarn_packages(snapshot):
+    """Collect only Yarn Classic registry tarballs with locked SHA-512 hashes."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:') as archive:
+            member = archive.getmember('yarn.lock')
+            if not member.isfile() or member.size > 2 * 1024 * 1024:
+                raise PackagePreparationError('Invalid Yarn lockfile')
+            with archive.extractfile(member) as stream:
+                lock = stream.read().decode('utf-8')
+    except (KeyError, tarfile.TarError, UnicodeError) as exc:
+        raise PackagePreparationError('A valid npm or Yarn Classic lockfile is required') from exc
+    if '# yarn lockfile v1' not in lock.splitlines()[:5]:
+        raise PackagePreparationError('Automatic Yarn builds require a Yarn Classic lockfile')
+
+    packages = {}
+    for entry in re.split(r'(?m)^(?=[^\s#])', lock)[1:]:
+        urls = re.findall(r'(?m)^  resolved "([^"\r\n]+)"$', entry)
+        hashes = re.findall(r'(?m)^  integrity (\S+)$', entry)
+        if len(urls) != 1 or len(hashes) != 1:
+            raise PackagePreparationError('Every Yarn package must have one public URL and SHA-512 integrity')
+        url = re.sub(r'#[0-9a-fA-F]{40}$', '', urls[0])
+        registry = 'https://registry.yarnpkg.com/'
+        if url.startswith(registry):
+            url = 'https://registry.npmjs.org/' + url[len(registry):]
+        validate_url(url)
+        integrity = hashes[0]
+        digest_for(integrity)
+        match = re.fullmatch(r'/(?:(@[A-Za-z0-9_.+-]+)/)?([A-Za-z0-9_.+-]+)/-/([A-Za-z0-9_.+-]+\.tgz)',
+                             urlsplit(url).path)
+        if not match:
+            raise PackagePreparationError('Unsupported Yarn tarball name')
+        scope, package, basename = match.groups()
+        qualified = f'{scope}/{package}' if scope else package
+        platform = YARN_NATIVE_PACKAGE.match(qualified)
+        if platform and (platform.groups() != ('linux', 'x64') or
+                         qualified.endswith(('-gnu', '-musl')) and
+                         not qualified.endswith('-' + YARN_LINUX_LIBC)):
+            continue
+        name = f'{scope}-{basename}' if scope else basename
+        if not MIRROR_NAME.fullmatch(name) or (name in packages and packages[name] != (url, integrity)):
+            raise PackagePreparationError('Conflicting Yarn mirror filenames')
+        packages[name] = (url, integrity)
+        if len(packages) > MAX_PACKAGES:
+            raise PackagePreparationError('Too many preview build packages')
+    return [(url, integrity, name) for name, (url, integrity) in packages.items()]
+
+
+def _snapshot_packages(snapshot):
+    with tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:') as archive:
+        if 'package-lock.json' not in archive.getnames():
+            return _yarn_packages(snapshot)
+    return [(url, integrity, None) for url, integrity in locked_packages(lock_from_snapshot(snapshot))]
+
+
 def _cache_root():
     root=Path(tempfile.gettempdir())/'pi-preview-public-npm-cache'
     root.mkdir(mode=0o700,exist_ok=True)
@@ -122,7 +190,7 @@ def _fetch(item,root,deadline):
     return integrity,body
 
 def prepare(snapshot,*,cache_root=None):
-    packages=locked_packages(lock_from_snapshot(snapshot));root=Path(cache_root) if cache_root is not None else _cache_root()
+    packages=_snapshot_packages(snapshot);root=Path(cache_root) if cache_root is not None else _cache_root()
     # Only immutable public archives are shared. No project output is cached here.
     files=[];size=0
     for file in root.iterdir():
@@ -135,10 +203,15 @@ def prepare(snapshot,*,cache_root=None):
     result=[];total=0;deadline=time.monotonic()+30
     with ThreadPoolExecutor(max_workers=4) as pool:
         for offset in range(0,len(packages),4):
-            for integrity,body in pool.map(lambda item:_fetch(item,root,deadline),packages[offset:offset+4]):
+            batch = packages[offset:offset+4]
+            fetched = pool.map(lambda item:_fetch(item[:2],root,deadline), batch)
+            for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
                 total+=len(body)
                 if total>MAX_TOTAL:raise PackagePreparationError('Preview dependency cache exceeds 20 MiB')
-                result.append({'integrity':integrity,'body':base64.b64encode(body).decode('ascii')})
+                record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
+                if name is not None:
+                    record['mirror_name'] = name
+                result.append(record)
     return result
 
 def stage(packages,directory):
@@ -154,4 +227,13 @@ def stage(packages,directory):
         total+=len(body)
         if len(body)>MAX_PACKAGE or total>MAX_TOTAL or not hmac.compare_digest(hashlib.sha512(body).digest(),expected):
             raise PackagePreparationError('Invalid package integrity or quota')
-        path=directory/f'{index:04d}.tgz';path.write_bytes(body);path.chmod(0o644)
+        name = item.get('mirror_name', f'{index:04d}.tgz')
+        if not isinstance(name, str) or not MIRROR_NAME.fullmatch(name):
+            raise PackagePreparationError('Invalid mirror filename')
+        path = directory / name
+        try:
+            with path.open('xb') as output:
+                output.write(body)
+        except FileExistsError as exc:
+            raise PackagePreparationError('Duplicate mirror filename') from exc
+        path.chmod(0o644)
