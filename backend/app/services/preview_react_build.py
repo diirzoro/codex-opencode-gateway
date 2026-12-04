@@ -30,8 +30,6 @@ if(fs.existsSync(path.join(root,'package-lock.json'))){
  run(['ci','--include=dev',...flags]);
 }else{
  const lockPath=path.join(root,'yarn.lock');
- const hasRolldownWasi=packages.some(name=>/^@rolldown-binding-wasm32-wasi-/.test(name));
- if(hasRolldownWasi)env.NAPI_RS_FORCE_WASI='true';
  const libc=process.report.getReport().header.glibcVersionRuntime?'gnu':'musl';
  const native=/^(?:@rolldown\/binding-|@rollup\/rollup-|@esbuild\/|@swc\/core-|lightningcss-)(android|darwin|freebsd|linux|netbsd|openbsd|openharmony|sunos|win32)-(arm|arm64|ia32|loong64|mips64el|ppc64|riscv64|s390x|x64)(?:-|$)/;
  let optional=false;
@@ -46,7 +44,7 @@ if(fs.existsSync(path.join(root,'package-lock.json'))){
  fs.writeFileSync(lockPath,lock.join('\n'));
  fs.writeFileSync(path.join(root,'.yarnrc'),'yarn-offline-mirror "/preview-packages"\n');
  run(['install','--offline','--ignore-scripts','--frozen-lockfile','--non-interactive',
-      '--cache-folder','/build/yarn-cache',...(hasRolldownWasi?['--ignore-platform']:[])],'yarn');
+      '--cache-folder','/build/yarn-cache'],'yarn');
 }
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 if(typeof manifest.scripts?.build!=='string'){

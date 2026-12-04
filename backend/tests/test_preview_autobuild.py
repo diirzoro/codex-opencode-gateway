@@ -70,7 +70,7 @@ def test_build_profile_retains_network_and_host_limits():
     assert args[args.index('--network')+1]=='none'
     assert '--read-only' in args and '10001:10001' in args
     assert 'type=bind,src=/var/lib/preview-worker/jobs/test/packages,dst=/preview-packages,readonly' in args
-    assert '/build:rw,nosuid,nodev,size=384m,mode=1777' in args
+    assert '/build:rw,nosuid,nodev,exec,size=384m,mode=1777' in args
     assert args[args.index('--cpus')+1]=='0.5'
 
 def test_real_offline_npm_uses_verified_tar_without_install_hooks(tmp_path):

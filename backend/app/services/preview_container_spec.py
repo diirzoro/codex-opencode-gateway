@@ -39,7 +39,7 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         "--memory", "768m", "--memory-swap", "768m",
         "--cpus", "0.5", "--pids-limit", "128",
         "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m",
-        *(("--tmpfs","/build:rw,nosuid,nodev,size=384m,mode=1777") if spec.build_only else ()),
+        *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if spec.build_only else ()),
         "--mount", f"type=bind,src={spec.project_mount},dst=/workspace,readonly",
         *(("--mount",f"type=bind,src={spec.project_mount[:-4]}/packages,dst=/preview-packages,readonly") if spec.build_only else ()),
         "--workdir", "/workspace", "--env", "PORT=8080",
