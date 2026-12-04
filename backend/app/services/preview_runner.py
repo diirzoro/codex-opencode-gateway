@@ -132,15 +132,15 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False, expanded=False):
+def start(workspace, *, fresh=False, storage_mb=50):
     if not launch_options(workspace).get('build_static'):
-        return _start(workspace,fresh=fresh,expanded=expanded)
+        return _start(workspace,fresh=fresh,storage_mb=storage_mb)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,fresh=fresh,expanded=expanded)
+    try:return _start(workspace,fresh=fresh,storage_mb=storage_mb)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, fresh=False, expanded=False):
+def _start(workspace, *, fresh=False, storage_mb=50):
     import base64
     import tempfile
     from .preview_snapshot import export
@@ -193,9 +193,9 @@ def _start(workspace, *, fresh=False, expanded=False):
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
         if info.get('build_static'):
-            from .preview_npm_cache import prepare, PackagePreparationError, TrialDependencyLimit
-            try:packages=prepare(snapshot,expanded=expanded)
-            except TrialDependencyLimit as exc:raise HTTPException(402,str(exc)) from exc
+            from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit
+            try:packages=prepare(snapshot,storage_mb=storage_mb)
+            except PlanDependencyLimit as exc:raise HTTPException(402,str(exc)) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
                 raise HTTPException(413,'Combined preview source and packages exceed 50 MiB')

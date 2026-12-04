@@ -22,8 +22,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 MAX_PACKAGE = 8 * 1024 * 1024
 MAX_TOTAL = 40 * 1024 * 1024
 MAX_PACKAGES = 640
-TRIAL_MAX_PACKAGES = 300
-TRIAL_MAX_TOTAL = 20 * 1024 * 1024
+PREVIEW_PLAN_LIMITS = ((250, MAX_PACKAGES, 40), (150, 500, 32), (100, 400, 25), (0, 300, 20))
 MAX_CACHE = 128 * 1024 * 1024
 FETCH_WORKERS = 8
 FETCH_SECONDS = 45
@@ -32,7 +31,7 @@ INTEGRITY = re.compile(r'^sha512-([A-Za-z0-9+/]{86}==)$')
 class PackagePreparationError(ValueError):
     pass
 
-class TrialDependencyLimit(PackagePreparationError):
+class PlanDependencyLimit(PackagePreparationError):
     pass
 
 
@@ -197,10 +196,15 @@ def _fetch(item,root,deadline):
     finally:Path(path).unlink(missing_ok=True)
     return integrity,body
 
-def prepare(snapshot,*,cache_root=None,expanded=True):
+def dependency_limits(storage_mb):
+    return next((count, mib) for minimum, count, mib in PREVIEW_PLAN_LIMITS if storage_mb >= minimum)
+
+
+def prepare(snapshot,*,cache_root=None,storage_mb=250):
     packages = _snapshot_packages(snapshot)
-    if not expanded and len(packages) > TRIAL_MAX_PACKAGES:
-        raise TrialDependencyLimit('The trial preview supports up to 300 packages. An active subscription increases this limit.')
+    package_limit, size_limit_mib = dependency_limits(storage_mb)
+    if len(packages) > package_limit:
+        raise PlanDependencyLimit(f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.')
     root=Path(cache_root) if cache_root is not None else _cache_root()
     # Only immutable public archives are shared. No project output is cached here.
     files=[];size=0
@@ -218,9 +222,8 @@ def prepare(snapshot,*,cache_root=None,expanded=True):
             fetched = pool.map(lambda item:_fetch(item[:2],root,deadline), batch)
             for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
                 total+=len(body)
-                if not expanded and total > TRIAL_MAX_TOTAL:
-                    raise TrialDependencyLimit('The trial preview supports up to 20 MiB of packages. An active subscription increases this limit.')
-                if total>MAX_TOTAL:raise PackagePreparationError(f'Preview dependency cache exceeds {MAX_TOTAL // (1024 * 1024)} MiB')
+                if total > size_limit_mib * 1024 * 1024:
+                    raise PlanDependencyLimit(f'Preview packages exceed your plan limit of {size_limit_mib} MiB.')
                 record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
                 if name is not None:
                     record['mirror_name'] = name

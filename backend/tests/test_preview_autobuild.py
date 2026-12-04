@@ -268,12 +268,13 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
         assert identifier == workspace_id and owner == user_id
         return workspace
 
-    def start(current, *, expanded):
-        assert current is workspace and not expanded
+    def start(current, *, storage_mb):
+        assert current is workspace and storage_mb == 50
         calls.append('start')
         return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
 
     monkeypatch.setattr(route.manager, 'owned', owned)
+    monkeypatch.setattr(route.manager, 'quota_bytes', lambda current, db: 50 * 1024 * 1024)
     monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
     monkeypatch.setattr(runner, 'status', lambda current: {
         'state': 'blocked', 'mode': 'isolated_runner_required',
@@ -341,9 +342,11 @@ def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monke
     monkeypatch.setattr(cache, '_fetch', lambda item, root, deadline: (checksum, body))
     mirror = tmp_path / 'mirror'
     snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
-    with pytest.raises(cache.TrialDependencyLimit, match='300 packages'):
-        cache.prepare(snapshot, cache_root=tmp_path, expanded=False)
-    packages = cache.prepare(snapshot, cache_root=tmp_path, expanded=True)
+    with pytest.raises(cache.PlanDependencyLimit, match='300 packages'):
+        cache.prepare(snapshot, cache_root=tmp_path, storage_mb=50)
+    assert [cache.dependency_limits(mb) for mb in [50, 100, 150, 250, 1000]] == [
+        (300, 20), (400, 25), (500, 32), (640, 40), (640, 40)]
+    packages = cache.prepare(snapshot, cache_root=tmp_path, storage_mb=250)
     cache.stage(packages, mirror)
     assert len(list(mirror.iterdir())) == 537
     assert (mirror / 'package-536-1.0.0.tgz').read_bytes() == body
