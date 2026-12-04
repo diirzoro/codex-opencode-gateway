@@ -342,7 +342,7 @@ def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monke
     monkeypatch.setattr(cache, '_fetch', lambda item, root, deadline: (checksum, body))
     mirror = tmp_path / 'mirror'
     snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
-    with pytest.raises(cache.PlanDependencyLimit, match='300 packages'):
+    with pytest.raises(cache.PlanDependencyLimit, match='300 preview packages'):
         cache.prepare(snapshot, cache_root=tmp_path, storage_mb=50)
     assert [cache.dependency_limits(mb) for mb in [50, 100, 150, 250, 1000]] == [
         (300, 20), (400, 25), (500, 32), (640, 40), (640, 40)]
