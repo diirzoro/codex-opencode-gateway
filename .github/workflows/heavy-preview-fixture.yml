@@ -1,0 +1,59 @@
+name: Heavy preview fixture
+on:
+  push:
+    branches: [test/github-heavy-preview-fixture]
+    paths: [.github/workflows/heavy-preview-fixture.yml]
+permissions: {}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate and build synthetic React project
+        shell: bash
+        run: |
+          mkdir -p fixture/frontend fixture/backend
+          cd fixture/frontend
+          cat > package.json <<'EOF'
+          {"name":"gateway-heavy-preview-test","version":"1.0.0","private":true,"type":"module","scripts":{"build":"vite build --base=./"},"dependencies":{"react":"19.0.0","react-dom":"19.0.0","@fontsource/noto-sans-jp":"5.1.0","@fontsource/noto-sans-kr":"5.1.0","@fontsource/noto-sans-sc":"5.1.0","@fontsource/noto-sans-tc":"5.1.0","monaco-editor":"0.52.2","echarts":"5.6.0"},"devDependencies":{"vite":"6.4.1","eslint":"9.39.1","jest":"29.7.0","typescript":"5.9.3","webpack":"5.103.0","prettier":"3.6.2"}}
+          EOF
+          cat > index.html <<'EOF'
+          <!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>اختبار المعاينة</title><div id="root"></div><script type="module" src="/src.jsx"></script></html>
+          EOF
+          cat > src.jsx <<'EOF'
+          import React, {useState} from 'react';
+          import {createRoot} from 'react-dom/client';
+          function App() {
+            const [count, setCount] = useState(0);
+            return <main><h1>اختبار معاينة Gateway</h1><button onClick={() => setCount(count + 1)}>زيادة العداد</button><output aria-live="polite">{count}</output></main>;
+          }
+          createRoot(document.querySelector('#root')).render(<App />);
+          EOF
+          cat > ../backend/main.py <<'EOF'
+          from fastapi import FastAPI
+          app = FastAPI()
+          @app.get('/health')
+          def health():
+              return {'status': 'ok'}
+          EOF
+          npm ci --version
+          export npm_config_cache="$RUNNER_TEMP/heavy-preview-npm-cache"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e 'const {packages} = require("./package-lock.json"); console.log("Locked package entries:", Object.keys(packages).length - 1)'
+          npm run build
+          test -s dist/index.html
+          cd ../..
+          (cd fixture && zip -qr ../heavy-preview-source.zip frontend backend -x 'frontend/node_modules/*' 'frontend/dist/*')
+          (cd fixture && zip -qr ../heavy-preview-built.zip frontend backend -x 'frontend/node_modules/*')
+          unzip -l heavy-preview-built.zip | tail -n 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heavy-preview-test-zips
+          path: |
+            heavy-preview-source.zip
+            heavy-preview-built.zip
+          retention-days: 2
