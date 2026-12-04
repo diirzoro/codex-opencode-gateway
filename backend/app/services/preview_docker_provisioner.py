@@ -140,11 +140,12 @@ class DockerProvisioner:
             "process.stdout.write(require('fs').existsSync('/build/complete')?'ready':'building')"),timeout=10)=='ready'
 
     def export_build(self,container_id,job_id):
-        """Stream a bounded tar from the sandbox; never buffer arbitrary cp output."""
+        """Stream a bounded tar from the build tmpfs through the running sandbox."""
         import os,select,time
         from .preview_react_build import MAX_ARTIFACT
         self._require_owned(container_id,job_id)
-        process=subprocess.Popen((self.docker_binary,'cp',container_id+':/build/project/dist/.','-'),
+        process=subprocess.Popen((self.docker_binary,'exec',container_id,'/bin/tar',
+                                  '-C','/build/project/dist','-cf','-','.'),
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         result=bytearray();deadline=time.monotonic()+20
         try:
