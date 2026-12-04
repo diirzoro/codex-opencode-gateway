@@ -371,3 +371,27 @@ def test_verified_plan_preview_overrides_respect_worker_ceiling(monkeypatch):
         'preview_max_packages': None}
     monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: None)
     assert cache.user_dependency_limits(None, customer) == (300, 20)
+
+
+def test_shared_package_cache_retains_reused_archive_within_disk_budget(tmp_path, monkeypatch):
+    import time
+
+    body = b'public package archive'
+    expected = hashlib.sha512(body).digest()
+    popular = tmp_path / hashlib.sha256(expected).hexdigest()
+    unused = tmp_path / ('a' * 64)
+    poison = tmp_path / ('b' * 64)
+    popular.write_bytes(body)
+    unused.write_bytes(body)
+    poison.write_bytes(body)
+    now = time.time()
+    os.utime(popular, (now - 100, now - 100))
+    os.utime(unused, (now - 50, now - 50))
+    os.utime(poison, (now - 75, now - 75))
+    monkeypatch.setattr(cache, 'MAX_CACHE', len(body))
+    assert cache._cached(tmp_path, popular.name, expected) == body
+    assert cache._cached(tmp_path, poison.name, b'incorrect hash') is None
+
+    cache._prune_cache(tmp_path)
+
+    assert list(tmp_path.iterdir()) == [popular]

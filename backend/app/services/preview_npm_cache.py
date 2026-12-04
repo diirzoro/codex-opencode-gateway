@@ -24,6 +24,8 @@ MAX_TOTAL = 40 * 1024 * 1024
 MAX_PACKAGES = 640
 PREVIEW_PLAN_LIMITS = ((250, MAX_PACKAGES, 40), (150, 550, 32), (100, 400, 25), (0, 300, 20))
 MAX_CACHE = 128 * 1024 * 1024
+MAX_CACHE_FILES = 768
+CACHE_IDLE_SECONDS = 7 * 24 * 60 * 60
 FETCH_WORKERS = 8
 FETCH_SECONDS = 45
 INTEGRITY = re.compile(r'^sha512-([A-Za-z0-9+/]{86}==)$')
@@ -176,7 +178,12 @@ def _cached(root,key,expected):
             info=os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>MAX_PACKAGE:return None
             body=stream.read(MAX_PACKAGE+1)
-        if hmac.compare_digest(hashlib.sha512(body).digest(),expected):return body
+            if hmac.compare_digest(hashlib.sha512(body).digest(), expected):
+                try:
+                    os.utime(stream.fileno(), None)
+                except OSError:
+                    pass
+                return body
     except OSError:pass
     return None
 
@@ -229,31 +236,49 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None):
             f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
             metric='packages', limit=package_limit, required=len(packages))
     root=Path(cache_root) if cache_root is not None else _cache_root()
-    # Only immutable public archives are shared. No project output is cached here.
-    files=[];size=0
+    try:
+        result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
+        with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+            for offset in range(0,len(packages),FETCH_WORKERS):
+                batch = packages[offset:offset+FETCH_WORKERS]
+                fetched = pool.map(lambda item:_fetch(item[:2],root,deadline), batch)
+                for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
+                    total+=len(body)
+                    if total > size_limit_mib * 1024 * 1024:
+                        raise PlanDependencyLimit(
+                            f'Preview packages exceed your plan limit of {size_limit_mib} MiB.',
+                            metric='mib', limit=size_limit_mib)
+                    record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
+                    if name is not None:
+                        record['mirror_name'] = name
+                    result.append(record)
+        return result
+    finally:
+        _prune_cache(root)
+
+
+def _prune_cache(root):
+    """Retain recently reused archives within the shared disk budget."""
+    files = []
     for file in root.iterdir():
-        if re.fullmatch('[0-9a-f]{64}',file.name) and not file.is_symlink():
-            info=file.stat();files.append((info.st_mtime,file,info.st_size));size+=info.st_size
-    remaining_files=len(files)
-    for modified,file,length in sorted(files):
-        if size<=MAX_CACHE and remaining_files<=512 and time.time()-modified<86400:break
-        file.unlink(missing_ok=True);size-=length;remaining_files-=1
-    result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
-    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-        for offset in range(0,len(packages),FETCH_WORKERS):
-            batch = packages[offset:offset+FETCH_WORKERS]
-            fetched = pool.map(lambda item:_fetch(item[:2],root,deadline), batch)
-            for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
-                total+=len(body)
-                if total > size_limit_mib * 1024 * 1024:
-                    raise PlanDependencyLimit(
-                        f'Preview packages exceed your plan limit of {size_limit_mib} MiB.',
-                        metric='mib', limit=size_limit_mib)
-                record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
-                if name is not None:
-                    record['mirror_name'] = name
-                result.append(record)
-    return result
+        if not re.fullmatch('[0-9a-f]{64}', file.name):
+            continue
+        try:
+            info = file.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            files.append((info.st_mtime, file, info.st_size))
+    size = sum(length for _, _, length in files)
+    count = len(files)
+    cutoff = time.time() - CACHE_IDLE_SECONDS
+    for modified, file, length in sorted(files):
+        if size <= MAX_CACHE and count <= MAX_CACHE_FILES and modified >= cutoff:
+            break
+        file.unlink(missing_ok=True)
+        size -= length
+        count -= 1
+
 
 def stage(packages,directory):
     """Worker-side verification before staging opaque tgz files for the sandbox."""
