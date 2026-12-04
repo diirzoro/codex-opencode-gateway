@@ -205,9 +205,25 @@ def dependency_limits(storage_mb):
     return next((count, mib) for minimum, count, mib in PREVIEW_PLAN_LIMITS if storage_mb >= minimum)
 
 
-def prepare(snapshot,*,cache_root=None,storage_mb=250):
+def plan_dependency_limits(plan):
+    count, mib = dependency_limits(plan.storage_mb)
+    return (
+        min(MAX_PACKAGES, plan.preview_max_packages) if plan.preview_max_packages is not None else count,
+        min(MAX_TOTAL // (1024 * 1024), plan.preview_max_mib) if plan.preview_max_mib is not None else mib,
+    )
+
+
+def user_dependency_limits(db, user):
+    from .storage_policy import MAX_PLAN_MB, TRIAL_MB, verified_storage_plan
+    if user.role in {"admin", "owner"}:
+        return dependency_limits(MAX_PLAN_MB)
+    plan = verified_storage_plan(db, user.id)
+    return plan_dependency_limits(plan) if plan else dependency_limits(TRIAL_MB)
+
+
+def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None):
     packages = _snapshot_packages(snapshot)
-    package_limit, size_limit_mib = dependency_limits(storage_mb)
+    package_limit, size_limit_mib = limits if limits is not None else dependency_limits(storage_mb)
     if len(packages) > package_limit:
         raise PlanDependencyLimit(
             f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',

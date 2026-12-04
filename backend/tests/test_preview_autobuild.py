@@ -268,13 +268,13 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
         assert identifier == workspace_id and owner == user_id
         return workspace
 
-    def start(current, *, storage_mb):
-        assert current is workspace and storage_mb == 50
+    def start(current, *, limits):
+        assert current is workspace and limits == (300, 20)
         calls.append('start')
         return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
 
     monkeypatch.setattr(route.manager, 'owned', owned)
-    monkeypatch.setattr(route.manager, 'quota_bytes', lambda current, db: 50 * 1024 * 1024)
+    monkeypatch.setattr(cache, 'user_dependency_limits', lambda db, user: (300, 20))
     monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
     monkeypatch.setattr(runner, 'status', lambda current: {
         'state': 'blocked', 'mode': 'isolated_runner_required',
@@ -352,3 +352,22 @@ def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monke
     assert (mirror / 'package-536-1.0.0.tgz').read_bytes() == body
     with pytest.raises(cache.PackagePreparationError, match='Invalid package cache'):
         cache.stage([packages[0]] * (cache.MAX_PACKAGES + 1), tmp_path / 'over-limit')
+
+
+def test_verified_plan_preview_overrides_respect_worker_ceiling(monkeypatch):
+    from app.routes.admin import PlanPatch
+    from app.services import storage_policy
+
+    plan = SimpleNamespace(storage_mb=100, preview_max_packages=575, preview_max_mib=None)
+    monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: plan)
+    customer = SimpleNamespace(id='customer', role='customer')
+    assert cache.user_dependency_limits(None, customer) == (575, 25)
+
+    with pytest.raises(ValueError):
+        PlanPatch(preview_max_packages=641)
+    with pytest.raises(ValueError):
+        PlanPatch(preview_max_mib=41)
+    assert PlanPatch(preview_max_packages=None).model_dump(exclude_unset=True) == {
+        'preview_max_packages': None}
+    monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: None)
+    assert cache.user_dependency_limits(None, customer) == (300, 20)

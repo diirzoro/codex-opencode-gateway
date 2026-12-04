@@ -14,6 +14,8 @@ class Plan(Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     duration_days: Mapped[int] = mapped_column(Integer)
     storage_mb: Mapped[int] = mapped_column(Integer, server_default="50")
+    preview_max_packages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    preview_max_mib: Mapped[int | None] = mapped_column(Integer, nullable=True)
     description_ar: Mapped[str] = mapped_column(Text, server_default="")
     description_en: Mapped[str] = mapped_column(Text, server_default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)

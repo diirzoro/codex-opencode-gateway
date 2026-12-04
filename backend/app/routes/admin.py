@@ -20,6 +20,9 @@ from .dependencies import require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
+from ..services.preview_npm_cache import MAX_PACKAGES, MAX_TOTAL, plan_dependency_limits
+
+
 class PlanIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=120)
@@ -28,6 +31,8 @@ class PlanIn(BaseModel):
     currency: str = Field(default="USD", min_length=3, max_length=3)
     duration_days: int = Field(ge=1, le=3650)
     storage_mb: int = Field(default=50, ge=1, le=1048576)
+    preview_max_packages: int | None = Field(default=None, ge=1, le=MAX_PACKAGES)
+    preview_max_mib: int | None = Field(default=None, ge=1, le=MAX_TOTAL // (1024 * 1024))
     description_ar: str = Field(default="", max_length=2000)
     description_en: str = Field(default="", max_length=2000)
     active: bool = True
@@ -40,6 +45,8 @@ class PlanPatch(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     duration_days: int | None = Field(default=None, ge=1, le=3650)
     storage_mb: int = Field(default=50, ge=1, le=1048576)
+    preview_max_packages: int | None = Field(default=None, ge=1, le=MAX_PACKAGES)
+    preview_max_mib: int | None = Field(default=None, ge=1, le=MAX_TOTAL // (1024 * 1024))
     description_ar: str = Field(default="", max_length=2000)
     description_en: str = Field(default="", max_length=2000)
     active: bool | None = None
@@ -82,6 +89,8 @@ def _runtime_health():
 
 def plan_payload(row: Plan) -> dict:
     return {"id": row.id, "code": row.code, "name": row.name, "price_cents": row.price_cents, "currency": row.currency, "duration_days": row.duration_days, "active": bool(row.active), "sort_order": row.sort_order, "storage_mb": row.storage_mb,
+            "preview_max_packages": row.preview_max_packages, "preview_max_mib": row.preview_max_mib,
+            "preview_dependency_limits": dict(zip(("packages", "mib"), plan_dependency_limits(row))),
             "description_ar": row.description_ar, "description_en": row.description_en,
             "includes_ai_api": False}
 

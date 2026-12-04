@@ -384,8 +384,8 @@ def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_
 def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False):
     from ..services.preview_runner import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
-    from ..services.storage_policy import MIB
-    return start(workspace, fresh=fresh, storage_mb=manager.quota_bytes(workspace, db) // MIB)
+    from ..services.preview_npm_cache import user_dependency_limits
+    return start(workspace, fresh=fresh, limits=user_dependency_limits(db, user))
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the
@@ -406,7 +406,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
                   db: Session = Depends(get_db)):
     from ..security.sessions import idle_expires_at, normal_access_ready
     from ..services import preview_runner
-    from ..services.storage_policy import MIB
+    from ..services.preview_npm_cache import user_dependency_limits
 
     secret = os.getenv("PI_GATEWAY_INTERNAL_TOKEN", "")
     signature = request.headers.get("x-pi-preview-signature", "")
@@ -435,7 +435,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             return {"state": "blocked", "reason": "unsupported_preview_profile",
                     "frontend_only": frontend_only}
         try:
-            state = preview_runner.start(workspace, storage_mb=manager.quota_bytes(workspace, db) // MIB)
+            state = preview_runner.start(workspace, limits=user_dependency_limits(db, login.user))
         except HTTPException as error:
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")

@@ -1911,6 +1911,14 @@ window.renderGithubConfirmation=function(root,status,refresh){
     var priceIn = document.createElement('input'); priceIn.type = 'number'; priceIn.min = '0'; priceIn.value = String(plan.price_cents);
     var daysIn = document.createElement('input'); daysIn.type = 'number'; daysIn.min = '1'; daysIn.max = '3650'; daysIn.value = String(plan.duration_days);
     var storageIn = document.createElement('input'); storageIn.type = 'number'; storageIn.min = '1'; storageIn.max = '1048576'; storageIn.required = true; storageIn.value = String(plan.storage_mb);
+    const previewInputs=[['preview_max_packages','packages',640,tr('Preview packages','عدد حزم المعاينة')],
+      ['preview_max_mib','mib',40,tr('Preview packages size (MiB)','حجم حزم المعاينة (MiB)')]].map(([field,key,max,label])=>{
+      const input=document.createElement('input');
+      input.type='number';input.min='1';input.max=String(max);input.step='1';
+      input.value=plan[field]??'';
+      input.placeholder=tr('Automatic','تلقائي')+' · '+String(plan.preview_dependency_limits[key]);
+      return {field,input,label};
+    });
     var arDescription = document.createElement('textarea');
     arDescription.dir = 'rtl';
     arDescription.maxLength = 2000;
@@ -1931,13 +1939,14 @@ window.renderGithubConfirmation=function(root,status,refresh){
     body.append(labeled(tr('Name', 'الاسم'), nameIn), labeled(tr('Price (USD cents)', 'السعر (سنت)'), priceIn),
       labeled(tr('Duration days', 'المدة بالأيام'), daysIn),
       labeled(tr('Storage (MiB)', 'التخزين (MiB)'), storageIn),
+      ...previewInputs.map(({input,label})=>labeled(label,input)),
       labeled(tr('Arabic plan description', 'وصف الخطة بالعربية'), arDescription),
       labeled(tr('English plan description', 'وصف الخطة بالإنجليزية'), enDescription),
       labeled(tr('Status', 'الحالة'), activeSel));
     var save = el('button', 'button small', tr('Save', 'حفظ'));
     save.type = 'button';
     save.onclick = async function () {
-      if (!storageIn.reportValidity()) return;
+      if (!storageIn.reportValidity()||previewInputs.some(({input})=>!input.reportValidity())) return;
       save.disabled = true;
       try {
         await api('/api/admin/plans/' + plan.id, {
@@ -1945,6 +1954,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
           body: JSON.stringify({
             name: nameIn.value, price_cents: Number(priceIn.value),
             duration_days: Number(daysIn.value), storage_mb: Number(storageIn.value),
+            ...Object.fromEntries(previewInputs.map(({field,input})=>[field,input.value===''?null:Number(input.value)])),
             description_ar: arDescription.value, description_en: enDescription.value,
             active: activeSel.value === 'true',
           }),

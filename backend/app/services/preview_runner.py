@@ -132,15 +132,15 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False, storage_mb=50):
+def start(workspace, *, fresh=False, limits=None):
     if not launch_options(workspace).get('build_static'):
-        return _start(workspace,fresh=fresh,storage_mb=storage_mb)
+        return _start(workspace,fresh=fresh,limits=limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,fresh=fresh,storage_mb=storage_mb)
+    try:return _start(workspace,fresh=fresh,limits=limits)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, fresh=False, storage_mb=50):
+def _start(workspace, *, fresh=False, limits=None):
     import base64
     import tempfile
     from .preview_snapshot import export
@@ -194,7 +194,7 @@ def _start(workspace, *, fresh=False, storage_mb=50):
         packages=[]
         if info.get('build_static'):
             from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit
-            try:packages=prepare(snapshot,storage_mb=storage_mb)
+            try:packages=prepare(snapshot, storage_mb=50, limits=limits)
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
