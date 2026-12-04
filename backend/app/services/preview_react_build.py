@@ -30,8 +30,6 @@ if(fs.existsSync(path.join(root,'package-lock.json'))){
  run(['ci','--include=dev',...flags]);
 }else{
  const lockPath=path.join(root,'yarn.lock');
- // Rolldown's WASI package targets wasm32. Yarn otherwise skips it on x64,
- // even though Node can load it without executing a native add-on.
  const hasRolldownWasi=packages.some(name=>/^@rolldown-binding-wasm32-wasi-/.test(name));
  if(hasRolldownWasi)env.NAPI_RS_FORCE_WASI='true';
  const libc=process.report.getReport().header.glibcVersionRuntime?'gnu':'musl';
