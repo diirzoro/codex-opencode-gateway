@@ -164,3 +164,45 @@ def test_admin_creates_active_customer_with_real_plan_limits_and_no_payment(sign
         user = db.scalar(select(User).where(User.username == account['username']))
         assert not access_payload(db, user)['allowed']
         assert quota_mb(db, user.id) == 50
+
+
+def test_admin_upgrade_overrides_existing_paid_access_without_rewriting_it(signup):
+    from datetime import timedelta
+
+    from app.models import PaymentOrder, Plan, Subscription
+    from app.services.entitlements import access_payload
+    from app.services.preview_npm_cache import user_dependency_limits
+    from app.services.storage_policy import quota_mb
+
+    _, manager, account, _, engine = signup
+    created = manager.post('/api/admin/users', json=account)
+    assert created.status_code == 201
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == account['username']))
+        basic = Plan(name='Basic', code='gateway_100', price_cents=200, storage_mb=100, duration_days=30)
+        plus = Plan(name='Plus', code='gateway_250', price_cents=500, storage_mb=250, duration_days=30)
+        db.add_all([basic, plus])
+        db.flush()
+        basic_id, plus_id = basic.id, plus.id
+        user.plan_id = basic_id
+        db.add(Subscription(user_id=user.id, plan_id=basic_id, status='active',
+                            current_period_end=datetime.now(timezone.utc) + timedelta(days=14)))
+        db.add(PaymentOrder(user_id=user.id, plan_id=basic_id, plan_name='Basic',
+                            method_label='Local fixture', amount_cents=200, currency='USD',
+                            duration_days=30, status='paid'))
+        db.commit()
+    path = '/api/admin/users/' + created.json()['id']
+    assert manager.patch(path, json={'plan_id': plus_id}).status_code == 200
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == account['username']))
+        state = access_payload(db, user)
+        assert state['kind'] == 'admin_plan' and state['admin_plan']['plan_id'] == plus_id
+        assert quota_mb(db, user.id) == 250
+        assert user_dependency_limits(db, user) == (640, 40)
+        assert state['paid_access']['plan_id'] == basic_id
+        assert db.scalars(select(PaymentOrder)).one().plan_id == basic_id
+        assert user.plan_id == basic_id
+    assert manager.put(path + '/admin-plan', json={'plan_id': None}).status_code == 200
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == account['username']))
+        assert quota_mb(db, user.id) == 100

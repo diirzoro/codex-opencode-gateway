@@ -210,9 +210,11 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
         db.execute(update(PasswordReset).where(PasswordReset.user_id==user.id).values(used=True))
         db.execute(update(EmailVerification).where(EmailVerification.user_id==user.id,EmailVerification.used_at.is_(None)).values(used_at=datetime.now(timezone.utc)))
     if "plan_id" in data.model_fields_set:
-        if data.plan_id is not None and db.get(Plan, data.plan_id) is None:
-            raise HTTPException(422, "Unknown plan")
-        user.plan_id = data.plan_id
+        if user.status != "active" or user.role != "customer":
+            raise HTTPException(409, "Only active customer accounts can receive plan access")
+        assign_customer_plan(db, user, data.plan_id, None)
+        from .management import audit
+        audit(db, actor, "account.admin_plan_assigned" if data.plan_id else "account.admin_plan_revoked", user.id)
     if data.status is not None:
         from .management import stop_work, revoke
         if data.status != 'active': stop_work(db, user)

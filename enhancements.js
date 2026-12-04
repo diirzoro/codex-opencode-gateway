@@ -1903,7 +1903,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
     async function loadLocation(key,path,selected){const select=locationInputs[key];select.disabled=true;const entries=path?await api(path):[];select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');select.append(empty);for(const entry of entries){const option=document.createElement('option');option.value=entry.id;option.textContent=entry.name;select.append(option);}if(selected&&!entries.some(entry=>String(entry.id)===String(selected))){const current=document.createElement('option');current.value=selected;current.textContent=u[key.replace('_id','')]||String(selected);select.append(current);}select.value=selected||'';select.disabled=false;}
     locationInputs.country_id.onchange=async()=>{try{await loadLocation('region_id',locationInputs.country_id.value?'/api/locations/countries/'+locationInputs.country_id.value+'/regions':null,null);await loadLocation('city_id',null,null);}catch(error){toast(error.message);}};
     locationInputs.region_id.onchange=async()=>{try{await loadLocation('city_id',locationInputs.region_id.value?'/api/locations/regions/'+locationInputs.region_id.value+'/cities':null,null);}catch(error){toast(error.message);}};
-    var planSel=document.createElement('select');const currentPlan=document.createElement('option');currentPlan.value=u.plan_id||'';currentPlan.textContent=u.plan||tr('Not assigned','غير محدد');planSel.append(currentPlan);planSel.disabled=true;body.append(labeled(tr('Plan','الخطة'),planSel));
+    var planSel=document.createElement('select');const currentPlan=document.createElement('option');currentPlan.value=u.admin_plan_id||'';currentPlan.textContent=u.admin_plan||tr('No administrative plan','لا توجد خطة ممنوحة');planSel.append(currentPlan);planSel.disabled=true;body.append(labeled(tr('Administrative plan','الخطة الممنوحة من الإدارة'),planSel));
     body.append(
       labeled(tr('Role', 'الدور'), roleSel),
       labeled(tr('Status', 'الحالة'), statusSel),
@@ -1918,13 +1918,13 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var patch={};if(statusSel.value!==u.status)patch.status=statusSel.value;if(days>0)patch.trial_days=days;
       for(const [key,input] of Object.entries(profileFields)){if(input.value!==String(u[key]||''))patch[key]=input.value;}
       for(const [key,input] of Object.entries(locationInputs)){if(!input.disabled&&String(u[key]||'')!==input.value)patch[key]=input.value?Number(input.value):null;}
-      if(!planSel.disabled&&String(u.plan_id||'')!==planSel.value)patch.plan_id=planSel.value?Number(planSel.value):null;
+      if(!planSel.disabled&&String(u.admin_plan_id||'')!==planSel.value)patch.plan_id=planSel.value?Number(planSel.value):null;
       if(!roleSel.disabled && roleSel.value!==u.role)patch.role=roleSel.value;
       try{if(await adminPatchUser(u.id,patch))modal.close();}catch(error){toast(error.message);}finally{save.disabled=false;}
     };
     openModal(tr('Edit user', 'تعديل المستخدم') + ' · ' + u.username, body, [save]);
     try{await loadLocation('country_id','/api/locations/countries',u.country_id);await loadLocation('region_id',u.country_id?'/api/locations/countries/'+u.country_id+'/regions':null,u.region_id);await loadLocation('city_id',u.region_id?'/api/locations/regions/'+u.region_id+'/cities':null,u.city_id);}catch(error){body.append(el('p','',tr('Location lookup unavailable; existing values are preserved.','تعذر تحميل المواقع؛ تُحفظ القيم الحالية.')));}
-    try{const plans=await api('/api/admin/plans');planSel.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');planSel.append(empty);for(const plan of plans){const option=document.createElement('option');option.value=plan.id;option.textContent=plan.name;planSel.append(option);}planSel.value=u.plan_id||'';planSel.disabled=false;}catch(error){body.append(el('p','',tr('Plan lookup unavailable; existing plan will be preserved.','تعذر تحميل الخطط؛ ستُحفظ الخطة الحالية.')));}
+    try{const plans=await api('/api/admin/plans');planSel.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');planSel.append(empty);for(const plan of plans.filter(plan=>plan.active)){const option=document.createElement('option');option.value=plan.id;option.textContent=plan.name;planSel.append(option);}planSel.value=u.admin_plan_id||'';planSel.disabled=u.role!=='customer'||u.status!=='active'||!Array.from(planSel.options).some(option=>option.value===String(u.admin_plan_id||''));}catch(error){body.append(el('p','',tr('Plan lookup unavailable; existing plan will be preserved.','تعذر تحميل الخطط؛ ستُحفظ الخطة الحالية.')));}
 
   }
 

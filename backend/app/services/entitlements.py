@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from math import ceil
 from fastapi import HTTPException
 from sqlalchemy import select
-from ..models import User, Subscription
+from ..models import PaymentOrder, Subscription, User
 
 CORE_TRIAL_DAYS = 30
 ADVANCED_TRIAL_DAYS = 0  # Disabled: the only trial is the initial 30 days
@@ -19,26 +19,38 @@ def active_admin_plan_id(user, now):
     return None
 
 
+def has_paid_order(db, user_id):
+    return bool(db.scalar(select(PaymentOrder.id).where(
+        PaymentOrder.user_id == user_id, PaymentOrder.status == "paid"
+    ).limit(1)))
+
+
+def customer_plan_access(user, subscription, paid_history, now):
+    if subscription and subscription.admin_suspended_at:
+        return None, None, False
+    paid = bool(paid_history and subscription and subscription.status == "active"
+                and subscription.plan_id and subscription.current_period_end
+                and aware(subscription.current_period_end) > now)
+    granted = active_admin_plan_id(user, now)
+    if granted:
+        return granted, "admin_plan", paid
+    if paid:
+        return subscription.plan_id, "subscription", paid
+    return None, None, paid
+
+
 def access_payload(db, user, *, now=None):
     now = now or datetime.now(timezone.utc)
     core_end = aware(user.trial_ends_at)
     row = db.scalar(select(Subscription).where(Subscription.user_id == user.id))
     suspended = bool(row and row.admin_suspended_at)
-    paid = bool(row and not suspended and row.status == "active" and row.plan_id and aware(row.current_period_end) and aware(row.current_period_end) > now)
-    grant = None if paid or suspended else active_admin_plan_id(user, now)
+    paid_history = has_paid_order(db, user.id)
+    plan_id, plan_source, paid = customer_plan_access(user, row, paid_history, now)
+    grant = plan_id if plan_source == "admin_plan" else None
     admin = user.role in {"admin", "owner"}
-    core = admin or paid or bool(grant or (core_end and core_end > now))
+    core = admin or bool(plan_id or (core_end and core_end > now))
     advanced = core
-    reason = "administration" if admin else "subscription" if paid else "admin_plan" if grant else "trial" if core else "subscription_required"
-    # First verified payment permanently supersedes the one-time 30-day trial.
-    # An expired paid subscription never reactivates the original trial.
-    # Paid history is authoritative even if a later checkout changes status.
-    # Subscription periods from an unverified plan selection are not proof of
-    # payment; the paid PaymentOrder record supplies that proof.
-    from ..models import PaymentOrder
-    paid_history = bool(db.scalar(select(PaymentOrder.id).where(
-        PaymentOrder.user_id == user.id,
-        PaymentOrder.status == "paid").limit(1)))
+    reason = "administration" if admin else plan_source or ("trial" if core else "subscription_required")
     if paid_history and not paid and not grant:
         core = admin
         advanced = admin
@@ -68,6 +80,7 @@ def access_payload(db, user, *, now=None):
         "paid_access": {"active": paid, "ends_at": aware(row.current_period_end) if paid else None,
                         "remaining_days": days(aware(row.current_period_end)) if paid else 0,
                         "plan_id": row.plan_id if paid else None},
+        "effective_plan_id": plan_id,
         "admin_plan": {"plan_id": grant, "ends_at": end if grant else None},
         "core_trial": {"started_at": user.trial_started_at, "ends_at": core_end, "remaining_days": 0 if paid_history else days(core_end), "active": bool(not suspended and not paid_history and core_end and core_end > now)},
         "advanced_trial": {"started_at": None, "ends_at": None,

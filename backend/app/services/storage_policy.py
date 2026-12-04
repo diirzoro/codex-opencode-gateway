@@ -6,7 +6,8 @@ No write to Native, GitHub, customers' repositories or payment state here.
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
-from ..models import PaymentOrder, Plan, Subscription, User
+from ..models import Plan, Subscription, User
+from .entitlements import customer_plan_access, has_paid_order
 
 MIB = 1024 * 1024
 TRIAL_MB = 50
@@ -23,21 +24,12 @@ def quota_mb(db, user_id):
 
 
 def verified_storage_plan(db, user_id):
-    row = db.scalar(select(Subscription).where(Subscription.user_id == user_id))
-    from .entitlements import active_admin_plan_id, aware
-
-    now = datetime.now(timezone.utc)
-    if row and row.admin_suspended_at:
-        return None
-    if (row and row.status == "active" and row.plan_id
-            and row.current_period_end and aware(row.current_period_end) > now):
-        approved = db.scalar(select(PaymentOrder.id).where(
-            PaymentOrder.user_id == user_id, PaymentOrder.status == "paid"
-        ).limit(1))
-        if approved:
-            return db.get(Plan, row.plan_id)
     user = db.get(User, user_id)
-    plan_id = active_admin_plan_id(user, now) if user else None
+    if user is None:
+        return None
+    row = db.scalar(select(Subscription).where(Subscription.user_id == user_id))
+    paid_history = has_paid_order(db, user_id) if row and row.status == "active" else False
+    plan_id, _, _ = customer_plan_access(user, row, paid_history, datetime.now(timezone.utc))
     return db.get(Plan, plan_id) if plan_id else None
 
 
