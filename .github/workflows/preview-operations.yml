@@ -19,6 +19,11 @@ on:
           - java_activate
           - java_verify
           - react_build_activate
+          - packages_prepare
+      workspace_id:
+        description: Workspace UUID for packages_prepare
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -38,6 +43,7 @@ jobs:
         shell: bash
         env:
           OPERATION: ${{ inputs.operation }}
+          WORKSPACE_ID: ${{ inputs.workspace_id }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
@@ -57,7 +63,7 @@ jobs:
             ssh-keyscan -p "$port" -H "$VPS_HOST" > "$HOME/.ssh/known_hosts"
           fi
           chmod 600 "$HOME/.ssh/known_hosts"
-          [[ "$OPERATION" == inspect || "$OPERATION" == prepare || "$OPERATION" == activate || "$OPERATION" == verify || "$OPERATION" == react_inspect || "$OPERATION" == audit || "$OPERATION" == audit_full || "$OPERATION" == react_activate || "$OPERATION" == java_activate || "$OPERATION" == java_verify || "$OPERATION" == react_build_activate ]]
+          [[ "$OPERATION" == inspect || "$OPERATION" == prepare || "$OPERATION" == activate || "$OPERATION" == verify || "$OPERATION" == react_inspect || "$OPERATION" == audit || "$OPERATION" == audit_full || "$OPERATION" == react_activate || "$OPERATION" == java_activate || "$OPERATION" == java_verify || "$OPERATION" == react_build_activate || "$OPERATION" == packages_prepare ]]
           ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'mkdir -p /home/tahir/preview-activation'
           mkdir -p preview-wheels
@@ -91,11 +97,18 @@ jobs:
             ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
               'chmod 644 /home/tahir/preview-activation/preview-java-runtime.tar.gz'
           fi
-          tar -czf /tmp/preview-activation.tgz scripts/preview-host-*.sh scripts/preview-react-inspect.py scripts/preview-runtime-audit.py dashboards.js deploy/apparmor-preview deploy/PreviewFetch.java backend/app/services/preview*.py preview-wheels preview-react-fixture
+          tar -czf /tmp/preview-activation.tgz scripts/preview-host-*.sh scripts/preview-react-inspect.py scripts/preview-runtime-audit.py dashboards.js deploy/apparmor-preview deploy/PreviewFetch.java backend/app/services/preview*.py backend/scripts/prepare_preview_packages.py preview-wheels preview-react-fixture
           scp -P "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             /tmp/preview-activation.tgz "$VPS_USER@$VPS_HOST:/home/tahir/preview-activation.tgz"
           ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'tar -xzf /home/tahir/preview-activation.tgz -C /home/tahir/preview-activation'
+          if [[ "$OPERATION" == packages_prepare ]]; then
+            [[ "$WORKSPACE_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
+            printf '%s\n' "$VPS_SUDO_PASSWORD" | ssh -T -p "$port" \
+              -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+              "sudo -S -p '' bash /home/tahir/preview-activation/scripts/preview-host-packages-prepare.sh $WORKSPACE_ID"
+            exit
+          fi
           script=preview-host-inspect.sh
           [[ "$OPERATION" != prepare ]] || script=preview-host-prepare.sh
           [[ "$OPERATION" != activate ]] || script=preview-host-activate.sh
