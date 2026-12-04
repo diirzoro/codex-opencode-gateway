@@ -381,11 +381,11 @@ def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_
 
 
 @router.post("/workspaces/{workspace_id}/preview/start")
-def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False):
+def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False):
     from ..services.preview_runner import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
     from ..services.preview_npm_cache import user_dependency_limits
-    return start(workspace, fresh=fresh, limits=user_dependency_limits(db, user))
+    return start(workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt)
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the

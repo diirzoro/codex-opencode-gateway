@@ -1934,7 +1934,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(url.protocol!=='https:'||url.hostname===gateway.hostname||url.username||url.password||!url.pathname.startsWith('/preview/'))throw new Error(tr('A separate secure Preview origin is required.','يلزم عنوان HTTPS مستقل للمعاينة.'));
     return url.href;
   }
-  async function startPreview({fresh=false,attachOnly=false}={}){
+  async function startPreview({fresh=false,attachOnly=false,prebuilt=false}={}){
     updatePreviewIdentity();
     if(!activeWorkspace?.id||!activeProject?.id){setPreviewState('blocked');return;}
     clearPreview();setPreviewState('loading');const revision=previewRevision,id=activeWorkspace.id;
@@ -1951,7 +1951,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         if(activeWorkspace?.id!==id||previewRevision!==revision)return;
       }
       let dynamicError=null;
-      if(state.mode!=='static'){
+      if(prebuilt||state.mode!=='static'){
         try {
           let launched;
           if(attachOnly){
@@ -1962,7 +1962,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             }
             launched={...state,url:state.state==='running'?'/api/workspaces/'+id+'/preview/live/':null};
           }else{
-            launched=await api('/api/workspaces/'+id+'/preview/start'+(fresh?'?fresh=true':''),{method:'POST'});
+            launched=await api('/api/workspaces/'+id+'/preview/start'+(prebuilt?'?prebuilt=true':fresh?'?fresh=true':''),{method:'POST'});
           }
           if(activeWorkspace?.id!==id||previewRevision!==revision){
             if(!attachOnly&&launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
@@ -2065,7 +2065,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     }).catch(()=>{});
   }
   async function refreshPreview(){
-    if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true});return;}
+    if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true,prebuilt:previewResourceMode==='prebuilt_static'});return;}
     if(!frame.hidden && frame.getAttribute('src')){
       const current=new URL(frame.getAttribute('src'),location.href);
       if(current.hostname===new URL(location.href).hostname){
@@ -2106,7 +2106,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   });
-  previewActions.append(btn('startWorkspacePreview','Start preview','ابدأ المعاينة',startPreview),btn('refreshWorkspacePreview','Refresh preview','حدّث المعاينة',refreshPreview),btn('stopWorkspacePreview','Stop preview','إيقاف المعاينة',stopPreview),fullPreview,newTabPreview);
+  previewActions.append(btn('startWorkspacePreview','Start preview','ابدأ المعاينة',startPreview),btn('startBuiltWorkspacePreview','Preview built version','عاين النسخة المبنية',()=>startPreview({prebuilt:true})),btn('refreshWorkspacePreview','Refresh preview','حدّث المعاينة',refreshPreview),btn('stopWorkspacePreview','Stop preview','إيقاف المعاينة',stopPreview),fullPreview,newTabPreview);
   let chatPreviewPending=false;
   window.renderWorkspaceMessageActions=(host,actions,context)=>{
     if(!Array.isArray(actions))return;
