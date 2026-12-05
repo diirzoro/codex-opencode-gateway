@@ -9,6 +9,8 @@ jobs:
   preview:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql+psycopg://fixture:fixture@127.0.0.1:5432/fixture
     steps:
       - uses: actions/checkout@v4
         with:
