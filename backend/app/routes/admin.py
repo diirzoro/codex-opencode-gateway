@@ -1653,3 +1653,25 @@ def save_github_configuration(data:GithubAppConfigurationIn,user:User=Depends(re
     from ..services import github_app_config
     github_app_config.save(db,user.id,settings,data.model_dump())
     return github_configuration(user,db)
+
+
+class PreviewRepositoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    repository: str | None = Field(default=None, max_length=141,
+                                   pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
+
+
+@router.get("/github-preview-repository")
+def github_preview_repository(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import github_app_config
+    return {"repository": (github_app_config.read(db) or {}).get("preview_repository")}
+
+
+@router.put("/github-preview-repository")
+def set_github_preview_repository(data: PreviewRepositoryIn, actor: User = Depends(require_admin),
+                                  db: Session = Depends(get_db)):
+    from ..services import github_app_config, github_preview_build
+    verified = (github_preview_build.verify_template_repository(db, data.repository)
+                if data.repository else None)
+    github_app_config.save_preview_repository(db, actor.id, settings, verified)
+    return {"repository": verified}

@@ -28,6 +28,7 @@ def build_target(db, user, project, *, sha, source_directory):
         raise HTTPException(403, "The workspace GitHub repository changed")
     if not github.verify_remote_commit(connection, project.repository, project.remote_branch, sha):
         raise HTTPException(409, "The workspace revision is not on its linked branch")
+    verify_workspace_workflow(db, connection, project)
     return connection
 
 
@@ -146,3 +147,40 @@ def download_artifact(connection, *, repository, artifact_id):
     except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(502, "Preview artifact download failed") from error
     return artifact_snapshot(data)
+
+
+def verify_template_repository(db, repository):
+    """Read the approved template using repository-scoped App credentials."""
+    from ..config import settings
+    from . import github_app_config
+
+    config = github_app_config.effective(settings, db)
+    jwt_token = github._jwt(config)
+    installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
+    token = github._api("POST", f"/app/installations/{int(installation['id'])}/access_tokens",
+                        jwt_token=jwt_token, json={
+                            "repositories": [repository.split("/", 1)[1]],
+                            "permissions": {"contents": "read"},
+                        })["token"]
+    info = github._api("GET", f"/repos/{repository}", token=token)
+    if not info.get("private"):
+        raise HTTPException(422, "The preview template repository must be private")
+    template = github._api("GET", f"/repos/{repository}/contents/templates/{WORKFLOW}", token=token)
+    sha = template.get("sha", "")
+    if template.get("type") != "file" or not re.fullmatch(r"[a-f0-9]{40,64}", sha):
+        raise HTTPException(422, "The preview workflow template could not be verified")
+    return {"full_name": info["full_name"], "template_sha": sha}
+
+
+def verify_workspace_workflow(db, connection, project):
+    from . import github_app_config
+
+    approved = (github_app_config.read(db) or {}).get("preview_repository")
+    if not approved:
+        raise HTTPException(503, "The preview template repository has not been configured")
+    workflow = github._api(
+        "GET", f"/repos/{project.repository}/contents/.github/workflows/{WORKFLOW}",
+        token=github.installation_token(connection), params={"ref": project.remote_branch},
+    )
+    if workflow.get("type") != "file" or workflow.get("sha") != approved.get("template_sha"):
+        raise HTTPException(422, "The repository does not contain the approved preview workflow")

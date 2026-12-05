@@ -118,7 +118,31 @@
     if(!items.length)box.append(node('p',tr('No saved methods','لا توجد وسائل محفوظة')));
     if(!platform){const receiving=section(body,tr('Platform receiving methods','وسائل الاستلام في المنصة'));for(const m of await api('/api/billing/available-methods'))row(receiving,m.label,Object.values(m.details).filter(Boolean).join(' · '))}
   }
-  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
+  async function previewRepositorySettings(body){
+    const box=section(body,tr('Preview workflow repository','مستودع إجراءات المعاينة'));
+    const name=node('input');
+    name.placeholder='owner/repository';
+    const label=node('label',tr('Private repository','المستودع الخاص'));
+    label.append(name);
+    const status=node('p');
+    const render=(repository)=>{name.value=repository?.full_name||'';status.textContent=repository
+      ?tr('Template verified during last save','تم التحقق من القالب عند آخر حفظ')
+      :tr('Repository not linked','المستودع غير مربوط');};
+    const save=button(tr('Verify and link','تحقق واربط'),async()=>{
+      if(!name.value.trim())return;
+      const result=await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:name.value.trim()})});
+      render(result.repository);
+    });
+    const unlink=button(tr('Unlink','إلغاء ربط المستودع'),async()=>{
+      const result=await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:null})});
+      render(result.repository);
+    });
+    box.append(label,save,unlink,status);
+    try{render((await api('/api/admin/github-preview-repository')).repository);}
+    catch(error){status.textContent=error.message;}
+  }
+
+  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
     box.append(node('p',tr('Connect your own GitHub account and choose its repositories. This authorizes repository access only; your Gateway sign-in stays unchanged.','اربط حساب GitHub الخاص بك واختر مستودعاته. هذا تفويض للمستودعات فقط؛ يبقى تسجيل دخولك إلى Gateway كما هو.')));
     const status=await api('/api/github/status');row(box,status.github_login||status.account_login||tr('Not connected','غير متصل'),status.configured?tr('GitHub App configured','تطبيق GitHub مهيأ'):tr('Administrator must configure the GitHub App','يجب على الإدارة إعداد تطبيق GitHub'));
     window.renderGithubConfirmation(box,status,()=>open('connections'));
