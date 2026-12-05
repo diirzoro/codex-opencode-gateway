@@ -55,7 +55,7 @@ class IsolatedRunner(Protocol):
     def logs(self, *, owner_id: str, project_id: str, workspace_id: str, limit: int) -> dict: ...
 
 
-def launch_options(workspace):
+def launch_options(workspace, *, prebuilt=False):
     """Expose only verified entry shapes, never guess an ASGI module or npm script."""
     from . import workspaces
     detected = preview.detect(workspace)
@@ -85,11 +85,19 @@ def launch_options(workspace):
     prebuilt_static=False
     import os
     build_static=framework in {'vite','react'} and os.environ.get('PREVIEW_REACT_BUILD_ENABLED')=='1'
-    if build_static:
-        profile=LaunchProfile('react_build',('node',))
-    elif framework in {'vite','react'} and workspaces.safe_path(workspace, f'{source_subdir}/dist/index.html' if source_subdir else 'dist/index.html').is_file():
-        profile=LaunchProfile('static',())
-        prebuilt_static=True
+    artifact_path = f'{source_subdir}/dist/index.html' if source_subdir else 'dist/index.html'
+    artifact_available = (
+        framework in {'vite', 'react'}
+        and workspaces.safe_path(workspace, artifact_path).is_file()
+    )
+    if prebuilt and not artifact_available:
+        raise HTTPException(422, 'No built React/Vite preview found at dist/index.html')
+    if artifact_available and (prebuilt or not build_static):
+        profile = LaunchProfile('static', ())
+        prebuilt_static = True
+        build_static = False
+    elif build_static:
+        profile = LaunchProfile('react_build', ('node',))
     return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
@@ -132,20 +140,20 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False, limits=None):
-    if not launch_options(workspace).get('build_static'):
-        return _start(workspace,fresh=fresh,limits=limits)
+def start(workspace, *, fresh=False, limits=None, prebuilt=False):
+    info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
+    if not info.get('build_static'):
+        return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,fresh=fresh,limits=limits)
+    try:return _start(workspace,info=info,fresh=fresh,limits=limits)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, fresh=False, limits=None):
+def _start(workspace, *, info, fresh=False, limits=None):
     import base64
     import tempfile
     from .preview_snapshot import export
     from .preview_worker_client import PreviewWorkerUnavailable
-    info = launch_options(workspace)
     framework = info["framework"]
     # Package-based frameworks require a preparation stage, and cannot be
     # declared running until dependencies and browser routing are available.
