@@ -141,7 +141,7 @@ def status(workspace):
 
 
 def start(workspace, *, fresh=False, limits=None, prebuilt=False):
-    info = launch_options(workspace, prebuilt=prebuilt)
+    info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
     if not info.get('build_static'):
         return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
