@@ -115,3 +115,34 @@ def artifact_snapshot(payload: bytes) -> bytes:
     if output.tell() > MAX_BYTES:
         raise HTTPException(413, "Preview snapshot exceeds the size limit")
     return output.getvalue()
+
+
+def download_artifact(connection, *, repository, artifact_id):
+    """Read the archive redirect without forwarding repository credentials."""
+    from urllib.parse import urlsplit
+    import httpx
+    from ..config import settings
+
+    headers = {"Authorization": f"Bearer {github.installation_token(connection)}"}
+    try:
+        with httpx.Client(timeout=20, follow_redirects=False) as client:
+            result = client.get(
+                f"{settings.github_api_base}/repos/{repository}/actions/artifacts/{int(artifact_id)}/zip",
+                headers=headers,
+            )
+            target = result.headers.get("location", "")
+            url = urlsplit(target)
+            if (result.status_code != 302 or url.scheme != "https" or url.username or url.password
+                    or url.port not in (None, 443)
+                    or not (url.hostname or "").endswith(".blob.core.windows.net")):
+                raise HTTPException(502, "Preview artifact download is unavailable")
+            data = bytearray()
+            with client.stream("GET", target) as response:
+                response.raise_for_status()
+                for chunk in response.iter_bytes(chunk_size=65536):
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        raise HTTPException(413, "Preview artifact exceeds the size limit")
+                    data.extend(chunk)
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(502, "Preview artifact download failed") from error
+    return artifact_snapshot(data)
