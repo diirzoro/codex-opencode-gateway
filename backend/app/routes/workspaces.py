@@ -381,11 +381,11 @@ def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_
 
 
 @router.post("/workspaces/{workspace_id}/preview/start")
-def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False):
+def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False,external_approved: bool=False):
     from ..services.github_preview_jobs import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
     from ..services.preview_npm_cache import user_dependency_limits
-    return start(db, user, workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt)
+    return start(db, user, workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt, external_approved=external_approved)
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the
@@ -443,6 +443,9 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             state = (github_preview_jobs.start(db, login.user, workspace, limits=limits)
                      if external else preview_runner.start(workspace, limits=limits))
         except HTTPException as error:
+            if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
+                return {"state": "blocked", "reason": "external_preview_consent_required",
+                        "frontend_only": frontend_only}
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
             return {"state": "blocked", "reason": reason, "frontend_only": frontend_only}
@@ -510,3 +513,14 @@ def storage(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session
     # Both GitHub and local projects return the exact same owner-wide totals.
     return manager.storage_payload(workspace,db)
 
+
+
+preview_snapshot_router = APIRouter(prefix="/api/preview-build-snapshots", tags=["preview"])
+
+
+@preview_snapshot_router.get("/{request_id}")
+def claim_preview_build_snapshot(request_id: uuid.UUID, request: Request):
+    from ..services.preview_snapshot_delivery import take
+    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") != "1":
+        raise HTTPException(404, "Preview snapshot is unavailable")
+    return take(request_id, request.headers.get("authorization", ""))

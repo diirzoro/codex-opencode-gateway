@@ -1962,7 +1962,27 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             }
             launched={...state,url:state.state==='running'?'/api/workspaces/'+id+'/preview/live/':null};
           }else{
-            launched=await api('/api/workspaces/'+id+'/preview/start'+(prebuilt?'?prebuilt=true':fresh?'?fresh=true':''),{method:'POST'});
+            const endpoint='/api/workspaces/'+id+'/preview/start';
+            const query=new URLSearchParams();
+            if(prebuilt)query.set('prebuilt','true');
+            if(fresh)query.set('fresh','true');
+            const launch=()=>api(endpoint+(query.size?'?'+query.toString():''),{method:'POST'});
+            try{launched=await launch();}
+            catch(error){
+              if(error.detail?.code!=='external_preview_consent_required')throw error;
+              const approved=await window.confirmAction(tr(
+                'This project exceeds the local build limit. Continue with GitHub Actions using the files required to build the preview? Your original project stays in Gateway.',
+                'هذا المشروع يتجاوز حد البناء المحلي. هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام ملفات البناء اللازمة؟ تبقى ملفات مشروعك الأصلية في Gateway.'
+              ),{confirmLabel:tr('Continue preview','متابعة المعاينة')});
+              if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+              if(!approved){
+                setPreviewState('blocked');
+                previewStatus.textContent=tr('Preview cancelled.','أُلغيت المعاينة.');
+                return;
+              }
+              query.set('external_approved','true');
+              launched=await launch();
+            }
           }
           if(activeWorkspace?.id!==id||previewRevision!==revision){
             if(!attachOnly&&launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
