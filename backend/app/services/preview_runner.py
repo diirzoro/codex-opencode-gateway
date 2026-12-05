@@ -207,6 +207,7 @@ def _start(workspace, *, info, fresh=False, limits=None):
             except PreviewPackagesNotCached as exc:
                 raise HTTPException(422, {
                     'code': 'preview_packages_not_cached',
+                    'package_count': getattr(exc, 'package_count', 0),
                     'message': str(exc),
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc

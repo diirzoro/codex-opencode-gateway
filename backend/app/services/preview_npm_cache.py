@@ -289,6 +289,9 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
                         record['mirror_name'] = name
                     result.append(record)
         return result
+    except PreviewPackagesNotCached as error:
+        error.package_count = len(packages)
+        raise
     finally:
         _prune_cache(root)
 

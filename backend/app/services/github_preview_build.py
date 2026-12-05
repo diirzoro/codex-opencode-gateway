@@ -190,6 +190,9 @@ ZIP_WORKFLOW = "gateway-zip-preview.yml"
 
 
 def zip_runner_credentials(db, *, write=False):
+    import os
+    from dataclasses import replace
+    from pathlib import Path
     from ..config import settings
     from . import github_app_config
 
@@ -197,7 +200,16 @@ def zip_runner_credentials(db, *, write=False):
     if not approved:
         raise HTTPException(503, "The preview build repository has not been configured")
     repository = approved["full_name"]
-    config = github_app_config.effective(settings, db)
+    app_id = os.getenv("GATEWAY_PREVIEW_APP_ID", "")
+    key_file = os.getenv("GATEWAY_PREVIEW_APP_KEY_FILE", "")
+    if not app_id.isdecimal() or not key_file:
+        raise HTTPException(503, "The dedicated preview build App is not configured")
+    try:
+        key = Path(key_file).read_text()
+    except OSError as error:
+        raise HTTPException(503, "The dedicated preview build App key is unavailable") from error
+    config = replace(settings, github_app_id=int(app_id), github_app_slug="gateway-private-preview-builds",
+                     github_private_key=key)
     jwt_token = github._jwt(config)
     installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
     permissions = {"actions": "write" if write else "read", "contents": "read"}

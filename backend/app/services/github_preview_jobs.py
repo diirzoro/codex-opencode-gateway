@@ -53,7 +53,10 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         try:
             return preview_runner.start(workspace, fresh=fresh, limits=limits)
         except HTTPException as error:
-            if error.status_code != 402:
+            detail = error.detail if isinstance(error.detail, dict) else {}
+            heavy_missing = (detail.get("code") == "preview_packages_not_cached"
+                             and detail.get("package_count", 0) >= 500)
+            if error.status_code != 402 and not heavy_missing:
                 raise
         info = preview_runner.launch_options(workspace)
         if not info.get("build_static") or info["framework"] not in {"vite", "react"}:
