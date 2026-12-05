@@ -32,7 +32,8 @@ def revision(workspace):
 
 
 def pending():
-    return {"state": "building", "mode": MODE, "url": None, "execution_enabled": False}
+    return {"state": "building", "mode": MODE, "url": None, "execution_enabled": False,
+            "browser_access_required": bool(os.environ.get("PREVIEW_PUBLIC_ORIGIN"))}
 
 
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False):
@@ -65,8 +66,13 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False):
                "source_directory": directory, "framework": info["framework"]}
         # Record first so concurrent requests do not repeat an uncertain dispatch.
         path.write_text(json.dumps(job))
-        build.dispatch(connection, repository=project.repository, branch=project.remote_branch,
-                       sha=sha, source_directory=directory, request_id=request_id)
+        try:
+            build.dispatch(connection, repository=project.repository, branch=project.remote_branch,
+                           sha=sha, source_directory=directory, request_id=request_id)
+        except HTTPException as error:
+            if error.status_code < 500:
+                path.unlink(missing_ok=True)
+            raise
         return pending()
 
 
@@ -79,7 +85,7 @@ def status(db, user, workspace):
         job = json.loads(path.read_text())
         if time.time() - job["created_at"] >= DEADLINE_SECONDS:
             path.unlink()
-            return {"state": "failed", "mode": MODE, "failure_code": "preview_build_timeout"}
+            return {"state": "failed", "mode": MODE, "failure_code": "preview_build_timeout", "launch": {}}
         project = workspaces.owned(db, Project, workspace.project_id, user.id)
         try:
             if revision(workspace) != job["sha"]:
