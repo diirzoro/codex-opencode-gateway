@@ -376,16 +376,16 @@ def workspace_preview_plan(workspace_id: uuid.UUID,user: User=Depends(require_us
 
 @router.get("/workspaces/{workspace_id}/preview/status")
 def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
-    from ..services.preview_runner import status
-    return status(manager.owned(db,Workspace,workspace_id,user.id))
+    from ..services.github_preview_jobs import status
+    return status(db, user, manager.owned(db,Workspace,workspace_id,user.id))
 
 
 @router.post("/workspaces/{workspace_id}/preview/start")
 def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False):
-    from ..services.preview_runner import start
+    from ..services.github_preview_jobs import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
     from ..services.preview_npm_cache import user_dependency_limits
-    return start(workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt)
+    return start(db, user, workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt)
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the
@@ -426,7 +426,11 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
 
-    state = preview_runner.status(workspace)
+    from ..services import github_preview_jobs
+    external = os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") == "1"
+    state = github_preview_jobs.status(db, login.user, workspace) if external else preview_runner.status(workspace)
+    if external and state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
+        return {"state": state["state"], "mode": state["mode"]}
     if state["mode"] == "static":
         return {"state": "static_available", "mode": "static"}
     frontend_only = state["launch"].get("source_subdir") == "frontend"
@@ -435,7 +439,9 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             return {"state": "blocked", "reason": "unsupported_preview_profile",
                     "frontend_only": frontend_only}
         try:
-            state = preview_runner.start(workspace, limits=user_dependency_limits(db, login.user))
+            limits = user_dependency_limits(db, login.user)
+            state = (github_preview_jobs.start(db, login.user, workspace, limits=limits)
+                     if external else preview_runner.start(workspace, limits=limits))
         except HTTPException as error:
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
@@ -453,7 +459,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
 
 @router.post("/workspaces/{workspace_id}/preview/stop")
 def workspace_preview_stop(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
-    from ..services.preview_runner import stop
+    from ..services.github_preview_jobs import stop
     return stop(manager.owned(db,Workspace,workspace_id,user.id))
 
 
