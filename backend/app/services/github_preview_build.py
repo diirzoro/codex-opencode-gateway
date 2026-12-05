@@ -1,10 +1,15 @@
 """GitHub build transport for an already authorized workspace repository."""
+import io
 import re
+import stat
+import tarfile
+import zipfile
 from uuid import UUID
 
 from fastapi import HTTPException
 
 from . import github
+from .preview_snapshot import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES, MAX_FILES, private
 
 WORKFLOW = "gateway-frontend-preview.yml"
 
@@ -68,3 +73,45 @@ def matching_artifact(connection, *, repository, run_id: int, request_id: UUID):
     if len(matches) != 1:
         raise HTTPException(502, "The build did not publish exactly one preview artifact")
     return matches[0]
+
+
+def artifact_snapshot(payload: bytes) -> bytes:
+    """Convert the Actions ZIP into the existing worker's bounded dist snapshot."""
+    if len(payload) > MAX_BYTES:
+        raise HTTPException(413, "Preview artifact exceeds the size limit")
+    output = io.BytesIO()
+    seen = set()
+    entries = 0
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as source, tarfile.open(fileobj=output, mode="w") as target:
+            for record in source.infolist():
+                entries += 1
+                name = record.orig_filename.rstrip("/")
+                parts = name.split("/")
+                mode = stat.S_IFMT(record.external_attr >> 16)
+                if (entries > MAX_ENTRIES or len(parts) > MAX_DEPTH or len(name) > 1024
+                        or "\\" in name or any(
+                            part in ("", ".", "..") or private(part) or any(ord(ch) < 32 for ch in part)
+                            for part in parts
+                        ) or name in seen or mode not in (0, stat.S_IFREG, stat.S_IFDIR)
+                        or (not record.is_dir() and mode == stat.S_IFDIR)):
+                    raise ValueError("Invalid preview artifact entry")
+                seen.add(name)
+                if record.is_dir():
+                    continue
+                total += record.file_size
+                if total > MAX_BYTES or len(seen) > MAX_FILES:
+                    raise HTTPException(413, "Expanded preview artifact exceeds the size limit")
+                asset = tarfile.TarInfo("dist/" + name)
+                asset.mode = 0o644
+                asset.size = record.file_size
+                with source.open(record) as stream:
+                    target.addfile(asset, stream)
+            if "index.html" not in seen or source.getinfo("index.html").is_dir():
+                raise ValueError("Preview artifact has no index.html")
+    except (KeyError, OSError, RuntimeError, ValueError, zipfile.BadZipFile, NotImplementedError) as error:
+        raise HTTPException(422, "Invalid compiled preview artifact") from error
+    if output.tell() > MAX_BYTES:
+        raise HTTPException(413, "Preview snapshot exceeds the size limit")
+    return output.getvalue()
