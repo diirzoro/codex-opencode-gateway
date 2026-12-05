@@ -1,0 +1,63 @@
+name: Gateway frontend preview
+run-name: Gateway preview ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      expected_sha:
+        required: true
+        type: string
+      source_directory:
+        required: true
+        type: choice
+        options: [root, frontend]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify requested source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build React/Vite preview
+        env:
+          SOURCE_DIRECTORY: ${{ inputs.source_directory }}
+        run: |
+          if [[ "$SOURCE_DIRECTORY" == frontend ]]; then
+            cd frontend
+          elif [[ "$SOURCE_DIRECTORY" != root ]]; then
+            exit 1
+          fi
+          if [[ -f package-lock.json ]]; then
+            npm ci --include=dev --no-audit --no-fund
+          elif [[ -f yarn.lock ]]; then
+            yarn install --frozen-lockfile --production=false
+          else
+            echo "A supported lockfile is required" >&2
+            exit 1
+          fi
+          ./node_modules/.bin/vite build --base=./
+          test -f dist/index.html
+          if find dist -type l -print -quit | grep -q .; then exit 1; fi
+          mv dist "$RUNNER_TEMP/gateway-preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-preview-${{ inputs.request_id }}
+          path: ${{ runner.temp }}/gateway-preview/
+          if-no-files-found: error
+          retention-days: 1

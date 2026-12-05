@@ -1971,15 +1971,16 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           if(launched.state==='building'){
             if(stopControl)stopControl.disabled=false;
             previewStatus.textContent=tr('Preparing your project preview…','جارٍ تجهيز معاينة مشروعك…');
-            const deadline=Date.now()+180000;
+            const externalBuild=launched.mode==='external_static';
+            const deadline=Date.now()+(externalBuild?600000:180000);
             while(Date.now()<deadline){
-              await new Promise(resolve=>setTimeout(resolve,1200));
+              await new Promise(resolve=>setTimeout(resolve,externalBuild?5000:1200));
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               const built=await api('/api/workspaces/'+id+'/preview/status');
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               if(built.state==='building')continue;
               if(built.state!=='running')throw new Error(tr('Preview build failed. Check the dependency lockfile and build script.','تعذر بناء المعاينة. تحقق من ملف قفل الاعتماديات وأمر البناء في المشروع.'));
-              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:'built_static',execution_enabled:false};break;
+              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:built.mode||'built_static',execution_enabled:false};break;
             }
             if(!launched.url){
               if(!attachOnly)try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
@@ -2065,6 +2066,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     }).catch(()=>{});
   }
   async function refreshPreview(){
+    if(previewResourceMode==='external_static'){await startPreview({fresh:true});return;}
     if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true,prebuilt:previewResourceMode==='prebuilt_static'});return;}
     if(!frame.hidden && frame.getAttribute('src')){
       const current=new URL(frame.getAttribute('src'),location.href);

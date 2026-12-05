@@ -225,6 +225,34 @@ def _start(workspace, *, info, fresh=False, limits=None):
         raise HTTPException(503, str(exc)) from exc
 
 
+def start_external_artifact(workspace, framework, snapshot):
+    """Serve compiled files using the existing read-only preview worker."""
+    import base64
+    from .preview_worker_client import PreviewWorkerUnavailable
+
+    try:
+        client = _worker()
+        job = {"job_id": _job_id(workspace)}
+        try:
+            existing = client.request("status", job)
+            if existing.get("state") in {"running", "building", "ready"}:
+                if client.request("stop", job).get("state") != "stopped":
+                    raise HTTPException(503, "Previous preview has not stopped")
+        except PreviewWorkerUnavailable as error:
+            if "unregistered_job" not in str(error):
+                raise
+        client.request("prepare", {**job, "framework": framework, "build_static": False,
+                                  "prebuilt_static": True, "packages": [],
+                                  "archive": base64.b64encode(snapshot).decode("ascii")})
+        result = client.request("start", job)
+        if result.get("state") != "running":
+            raise HTTPException(503, "Compiled preview could not be started")
+        return {**result, "mode": "external_static", "execution_enabled": False,
+                "url": "/api/workspaces/" + job["job_id"] + "/preview/live/"}
+    except PreviewWorkerUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+
+
 def stop(workspace):
     from .preview_worker_client import PreviewWorkerUnavailable
     try:
