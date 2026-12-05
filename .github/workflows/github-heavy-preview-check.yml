@@ -1,0 +1,56 @@
+name: Heavy preview integration check
+on:
+  push:
+    branches: [feat/github-heavy-preview]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      DATABASE_URL: postgresql+psycopg://fixture:fixture@127.0.0.1:5432/fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements.txt
+      - run: node --check --input-type=module < dashboards.js
+      - working-directory: backend
+        run: python -m pytest -q tests/test_preview_autobuild.py tests/test_preview_static_artifact.py
+      - name: Verify GitHub dispatch, polling, and receipt routing
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          from pathlib import Path
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          from fastapi import HTTPException
+          from app.services import github_preview_jobs as jobs
+
+          with tempfile.TemporaryDirectory() as tmp:
+              account = SimpleNamespace(id='fixture-user')
+              workspace = SimpleNamespace(id='fixture-workspace', project_id='fixture-project')
+              project = SimpleNamespace(source_type='github', repository='example/fixture', remote_branch='main')
+              target = 'a' * 40
+              with patch.dict(os.environ, {'GATEWAY_GITHUB_HEAVY_PREVIEW': '1'}), patch.object(jobs, 'settings', SimpleNamespace(runtime_root=Path(tmp))), patch.object(jobs.workspaces, 'owned', return_value=project), patch.object(jobs, 'revision', return_value=target), patch.object(jobs.preview_runner, 'start', side_effect=HTTPException(402, 'dependency cap')), patch.object(jobs.preview_runner, 'launch_options', return_value={'build_static': True, 'framework': 'vite', 'source_subdir': 'frontend'}), patch.object(jobs.build, 'build_target', return_value='fixture-token'), patch.object(jobs.build, 'dispatch') as dispatch, patch.object(jobs.build, 'matching_run', side_effect=[None, {'id': 12, 'status': 'completed', 'conclusion': 'success'}]), patch.object(jobs.build, 'matching_artifact', return_value={'id': 13}), patch.object(jobs.build, 'download_artifact', return_value=b'compiled'), patch.object(jobs.preview_runner, 'start_external_artifact', return_value={'state': 'running'}) as deliver:
+                  assert jobs.start(None, account, workspace)['state'] == 'building'
+                  assert jobs.start(None, account, workspace)['state'] == 'building'
+                  dispatch.assert_called_once()
+                  assert jobs.status(None, account, workspace)['state'] == 'building'
+                  assert jobs.status(None, account, workspace)['state'] == 'running'
+                  deliver.assert_called_once_with(workspace, 'vite', b'compiled')
+                  project.source_type = 'blank'
+                  try:
+                      jobs.start(None, account, workspace)
+                  except HTTPException as error:
+                      assert error.status_code == 402
+                  else:
+                      raise AssertionError('ZIP-only workspace must keep local limit')
+                  dispatch.assert_called_once()
+          PY
