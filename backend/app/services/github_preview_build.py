@@ -44,17 +44,17 @@ def dispatch(connection, *, repository, branch, sha, source_directory, request_i
     )
 
 
-def matching_run(connection, *, repository, sha, request_id: UUID):
+def matching_run(connection, *, repository, sha, request_id: UUID, token=None, workflow=WORKFLOW):
     """Look up only the run created for this request and revision."""
     data = github._api(
-        "GET", f"/repos/{repository}/actions/workflows/{WORKFLOW}/runs",
-        token=github.installation_token(connection),
-        params={"head_sha": sha, "event": "workflow_dispatch", "per_page": 100},
+        "GET", f"/repos/{repository}/actions/workflows/{workflow}/runs",
+        token=token or github.installation_token(connection),
+        params={**({"head_sha": sha} if sha else {}), "event": "workflow_dispatch", "per_page": 100},
     ) or {}
     name = f"Gateway preview {request_id.hex}"
     matches = [
         run for run in data.get("workflow_runs", [])
-        if run.get("display_title") == name and run.get("head_sha") == sha
+        if run.get("display_title") == name and (not sha or run.get("head_sha") == sha)
         and run.get("event") == "workflow_dispatch"
     ]
     if len(matches) > 1:
@@ -62,11 +62,11 @@ def matching_run(connection, *, repository, sha, request_id: UUID):
     return matches[0] if matches else None
 
 
-def matching_artifact(connection, *, repository, run_id: int, request_id: UUID):
+def matching_artifact(connection, *, repository, run_id: int, request_id: UUID, token=None):
     name = f"gateway-preview-{request_id.hex}"
     data = github._api(
         "GET", f"/repos/{repository}/actions/runs/{run_id}/artifacts",
-        token=github.installation_token(connection),
+        token=token or github.installation_token(connection),
         params={"name": name, "per_page": 10},
     ) or {}
     matches = [row for row in data.get("artifacts", [])
@@ -118,13 +118,13 @@ def artifact_snapshot(payload: bytes) -> bytes:
     return output.getvalue()
 
 
-def download_artifact(connection, *, repository, artifact_id):
+def download_artifact(connection, *, repository, artifact_id, token=None):
     """Read the archive redirect without forwarding repository credentials."""
     from urllib.parse import urlsplit
     import httpx
     from ..config import settings
 
-    headers = {"Authorization": f"Bearer {github.installation_token(connection)}"}
+    headers = {"Authorization": "Bearer " + (token or github.installation_token(connection))}
     try:
         with httpx.Client(timeout=20, follow_redirects=False) as client:
             result = client.get(
@@ -184,3 +184,35 @@ def verify_workspace_workflow(db, connection, project):
     )
     if workflow.get("type") != "file" or workflow.get("sha") != approved.get("template_sha"):
         raise HTTPException(422, "The repository does not contain the approved preview workflow")
+
+
+ZIP_WORKFLOW = "gateway-zip-preview.yml"
+
+
+def zip_runner_credentials(db, *, write=False):
+    from ..config import settings
+    from . import github_app_config
+
+    approved = (github_app_config.read(db) or {}).get("preview_repository")
+    if not approved:
+        raise HTTPException(503, "The preview build repository has not been configured")
+    repository = approved["full_name"]
+    config = github_app_config.effective(settings, db)
+    jwt_token = github._jwt(config)
+    installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
+    permissions = {"actions": "write" if write else "read", "contents": "read"}
+    token = github._api(
+        "POST", f"/app/installations/{int(installation['id'])}/access_tokens",
+        jwt_token=jwt_token, json={"repositories": [repository.split("/", 1)[1]], "permissions": permissions},
+    )["token"]
+    return repository, token
+
+
+def dispatch_zip(repository, token, *, request_id, snapshot_token, source_origin):
+    github._api(
+        "POST", f"/repos/{repository}/actions/workflows/{ZIP_WORKFLOW}/dispatches",
+        token=token, json={"ref": "main", "inputs": {
+            "request_id": request_id.hex, "snapshot_token": snapshot_token,
+            "source_origin": source_origin,
+        }},
+    )
