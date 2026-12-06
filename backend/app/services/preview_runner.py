@@ -225,7 +225,7 @@ def _start(workspace, *, info, fresh=False, limits=None):
         raise HTTPException(503, str(exc)) from exc
 
 
-def start_external_artifact(workspace, framework, snapshot):
+def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=None, fresh=False):
     """Serve compiled files using the existing read-only preview worker."""
     import base64
     from .preview_worker_client import PreviewWorkerUnavailable
@@ -233,14 +233,6 @@ def start_external_artifact(workspace, framework, snapshot):
     try:
         client = _worker()
         job = {"job_id": _job_id(workspace)}
-        try:
-            existing = client.request("status", job)
-            if existing.get("state") in {"running", "building", "ready"}:
-                if client.request("stop", job).get("state") != "stopped":
-                    raise HTTPException(503, "Previous preview has not stopped")
-        except PreviewWorkerUnavailable as error:
-            if "unregistered_job" not in str(error):
-                raise
         import os, io, tarfile
         sandbox = False
         if os.environ.get('PREVIEW_FULLSTACK_SANDBOX') == '1' and workspaces.safe_path(workspace,'backend/server.py').is_file() and workspaces.safe_path(workspace,'backend/requirements.txt').is_file():
@@ -259,6 +251,16 @@ def start_external_artifact(workspace, framework, snapshot):
             if combined.tell()>MAX_BYTES:raise HTTPException(413,'Combined sandbox snapshot exceeds 50 MiB')
             snapshot=combined.getvalue()
             sandbox=True
+        import hashlib
+        source_digest=hashlib.sha256(snapshot).hexdigest()
+        try:
+            existing=client.request("status",{**job,"user_activity":True})
+            if existing.get("state")=="running" and existing.get("source_digest")==source_digest and not fresh:
+                return {**existing,"reused":True,"url":"/api/workspaces/"+job["job_id"]+"/preview/live/"}
+            if existing.get("state") in {"running","building","ready"}:
+                if client.request("stop",job).get("state")!="stopped":raise HTTPException(503,"Previous preview has not stopped")
+        except PreviewWorkerUnavailable as error:
+            if "unregistered_job" not in str(error):raise
         client.request("prepare", {**job, "framework": framework, "build_static": False,
                                   "prebuilt_static": True, "packages": [], "sandbox":sandbox,
                                   "archive": base64.b64encode(snapshot).decode("ascii")})

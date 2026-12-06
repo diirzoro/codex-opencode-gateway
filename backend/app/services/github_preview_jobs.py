@@ -1,6 +1,8 @@
 """Coordinate repository-local builds for previews that exceed the local package budget."""
 from contextlib import contextmanager
 import fcntl
+import hashlib
+import tempfile
 import io
 import json
 import os
@@ -15,6 +17,67 @@ from . import github_app_config, github_preview_build as build, preview_runner, 
 
 MODE = "external_static"
 DEADLINE_SECONDS = 600
+CACHE_TTL = 72 * 3600
+CACHE_LIMIT = 512 * 1024 * 1024
+
+
+def frontend_snapshot(workspace, directory):
+    stream = io.BytesIO()
+    preview_snapshot.export(workspace, stream, source_subdir=directory)
+    return stream.getvalue()
+
+
+def cache_file(path, digest):
+    return path.with_name(path.stem + '-' + digest + '.artifact')
+
+
+def prune_cache(directory):
+    # Called under the global cache lock; only remove our own regular cache entries.
+    now = time.time()
+    entries = []
+    for entry in directory.glob('*.artifact'):
+        if entry.is_symlink() or not entry.is_file(): continue
+        try:
+            info = entry.stat()
+            if now-info.st_mtime >= CACHE_TTL: entry.unlink(missing_ok=True)
+            else: entries.append((info.st_mtime,info.st_size,entry))
+        except FileNotFoundError: pass
+    total = sum(size for _,size,_ in entries)
+    for _,size,entry in sorted(entries):
+        if total <= CACHE_LIMIT: break
+        entry.unlink(missing_ok=True)
+        total -= size
+
+
+@contextmanager
+def cache_lock(path):
+    with (path.parent / '.artifact-cache.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        prune_cache(path.parent)
+        yield
+
+
+def read_cache(path, digest):
+    with cache_lock(path):
+        entry = cache_file(path,digest)
+        if entry.is_symlink() or not entry.is_file(): return None
+        if entry.stat().st_size > preview_snapshot.MAX_BYTES: return None
+        data = entry.read_bytes()
+        os.utime(entry,None)
+        return data
+
+
+def store_cache(path,digest,data):
+    if len(data)>preview_snapshot.MAX_BYTES: return
+    with cache_lock(path):
+        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as stream:
+            try:
+                stream.write(data)
+                stream.flush()
+                os.replace(stream.name,cache_file(path,digest))
+            finally:
+                if os.path.exists(stream.name): os.unlink(stream.name)
+        prune_cache(path.parent)
 
 
 @contextmanager
@@ -67,6 +130,15 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                 return pending()
             preview_snapshot_delivery.revoke(UUID(job["request_id"]))
             path.unlink()
+        info = preview_runner.launch_options(workspace)
+        source_bytes = None
+        digest = None
+        if info.get('build_static') and info['framework'] in {'vite','react'}:
+            source_bytes = frontend_snapshot(workspace,info['source_subdir'])
+            digest = hashlib.sha256(source_bytes).hexdigest()
+            cached = read_cache(path,digest)
+            if cached is not None:
+                return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh)
         try:
             return preview_runner.start(workspace, fresh=fresh, limits=limits)
         except HTTPException as error:
@@ -82,12 +154,10 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         request_id = uuid4()
         job = {"request_id": request_id.hex, "created_at": time.time(),
                "source_directory": directory, "framework": info["framework"],
-               "uploaded": project.source_type != "github"}
+               "uploaded": project.source_type != "github", "frontend_digest": digest}
         if job["uploaded"]:
             repository, token = build.zip_runner_credentials(db, write=True)
-            with io.BytesIO() as snapshot:
-                preview_snapshot.export(workspace, snapshot, source_subdir=directory)
-                snapshot_token = preview_snapshot_delivery.create(request_id, snapshot.getvalue())
+            snapshot_token = preview_snapshot_delivery.create(request_id, source_bytes if source_bytes is not None else frontend_snapshot(workspace,directory))
             job["repository"] = repository
             dispatch = lambda: build.dispatch_zip(
                 repository, token, request_id=request_id, snapshot_token=snapshot_token,
@@ -153,12 +223,17 @@ def status(db, user, workspace):
                                                artifact_id=artifact["id"], token=token)
             if sha and revision(workspace) != sha:
                 raise HTTPException(409, "Workspace changed during preview build")
-            result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot)
+            digest = job.get("frontend_digest")
+            if digest and hashlib.sha256(frontend_snapshot(workspace,job["source_directory"])).hexdigest()!=digest:
+                raise HTTPException(409,"Frontend changed during build; start preview again")
+            if digest: store_cache(path,digest,snapshot)
+            path.unlink(missing_ok=True)
+            result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest)
         except HTTPException as error:
             if error.status_code < 500:
                 path.unlink(missing_ok=True)
             raise
-        path.unlink()
+        path.unlink(missing_ok=True)
         return result
 
 

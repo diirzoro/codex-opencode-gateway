@@ -344,12 +344,12 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             (root/STATIC_MARKER).write_text('sandbox-v1\n')
                             self.server.jobs[job_id]={'spec':spec,'container_id':None,'database_id':None,'state':'ready',
                                 'family':'python','sandbox':True,'artifact_root':preview_static_artifact.artifact_root(source),
-                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex}
+                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
                         elif profile.family=='static':
                             (root/STATIC_MARKER).write_text('prebuilt-static-v1\n')
                             self.server.jobs[job_id]={'spec':None,'container_id':None,'state':'ready',
                                 'family':'static','artifact_root':preview_static_artifact.artifact_root(source),
-                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex}
+                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
                         else:
                             if profile.family=='react_build':
                                 preview_npm_cache.stage(request.get('packages'),root/'packages')
@@ -486,6 +486,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         not hmac.compare_digest(expected,job['artifact_lease'] if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest())):
                         self.reply(409, {'error':'stale_preview_lease'})
                         return
+                    if job.get('sandbox'):
+                        job['activity_monotonic']=self.server.clock()
                     if job.get('sandbox') and request.get('path','/').startswith('/api/'):
                         result = self.server.provisioner.fetch(cid,job_id,'python',request['path'])
                     else:

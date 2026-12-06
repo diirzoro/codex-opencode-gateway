@@ -2050,6 +2050,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             hidePreviewBuilding();
             previewResourceMode=launched.mode||null;
             frame.src=browserURL;frame.hidden=false;setPreviewState('ready');
+            if(previewResourceMode==='sandbox'){
+              previewStatus.textContent=tr('Sandbox ready · Backend and test database started. External services and API writes are unavailable.','المعاينة التجريبية جاهزة · تم تشغيل Backend وقاعدة البيانات التجريبية. الخدمات الخارجية وطلبات الكتابة غير متاحة.');
+              return;
+            }
             if(state.launch?.source_subdir==='frontend'){
               previewStatus.textContent=tr('Frontend build complete. Backend, database and external integrations are not connected in this preview; some pages may remain blank or unavailable.','اكتمل بناء الواجهة الأمامية. خادم API وقاعدة البيانات والتكاملات الخارجية غير متصلة في هذه المعاينة؛ قد لا تظهر بعض الصفحات أو الوظائف.');
               return;
