@@ -2570,6 +2570,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const dialog = document.createElement('dialog');
     const title = textElement('h2', tr('Conversation visibility', 'الظهور في المحادثات'));
     dialog.setAttribute('aria-label', title.textContent);
+    dialog.classList.add('chat-model-controls-dialog');
     const picker = document.createElement('select');
     picker.setAttribute('aria-label', tr('Provider', 'المزوّد'));
     for (const provider of available) picker.add(new Option(provider.name, provider.id));
@@ -2588,12 +2589,12 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const setVisible = (key, visible) => visible ? hidden.delete(key) : hidden.add(key);
     function checkbox(label, key) {
       const row = document.createElement('label');
-      row.style.display = 'block';
+      row.className='chat-model-switch-row';
       const input = document.createElement('input');
-      input.type = 'checkbox';
+      input.type = 'checkbox';input.setAttribute('role','switch');input.className='chat-control-switch';
       input.checked = !hidden.has(key);
       input.onchange = () => setVisible(key, input.checked);
-      row.append(input, document.createTextNode(' ' + label));
+      row.append(textElement('span',label),input);
       return row;
     }
     const providerToggle = document.createElement('div');
@@ -2661,7 +2662,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   function setBudgetPreference(enabled){const id=currentUser?.id;if(!id)return;budgetPreferences.set(id,enabled);try{localStorage.setItem('og-budget-mode:'+id,enabled?'on':'off');}catch{}if(!enabled){budgetApproval=null;clearBudgetChoice();}renderBudgetToggle();}
   const budgetToggle=btn('budgetFeatureToggle','Budget control','التحكم بالميزانية',()=>{setBudgetPreference(budgetPreference()!==true);},'button ghost small');
   budgetToggle.type='button';budgetToggle.classList.add('budget-feature-toggle');
-  function renderBudgetToggle(){const enabled=budgetPreference()===true;budgetToggle.hidden=!currentUser?.id||!window.nativeSession?.active();budgetToggle.setAttribute('aria-pressed',String(enabled));budgetToggle.textContent=enabled?tr('Budget control: On','التحكم بالميزانية: مفعّل'):tr('Budget control: Off','التحكم بالميزانية: متوقف');budgetToggle.title=tr('Enable or disable task selection and budget estimates before sending','تشغيل أو إيقاف اختيار نوع المهمة وتقدير الميزانية قبل الإرسال');}
+  function renderBudgetToggle(){const enabled=budgetPreference()===true;budgetToggle.hidden=!currentUser?.id||!window.nativeSession?.active();budgetToggle.setAttribute('role','switch');budgetToggle.setAttribute('aria-checked',String(enabled));budgetToggle.setAttribute('aria-pressed',String(enabled));const track=textElement('span','','budget-switch-track');track.setAttribute('aria-hidden','true');const label=textElement('span',enabled?tr('Budget control: On','التحكم بالميزانية: مفعّل'):tr('Budget control: Off','التحكم بالميزانية: متوقف'));budgetToggle.replaceChildren(label,track);budgetToggle.title=tr('Enable or disable task selection and budget estimates before sending','تشغيل أو إيقاف اختيار نوع المهمة وتقدير الميزانية قبل الإرسال');}
   function offerBudgetPreference(){const owner=currentUser?.id,workspace=activeWorkspace?.id,session=activeSession?.id,draft=q('promptInput').value;if(document.getElementById('budgetFirstUse'))return;const dialog=document.createElement('dialog');dialog.id='budgetFirstUse';dialog.className='budget-first-use';const title=textElement('h2',tr('Enable budget control?','هل تريد تفعيل التحكم بالميزانية؟'));const note=textElement('p',tr('Choose analysis, implementation or ordinary chat before sending, with a cost estimate for budget stages. You can switch this off or on in the composer controls at any time.','اختر التحليل أو التنفيذ أو المحادثة العادية قبل الإرسال، مع تقدير التكلفة لمراحل الميزانية. يمكنك إيقاف الميزة أو تشغيلها في أدوات المحادثة في أي وقت.'));const buttons=textElement('div','','budget-dialog-footer');const finish=enabled=>{if(currentUser?.id!==owner||activeWorkspace?.id!==workspace||activeSession?.id!==session||q('promptInput').value!==draft){dialog.close();return;}setBudgetPreference(enabled);dialog.close();void q('promptForm').onsubmit({preventDefault(){}});};buttons.append(btn('budgetEnableFirst','Enable','تفعيل',()=>finish(true)),btn('budgetDisableFirst','Normal chat','متابعة بمحادثة عادية',()=>finish(false),'button ghost small'));dialog.append(title,note,buttons);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();}
   const budgetButtons=textElement('div','','composer-budget-actions');
   budgetButtons.style.display='flex';budgetButtons.style.flexWrap='wrap';budgetButtons.style.gap='6px';

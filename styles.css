@@ -2084,3 +2084,16 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 
 /* Keep the default Pi coding agent internal to the composer. */
 #workspacePage .composer-default-agent{display:none!important}
+
+/* Compact, accessible switches for model visibility and budget preference. */
+.chat-model-controls-dialog .chat-model-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 4px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.45;cursor:pointer}
+.chat-model-controls-dialog .chat-model-switch-row[hidden]{display:none!important}
+.chat-model-controls-dialog .chat-model-switch-row>span{min-width:0;overflow-wrap:anywhere}
+.chat-model-controls-dialog input.chat-control-switch,.budget-feature-toggle .budget-switch-track{appearance:none;-webkit-appearance:none;display:inline-block;position:relative;direction:ltr;flex:0 0 34px;width:34px;min-width:34px;height:19px;min-height:19px;border:0;border-radius:999px;background:#b91c1c;margin:0;padding:0;cursor:pointer;transition:background .15s}
+.chat-model-controls-dialog input.chat-control-switch::before,.budget-feature-toggle .budget-switch-track::before{content:"";position:absolute;left:3px;top:3px;width:13px;height:13px;border-radius:50%;background:white;transition:transform .15s}
+.chat-model-controls-dialog input.chat-control-switch:checked,.budget-feature-toggle[aria-checked=true] .budget-switch-track{background:#15803d}
+.chat-model-controls-dialog input.chat-control-switch:checked::before,.budget-feature-toggle[aria-checked=true] .budget-switch-track::before{transform:translateX(15px)}
+#workspacePage .budget-feature-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid #b91c1c;color:#b91c1c;background:color-mix(in srgb,#b91c1c 6%,var(--panel))}
+#workspacePage .budget-feature-toggle[aria-checked=true]{border-color:#15803d;color:#15803d;background:color-mix(in srgb,#15803d 6%,var(--panel))}
+.chat-model-controls-dialog input.chat-control-switch:focus-visible,#workspacePage .budget-feature-toggle:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.chat-model-controls-dialog input.chat-control-switch,.chat-model-controls-dialog input.chat-control-switch::before,.budget-feature-toggle .budget-switch-track,.budget-feature-toggle .budget-switch-track::before{transition:none}}
