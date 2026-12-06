@@ -2057,3 +2057,10 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .preview-build-heading{display:flex;align-items:center;gap:10px;font-size:15px}.preview-build-spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:#2563eb;border-radius:50%;flex:none;animation:gateway-build-spin .9s linear infinite}
 .preview-build-progress p{font-size:13px;line-height:1.8;margin:12px 0}.preview-build-progress small{display:block;font-size:12px;color:var(--muted);line-height:1.7;margin-top:12px}.preview-build-track{height:5px;overflow:hidden;border-radius:99px;background:var(--line)}.preview-build-track span{display:block;width:36%;height:100%;border-radius:99px;background:#2563eb;animation:gateway-build-track 1.8s ease-in-out infinite alternate}
 @keyframes gateway-build-spin{to{transform:rotate(360deg)}}@keyframes gateway-build-track{from{transform:translateX(0)}to{transform:translateX(175%)}}[dir=rtl] .preview-build-track span{animation-direction:alternate-reverse;transform-origin:right;position:relative;left:-64%}@media(prefers-reduced-motion:reduce){.preview-build-spinner,.preview-build-track span{animation:none}}
+
+/* Message controls must remain reachable on touch screens without hover. */
+@media (hover:none),(pointer:coarse),(max-width:768px){
+:root #workspacePage #agentFeed .feed-actions{opacity:1;pointer-events:auto;gap:6px}
+:root #workspacePage #agentFeed .feed-actions .icon-btn{width:40px;min-width:40px;height:40px}
+}
+:root #workspacePage #agentFeed .message-content{-webkit-user-select:text;user-select:text}

@@ -461,7 +461,9 @@
       const node=document.createElement("article");node.className="agent-response pi-native-stream";node.dir="auto";
       const avatar=document.createElement("span");avatar.className="message-avatar";avatar.textContent="Pi";
       const content=document.createElement("div");content.className="message-content";content.style.whiteSpace="pre-wrap";
-      node.append(avatar,content);view={node,content,text:"",frame:0};piLive.set(id,view);
+      const actions=document.createElement("div");actions.className="feed-actions";
+      const copy=feedAction("copy","");copy.onclick=async()=>{const value=visiblePiStreamText(view.text);try{await navigator.clipboard.writeText(value);toast(label("Copied","تم النسخ"));}catch{const area=document.createElement("textarea");area.value=value;document.body.append(area);area.select();let ok=false;try{ok=document.execCommand("copy");}finally{area.remove();}toast(ok?label("Copied","تم النسخ"):label("Could not copy","تعذر النسخ"));}};
+      actions.append(copy);node.append(avatar,content,actions);view={node,content,text:"",frame:0};piLive.set(id,view);
     }
     view.text=final?fragment:view.text+fragment;
     if(!view.node.isConnected)feed.append(view.node);
@@ -706,7 +708,7 @@
       needsSnapshot=opened||!histories.has(id);
       opened=true;dirty={messages:true,status:true,controls:true,todos:true};schedule();
     };
-    source.onerror=()=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent='Reconnecting to native Pi';};
+    source.onerror=()=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent=label('Pi reply stream disconnected; reconnecting…','انقطع بث رد Pi؛ جارٍ إعادة الاتصال…');};
     const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);close();};
   }
   function stop(){stream?.close();stream=null;streamId='';}
@@ -837,6 +839,17 @@
     const user=owner(),sendEpoch=epoch,sendGeneration=sendGenerations.get(id)||0,seenStatus=statusEvents.get(id)||0;
     if(!budget)select(id,{providerID,modelID,agent,variant});
     if(streamId!==id)await start();
+    const liveSource=stream;
+    if(!liveSource||streamId!==id)throw Error(label('Pi event stream unavailable. Request not sent.','اتصال الرد المباشر غير متاح. لم يُرسل الطلب.'));
+    if(liveSource.readyState!==EventSource.OPEN){
+      await new Promise((resolve,reject)=>{
+        let timer;const cleanup=()=>{clearTimeout(timer);liveSource.removeEventListener('open',opened);};
+        const opened=()=>{cleanup();resolve();};
+        timer=setTimeout(()=>{cleanup();reject(Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.')));},12000);
+        liveSource.addEventListener('open',opened,{once:true});if(liveSource.readyState===EventSource.OPEN)opened();
+      });
+    }
+    if(!current(id,user)||epoch!==sendEpoch||stream!==liveSource||(sendGenerations.get(id)||0)!==sendGeneration)throw Error(label('Conversation changed. Request not sent.','تغيّرت المحادثة. لم يُرسل الطلب.'));
     const bytes=new Uint8Array(14);crypto.getRandomValues(bytes);const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const messageID='msg_'+((BigInt(Date.now())*4096n)&0xffffffffffffn).toString(16).padStart(12,'0')+Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');
     const parts=[{type:'text',text},...files.map(f=>({
