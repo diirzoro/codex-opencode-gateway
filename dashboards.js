@@ -1868,10 +1868,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const paneResizer=document.createElement('div');paneResizer.className='pane-resizer';paneResizer.title=tr('Drag to resize','اسحب لتغيير الحجم');paneResizer.setAttribute('role','separator');paneResizer.setAttribute('aria-label',paneResizer.title);paneResizer.setAttribute('aria-orientation','vertical');paneResizer.tabIndex=0;
   let paneDragging=false,paneCustomized=false;
   const dashboardWidth=()=>Math.min(290,Math.max(210,innerWidth*.19));
-  const defaultPanelWidth=()=>drawer()?Math.round(dashboardWidth()):
-    Math.round(Math.min(360,Math.max(270,innerWidth*.23)));
+  const defaultPanelWidth=()=>drawer()?Math.round(Math.min(620,innerWidth*.85)):
+    Math.round(Math.min(720,Math.max(420,innerWidth*.38)));
   let panelWidth=defaultPanelWidth();
-  function panelBounds(){const width=shell.getBoundingClientRect().width||innerWidth,min=drawer()?Math.min(210,Math.max(180,width-120)):210,rail=dashboardWidth();return {min,max:Math.max(min,Math.min(width*.7,width-(drawer()?120:rail+380)))};}
+  function panelBounds(){const width=shell.getBoundingClientRect().width||innerWidth,min=drawer()?Math.min(210,Math.max(180,width-120)):210,rail=dashboardWidth();return {min,max:Math.max(min,Math.min(width*(drawer()?.85:.72),width-(drawer()?Math.min(120,width*.15):rail+340)))};}
   function setPanelWidth(value){const {min,max}=panelBounds();panelWidth=Math.round(Math.min(Math.max(min,value),Math.max(min,max)));shell.style.setProperty('--panel-w',panelWidth+'px');paneResizer.setAttribute('aria-valuenow',String(panelWidth));paneResizer.setAttribute('aria-valuemin',String(Math.round(min)));paneResizer.setAttribute('aria-valuemax',String(Math.round(Math.max(min,max))));shell.style.gridTemplateColumns='';}
   paneResizer.addEventListener('pointerdown',event=>{if(event.button!==0)return;paneDragging=true;paneResizer.setPointerCapture(event.pointerId);document.body.style.userSelect='none';event.preventDefault();});
   paneResizer.addEventListener('pointermove',event=>{if(!paneDragging)return;paneCustomized=true;const rect=shell.getBoundingClientRect();setPanelWidth(getComputedStyle(shell).direction==='rtl'?event.clientX-rect.left:rect.right-event.clientX);});
@@ -1927,7 +1927,32 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     for(let index=3;index<5;index++)buttons[index].disabled=state!=='ready';
     previewPanel.setAttribute('aria-busy',String(state==='loading'));
   }
-  function clearPreview(){previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
+  let pendingPreviewConsent=null;
+  function requestExternalPreviewConsent(){
+    if(pendingPreviewConsent)pendingPreviewConsent(false);
+    return new Promise(resolve=>{
+      const card=textElement('section','','preview-external-consent');
+      card.setAttribute('role','group');
+      card.setAttribute('aria-label',tr('Preview via GitHub','المعاينة عبر GitHub'));
+      const heading=textElement('h3','','preview-consent-heading');
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');
+      svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#icon-github');svg.append(use);
+      heading.append(svg,textElement('span',tr('Preview via GitHub','المعاينة عبر GitHub')));
+      const note=textElement('p',tr('Your project contains dependencies beyond the available local build capabilities.','يحتوي مشروعك على مكتبات تتجاوز إمكانيات البناء المحلي.'));
+      const question=textElement('p',tr('Do you agree to prepare the preview via GitHub Actions using a temporary copy of the required build files? Your original project files remain in Gateway.','هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام نسخة مؤقتة من ملفات البناء اللازمة؟ ستبقى ملفات مشروعك الأصلية محفوظة في Gateway.'));
+      const actions=textElement('div','','preview-consent-actions');
+      const proceed=textElement('button',tr('Continue preview','متابعة المعاينة'),'button preview-consent-continue');
+      const cancel=textElement('button',tr('Cancel','إلغاء'),'button ghost preview-consent-cancel');
+      proceed.type=cancel.type='button';
+      const finish=approved=>{if(pendingPreviewConsent!==finish)return;pendingPreviewConsent=null;card.remove();previewStatus.hidden=false;resolve(approved);};
+      pendingPreviewConsent=finish;
+      proceed.onclick=()=>finish(true);cancel.onclick=()=>finish(false);
+      card.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();finish(false);}});
+      actions.append(proceed,cancel);card.append(heading,note,question,actions);
+      previewStatus.hidden=true;previewCanvas.prepend(card);proceed.focus({preventScroll:true});
+    });
+  }
+  function clearPreview(){if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
   async function previewBrowserURL(id){
     const access=await api('/api/workspaces/'+id+'/preview/access',{method:'POST'});
     const url=new URL(access.url),gateway=new URL(location.href);
@@ -1970,10 +1995,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             try{launched=await launch();}
             catch(error){
               if(error.detail?.code!=='external_preview_consent_required')throw error;
-              const approved=await window.confirmAction(tr(
-                'This project cannot be built with the local dependency library. Continue with GitHub Actions using the files required to build the preview? Your original project stays in Gateway.',
-                'لا يمكن بناء هذا المشروع بالمكتبة المحلية المتاحة. هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام ملفات البناء اللازمة؟ تبقى ملفات مشروعك الأصلية في Gateway.'
-              ),{confirmLabel:tr('Continue preview','متابعة المعاينة')});
+              const approved=await requestExternalPreviewConsent();
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               if(!approved){
                 setPreviewState('blocked');

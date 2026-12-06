@@ -2038,3 +2038,16 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .preview-settings-notice:empty{display:none}
 .preview-settings-details>div{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 @media(max-width:600px){:root .preview-settings-card{padding:14px}.preview-settings-head{gap:8px}.preview-settings-head h2{font-size:15px!important}}
+
+/* Responsive GitHub preview consent, inside the current project pane. */
+:root #workspacePage .reference-workspace{--project-rail-width:clamp(420px,38vw,720px)}
+:root #workspacePage #sessionSidebar .preview-external-consent{width:calc(100% - 24px);max-width:760px;min-width:0;align-self:center;margin:16px 12px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:none;text-align:start;overflow-wrap:anywhere}
+:root #workspacePage #sessionSidebar .preview-consent-heading{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:0 0 14px;padding:0;font-size:17px;font-weight:650;line-height:1.5}
+:root #workspacePage #sessionSidebar .preview-consent-heading svg{width:21px;height:21px;flex:none}
+:root #workspacePage #sessionSidebar .preview-external-consent p{font-size:14px;line-height:1.8;margin:0 0 12px;color:var(--text);text-align:start}
+:root #workspacePage #sessionSidebar .preview-consent-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px}
+:root #workspacePage #sessionSidebar .preview-consent-actions .button{width:100%;min-width:0;min-height:46px;padding:10px 12px!important;border-radius:8px;font-size:14px;font-weight:550;white-space:normal;line-height:1.5}
+:root #workspacePage #sessionSidebar .preview-consent-continue{background:#2563eb;color:white;border:1px solid #2563eb}
+:root #workspacePage #sessionSidebar .preview-consent-continue:hover{background:#1d4ed8}
+:root #workspacePage #sessionSidebar .preview-consent-cancel{background:var(--panel);color:var(--text);border:1px solid var(--line)}
+@media(max-width:480px){:root #workspacePage #sessionSidebar .preview-external-consent{width:calc(100% - 12px);margin:10px 6px;padding:12px}:root #workspacePage #sessionSidebar .preview-consent-actions{gap:8px}}
