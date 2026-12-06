@@ -27,7 +27,9 @@ async def retention_maintenance():
     # old. This runs off-thread and never in a chat, prompt, or page request.
     async def refresh_pi_catalog():
         try:
-            return await asyncio.to_thread(management._ai_catalog_refresh_if_due)
+            directory_ready = await asyncio.to_thread(management._ai_refresh_provider_directory)
+            pi_ready = await asyncio.to_thread(management._ai_catalog_refresh_if_due)
+            return directory_ready and pi_ready
         except Exception:
             import logging
             logging.getLogger(__name__).warning("Pi AI catalog maintenance unavailable")
@@ -65,6 +67,8 @@ app = FastAPI(title="Pi Gateway API", version="0.1.0", lifespan=lifespan)
 app.include_router(auth.router); app.include_router(profile.router); app.include_router(locations.router); app.include_router(admin.router)
 app.include_router(native_sessions.router)
 app.include_router(workspaces.router)
+app.include_router(workspaces.agent_preview_router)
+app.include_router(workspaces.preview_snapshot_router)
 app.include_router(preview_public.router)
 # Pi Central owns AI execution, messages, tools, approvals and SSE.
 # Gateway only controls account-owned credentials and metadata.
@@ -99,12 +103,15 @@ async def browser_boundary(request: Request, call_next):
                             headers={"Cache-Control": "no-store"})
     # Gateway-owned provider/model/account operations reuse the existing
     # authenticated API URLs. No OpenCode engine or Python AI executor is used.
-    if preview_access.is_preview_host(request) and (
-        request.method not in {'GET','HEAD'} or not request.url.path.startswith('/preview/')):
+    preview_host = preview_access.is_preview_host(request)
+    preview_api = preview_host and re.fullmatch(r'/preview/[A-Za-z0-9_=-]+/api(?:/[^?#]*)?', request.url.path) is not None
+    preview_mutation = preview_api and request.method in {'POST','PUT','PATCH','DELETE','OPTIONS'}
+    if preview_host and (
+        (request.method not in {'GET','HEAD'} and not preview_mutation) or not request.url.path.startswith('/preview/')):
         return JSONResponse({'detail':'Not found'},status_code=404,
                             headers={'Cache-Control':'no-store','X-Frame-Options':'DENY'})
     origin = request.headers.get("origin")
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in _CROSS_SITE_EXEMPT:
+    if not preview_mutation and request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in _CROSS_SITE_EXEMPT:
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "Cross-site request denied"}, status_code=403)
         if origin and (urlsplit(origin).scheme, urlsplit(origin).netloc) != (request.url.scheme, request.url.netloc):
@@ -133,7 +140,7 @@ async def browser_boundary(request: Request, call_next):
         and response.headers.get("Content-Security-Policy") == "sandbox allow-scripts")
     public_preview = (preview_access.is_preview_host(request)
         and getattr(request.state,'public_preview_response',False) is True
-        and request.method in {'GET','HEAD'}
+        and (request.method in {'GET','HEAD'} or preview_mutation)
         and request.url.path.startswith('/preview/'))
     if public_preview:
         if 'X-Frame-Options' in response.headers:

@@ -378,8 +378,41 @@ window.renderGithubConfirmation=function(root,status,refresh){
   }
 
   async function loadAdminProjects() {
-    var list = await api('/api/admin/projects'); var body = document.getElementById('adminProjectsBody'); body.replaceChildren();
-    list.forEach(function (p) { var row = document.createElement('tr'); adminCells(row, [p.owner, p.name, p.source_type, p.repository || '—', p.workspaces, p.sessions, p.archived ? 'yes' : 'no', p.created_at ? new Date(p.created_at).toLocaleDateString('en-GB') : '—']); body.append(row); });
+    const accountId=currentUser?.id;
+    const body=document.getElementById('adminProjectsBody');
+    const status=document.getElementById('adminProjectCounts');
+    const canRender=()=>currentUser?.id===accountId&&['admin','owner'].includes(currentUser?.role);
+    body.replaceChildren();
+    status.textContent=tr('Loading customer projects…','جارٍ تحميل مشاريع العملاء…');
+    let data;
+    try{
+      data=await api('/api/admin/projects');
+    }catch{
+      if(canRender())status.textContent=tr('Could not load customer projects. Click Customer projects to retry.',
+        'تعذّر تحميل مشاريع العملاء. اضغط «مشاريع العملاء» للمحاولة مجددًا.');
+      return;
+    }
+    if(!canRender())return;
+    const projects=data.filter(project=>!project.archived);
+    const counts=projects.reduce((totals,project)=>{
+      totals.set(project.source_type,(totals.get(project.source_type)||0)+1);
+      return totals;
+    },new Map());
+    const labels={github:'GitHub',blank:tr('Local','محلي'),template:tr('Template','قالب')};
+    const usage=[...counts].sort((a,b)=>b[1]-a[1]).map(([type,count])=>
+      (labels[type]||type)+' '+count).join(' · ');
+    status.textContent=usage?
+      tr('Active projects by source','المشاريع غير المؤرشفة حسب المصدر')+' · '+usage:
+      data.length?tr('No active projects.','لا توجد مشاريع غير مؤرشفة.'):
+        tr('There are no customer projects yet.','لا توجد مشاريع عملاء حتى الآن.');
+    data.sort((a,b)=>Date.parse(b.last_activity_at||b.created_at)-Date.parse(a.last_activity_at||a.created_at));
+    for(const project of data){
+      const row=document.createElement('tr');
+      adminCells(row,[project.owner,project.name+(project.archived?' · '+tr('Archived','مؤرشف'):''),
+        labels[project.source_type]||project.source_type,project.workspaces,project.sessions,
+        project.last_activity_at?new Date(project.last_activity_at).toLocaleString(lang):'—']);
+      body.append(row);
+    }
   }
   async function loadAdminWorkspaces() {
     var list = await api('/api/admin/workspaces'); var body = document.getElementById('adminWorkspacesBody'); body.replaceChildren();
@@ -595,7 +628,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   var ADMIN_LOADERS = { overview: loadAdminOverview, projects: loadAdminProjects, workspaces: loadAdminWorkspaces, users: loadAdminUsersData, plans: gridPlans, billing: loadAdminBilling, reports: loadAdminReports, audit: async function () {}, health: loadAdminHealth, policy: loadAdminPolicy, github: loadAdminGithubAdmin, email: async function(){ if(window.gatewayLoadServiceCenter) await window.gatewayLoadServiceCenter(); }, trial: loadAdminTrial, settings: async function () {}, security: async function () {}, account: loadAdminAccount };
 
   function setAdminView(name) {
-    if (!['overview','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account'].includes(name)) name='overview';
+    if (!['overview','projects','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account'].includes(name)) name='overview';
     adminView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-admin-panel:'+currentUser.id,name);}catch{}
     document.querySelectorAll('#adminNav [data-admin-view]').forEach(function (b) { b.classList.toggle('active', b.dataset.adminView === name); });
@@ -940,7 +973,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
     try { var s = await api('/api/opencode/status'); panel.replaceChildren(textElement('p', 'Runtime mode: ' + s.runtime_mode + ' · healthy: ' + (s.healthy ? 'yes' : 'no')), textElement('p', 'Connect a provider inside a workspace so the key stays server-side.')); }
     catch (error) { panel.replaceChildren(textElement('p', error.message)); }
   }
-  var CLIENT_LOADERS = { dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, security: async function () {} };
+  var CLIENT_LOADERS = { support: async function () { window.renderClientSupport?.(); }, dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, security: async function () {} };
   function setClientView(name) {
     clientView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-client-panel:'+currentUser.id,name);}catch{}
@@ -976,7 +1009,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var planName = data.plan ? data.plan.name : tr('No plan assigned', 'لا توجد خطة');
       const end=data.access.ends_at;
       const days=data.access.remaining_days;
-      summary.append(billingCard(tr('Current plan','الخطة الحالية'),data.access.kind==='subscription'?planName:tr('Core trial','تجربة الأساس')));
+      summary.append(billingCard(tr('Current plan','الخطة الحالية'),data.access.kind==='admin_plan'?planName+' · '+tr('Granted by administration','منح من الإدارة'):data.access.kind==='subscription'?planName:tr('Core trial','تجربة الأساس')));
       summary.append(billingCard(tr('Days remaining','الأيام المتبقية'),days+' '+tr('days','يوم')));
       summary.append(billingCard(tr('Access status','حالة الوصول'),data.access.allowed?tr('Active','نشط'):tr('Expired — renew to continue','انتهت المدة — جدّد للمتابعة')));
       summary.append(billingCard(tr('Expiry','تاريخ الانتهاء'),fmtDate(end)));
@@ -1033,11 +1066,16 @@ window.renderGithubConfirmation=function(root,status,refresh){
       $('#loginPassword').value = '';
       try{if(remember)localStorage.setItem('og-login-identity',identity);else localStorage.removeItem('og-login-identity');}catch(error){}
       await routeHome();
-    } catch (error) { apiMessage('loginMessage', error.message, true); }
+    } catch (error) {
+      apiMessage('loginMessage', error.status===403 && error.message.startsWith('Confirm your email')
+        ? tr('Your account is awaiting activation. Use Resend verification or contact support.',
+             'حسابك بانتظار التفعيل. اختر «إعادة إرسال رسالة التفعيل» أو تواصل مع الدعم.')
+        : error.message, true);
+    }
     finally { button.disabled = false; }
   };
   // app.js owns registerForm.onsubmit: password signup must display the
-  // pending_verification OTP step and MUST NOT call /api/profile before proof.
+  // email verification step and MUST NOT call /api/profile before activation.
   // Do not override registration here; enhancement routing applies only to login.
 
   navigationReady.then(async function () {
@@ -1067,7 +1105,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   function emptyState(iconHref, title, desc, actionLabel, actionFn) { var box = textElement('div', '', 'empty-state'); var ic = textElement('div', '', 'es-icon'); ic.appendChild(navIcon(iconHref)); box.append(ic); box.append(textElement('h3', title)); if (desc) box.append(textElement('p', desc)); if (actionLabel && actionFn) { var b = textElement('button', actionLabel, 'button'); b.onclick = actionFn; box.append(b); } return box; }
   function listCard(iconHref, title, subtitle) { var card = textElement('div', '', 'list-card'); var ic = textElement('div', '', 'lc-icon'); ic.appendChild(navIcon(iconHref)); card.append(ic); var main = textElement('div', '', 'lc-main'); main.append(textElement('b', title)); if (subtitle) main.append(textElement('small', subtitle)); card.append(main); card.append(textElement('div', '', 'lc-actions')); return card; }
   function statusBadge(status) { var map = { ready: ['good', tr('Ready', 'جاهز')], creating: ['info', tr('Creating', 'جارٍ الإنشاء')], failed: ['danger', tr('Failed', 'فشل')], pushed: ['good', tr('Pushed', 'تم الدفع')], active: ['good', tr('Active', 'نشط')], suspended: ['danger', tr('Suspended', 'موقوف')], cancelled: ['danger', tr('Cancelled', 'ملغى')], pending_payment: ['info', tr('Pending payment', 'بانتظار الدفع')], trial: ['info', tr('Trial', 'تجريبي')], completed: ['good', tr('Completed', 'مكتمل')], idle: ['muted', tr('Idle', 'خامل')], submitted: ['info', tr('Running', 'قيد التشغيل')] }; var m = map[status]; return badge(m ? m[1] : status, m ? m[0] : 'muted'); }
-  function statusText(status) { var m = { ready: tr('Ready', 'جاهز'), creating: tr('Creating', 'جارٍ الإنشاء'), failed: tr('Failed', 'فشل'), pushed: tr('Pushed', 'تم الدفع'), active: tr('Active', 'نشط'), suspended: tr('Suspended', 'موقوف'), cancelled: tr('Cancelled', 'ملغى'), pending_payment: tr('Pending payment', 'بانتظار الدفع'), trial: tr('Trial', 'تجريبي'), completed: tr('Completed', 'مكتمل'), idle: tr('Idle', 'خامل'), submitted: tr('Running', 'قيد التشغيل'), expired: tr('Expired', 'منتهي'), archived: tr('Archived', 'مؤرشف'), identity_released: tr('Identity released', 'تم تحرير بيانات التسجيل') }; return m[status] || status; }
+  function statusText(status) { var m = { ready: tr('Ready', 'جاهز'), creating: tr('Creating', 'جارٍ الإنشاء'), failed: tr('Failed', 'فشل'), pushed: tr('Pushed', 'تم الدفع'), active: tr('Active', 'نشط'), pending_email: tr('Awaiting activation', 'بانتظار التفعيل'), suspended: tr('Suspended', 'موقوف'), cancelled: tr('Cancelled', 'ملغى'), pending_payment: tr('Pending payment', 'بانتظار الدفع'), trial: tr('Trial', 'تجريبي'), completed: tr('Completed', 'مكتمل'), idle: tr('Idle', 'خامل'), submitted: tr('Running', 'قيد التشغيل'), expired: tr('Expired', 'منتهي'), archived: tr('Archived', 'مؤرشف'), identity_released: tr('Identity released', 'تم تحرير بيانات التسجيل') }; return m[status] || status; }
   function projectSourceIcon(source) { return source === 'github' ? '#icon-github' : (source === 'template' ? '#icon-grid' : '#icon-folder'); }
 
   function injectNavIcons() {
@@ -1365,7 +1403,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
     } catch(error){if(currentUser?.id===user.id)information.replaceChildren(textElement('p',error.message));}
   }
 
-  CLIENT_LOADERS = { dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, billing: loadClientBilling, account: loadClientAccount, security: renderSecurityPanel };
+  CLIENT_LOADERS = { ...CLIENT_LOADERS, dashboard: loadClientDashboard, projects: loadClientDashboard, sessions: loadClientDashboard, github: loadClientGithub, ai: loadClientAi, billing: loadClientBilling, account: loadClientAccount, security: renderSecurityPanel };
   injectNavIcons();
 
   var editProfile = textElement('button', tr('Edit profile', 'تعديل الملف'), 'button ghost small'); editProfile.type = 'button';
@@ -1706,6 +1744,55 @@ window.renderGithubConfirmation=function(root,status,refresh){
     const modal=openModal(tr('Manage account · '+u.username,'إدارة الحساب · '+u.username),body,[archive,remove]);
   }
 
+  async function activatePendingCustomer(user) {
+    const confirmed = await window.confirmAction(tr(
+      'Activate ' + user.username + ' without confirming ownership of their email address?',
+      'تفعيل حساب ' + user.username + ' دون التحقق من ملكية البريد الإلكتروني؟'
+    ));
+    if (!confirmed) return;
+    try {
+      await api('/api/admin/users/' + user.id + '/activate-without-email', {method:'POST'});
+      apiMessage('adminUserMessage', tr('Account activated without email verification.', 'تم تفعيل الحساب دون التحقق من البريد.'));
+      await gridUsers();
+    } catch (error) { apiMessage('adminUserMessage', error.message, true); }
+  }
+
+  async function openCustomerPlanForm(user) {
+    try {
+      const plans = (await api('/api/admin/plans')).filter(plan => plan.active);
+      const empty = user ? tr('Remove administrative plan', 'إلغاء الخطة الممنوحة')
+                         : tr('Standard free trial', 'التجربة المجانية');
+      const planFields = [
+        {name:'plan_id', label:tr('Plan access', 'صلاحية الخطة'), value:String(user?.admin_plan_id || 'none'),
+         options:[{value:'none',label:empty}, ...plans.map(plan=>({value:String(plan.id),label:plan.name}))]},
+        {name:'plan_days', type:'number', min:1, max:3650,
+         label:tr('Days of access (blank uses the plan duration)', 'مدة الوصول بالأيام (فارغ لاستخدام مدة الخطة)')},
+      ];
+      const accountFields = [
+        {name:'username',label:tr('Username','اسم المستخدم'),minLength:6,maxLength:50,required:true},
+        {name:'email',label:tr('Email','البريد الإلكتروني'),type:'email',required:true},
+        {name:'password',label:tr('Initial password (number and symbol required)','كلمة المرور الأولى (تتضمن رقمًا ورمزًا)'),
+         type:'password',minLength:8,maxLength:128,required:true},
+        {name:'postal_code',label:tr('Dialing code','مفتاح الاتصال الدولي'),value:'+967',required:true},
+        {name:'phone',label:tr('Phone','الهاتف'),type:'tel',minLength:6,required:true},
+      ];
+      const fields = user ? planFields : [...accountFields,...planFields];
+      const title = user ? tr('Manage plan access','إدارة صلاحية الخطة')+' · '+user.username
+                         : tr('Create active customer','إنشاء حساب عميل نشط');
+      const result = await window.requestForm(title, fields, user ? tr('Save','حفظ') : tr('Create customer','إنشاء حساب عميل'));
+      if (!result) return;
+      result.plan_id = result.plan_id === 'none' ? null : Number(result.plan_id);
+      result.plan_days = result.plan_days ? Number(result.plan_days) : null;
+      await api(user ? '/api/admin/users/'+user.id+'/admin-plan' : '/api/admin/users', {
+        method:user?'PUT':'POST', body:JSON.stringify(result),
+      });
+      apiMessage('adminUserMessage',user ? tr('Plan access updated.','تم تحديث صلاحية الخطة.')
+                                         : tr('Customer created and activated.','تم إنشاء حساب العميل وتفعيله.'));
+      await gridUsers();
+    } catch (error) { apiMessage('adminUserMessage',error.message,true); }
+  }
+  document.getElementById('adminCreateCustomer').onclick = () => openCustomerPlanForm(null);
+
   async function gridUsers() {
     var list = await api('/api/admin/users');
     var body = document.getElementById('adminUsersBody');
@@ -1722,13 +1809,15 @@ window.renderGithubConfirmation=function(root,status,refresh){
         if (r === u.role) o.selected = true;
         select.append(o);
       });
-      select.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner';select.onchange = function () { adminPatchUser(u.id, { role: select.value }); };
+      select.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner'||u.status==='pending_email';select.onchange = function () { adminPatchUser(u.id, { role: select.value }); };
       roleTd.append(select);
       row.append(roleTd);
       row.append(el('td', '', statusText(u.status)));
       row.append(el('td', '', u.trial_remaining_days + ' ' + tr('days', 'يوم')));
       row.append(el('td', '', fmtDate(u.trial_ends_at)));
-      row.append(el('td', '', u.plan || tr('Not assigned', 'غير محدد')));
+      row.append(el('td', '', u.admin_plan
+        ? u.admin_plan+' · '+tr('Administrative grant','منح إداري')+' · '+fmtDate(u.admin_plan_ends_at)
+        : u.plan || tr('Not assigned', 'غير محدد')));
       row.append(el('td', '', u.last_login_at ? new Date(u.last_login_at).toLocaleString() : tr('Never', 'أبدًا')));
       row.append(el('td', '', fmtDate(u.created_at)));
       row.append(el('td', '', (u.projects_count || 0) + ' / ' + (u.workspaces_count || 0)));
@@ -1738,13 +1827,30 @@ window.renderGithubConfirmation=function(root,status,refresh){
     enhanceGrid(body, {
       actions: function (row) {
         var u = list[Number(row.dataset.rowId)];
-        return cellActions([
+        const actions = cellActions([
           ['icon-eye', tr('View details', 'عرض التفاصيل'), function () { openUserModal(u, false); }],
           ['icon-edit', tr('Edit user', 'تعديل المستخدم'), function () { openUserModal(u, true); }],
-          ['icon-close', u.status==='active'?tr('Suspend','تعليق'):tr('Activate','تفعيل'), function(){return adminPatchUser(u.id,{status:u.status==='active'?'suspended':'active'});},u.id===currentUser.id||u.role==='owner'||['archived','identity_released'].includes(u.status)||(currentUser.role!=='owner'&&u.role==='admin')],
+          ['icon-close', u.status==='active'?tr('Suspend','تعليق'):tr('Activate','تفعيل'), function(){return adminPatchUser(u.id,{status:u.status==='active'?'suspended':'active'});},u.id===currentUser.id||u.role==='owner'||u.status==='pending_email'||['archived','identity_released'].includes(u.status)||(currentUser.role!=='owner'&&u.role==='admin')],
           ['icon-plus',tr('Extend trial','تمديد التجربة'),async function(){var value=await window.requestInput(tr('Trial days','أيام التجربة'),'10');if(value===null)return;var days=Number(value);if(!Number.isInteger(days)||days<0||days>3650){toast(tr('Invalid days','عدد أيام غير صالح'));return;}await adminPatchUser(u.id,{trial_days:days});}],
           ['icon-trash',tr('Choose archive or permanent login-identity removal','اختيار الأرشفة أو حذف هوية الدخول نهائيًا'),function(){openAdminAccountRemoval(u);},u.id===currentUser.id||['admin','owner'].includes(u.role)||u.status==='identity_released'],
         ]);
+        if (u.status === 'pending_email' && u.role === 'customer') {
+          const activate = el('button', 'button small', tr('Activate without email verification', 'تفعيل دون تحقق البريد'));
+          activate.type = 'button';
+          activate.onclick = async () => {
+            activate.disabled = true;
+            try { await activatePendingCustomer(u); }
+            finally { activate.disabled = false; }
+          };
+          actions.prepend(activate);
+        }
+        if (u.status === 'active' && u.role === 'customer') {
+          const plan = el('button', 'button small', tr('Plan access', 'صلاحية الخطة'));
+          plan.type = 'button';
+          plan.onclick = () => openCustomerPlanForm(u);
+          actions.prepend(plan);
+        }
+        return actions;
       },
     });
   }
@@ -1771,9 +1877,11 @@ window.renderGithubConfirmation=function(root,status,refresh){
       if (r === u.role) o.selected = true;
       roleSel.append(o);
     });
-    roleSel.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner';
+    roleSel.disabled=currentUser.role!=='owner'||u.id===currentUser.id||u.role==='owner'||u.status==='pending_email';
     var statusSel = document.createElement('select');
-    ['active', 'suspended'].forEach(function (r) {
+    const pendingActivation = u.status === 'pending_email';
+    statusSel.disabled = pendingActivation;
+    (pendingActivation ? ['pending_email'] : ['active', 'suspended']).forEach(function (r) {
       var o = document.createElement('option'); o.value = r; o.textContent = statusText(r);
       if (r === u.status) o.selected = true;
       statusSel.append(o);
@@ -1795,7 +1903,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
     async function loadLocation(key,path,selected){const select=locationInputs[key];select.disabled=true;const entries=path?await api(path):[];select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');select.append(empty);for(const entry of entries){const option=document.createElement('option');option.value=entry.id;option.textContent=entry.name;select.append(option);}if(selected&&!entries.some(entry=>String(entry.id)===String(selected))){const current=document.createElement('option');current.value=selected;current.textContent=u[key.replace('_id','')]||String(selected);select.append(current);}select.value=selected||'';select.disabled=false;}
     locationInputs.country_id.onchange=async()=>{try{await loadLocation('region_id',locationInputs.country_id.value?'/api/locations/countries/'+locationInputs.country_id.value+'/regions':null,null);await loadLocation('city_id',null,null);}catch(error){toast(error.message);}};
     locationInputs.region_id.onchange=async()=>{try{await loadLocation('city_id',locationInputs.region_id.value?'/api/locations/regions/'+locationInputs.region_id.value+'/cities':null,null);}catch(error){toast(error.message);}};
-    var planSel=document.createElement('select');const currentPlan=document.createElement('option');currentPlan.value=u.plan_id||'';currentPlan.textContent=u.plan||tr('Not assigned','غير محدد');planSel.append(currentPlan);planSel.disabled=true;body.append(labeled(tr('Plan','الخطة'),planSel));
+    var planSel=document.createElement('select');const currentPlan=document.createElement('option');currentPlan.value=u.admin_plan_id||'';currentPlan.textContent=u.admin_plan||tr('No administrative plan','لا توجد خطة ممنوحة');planSel.append(currentPlan);planSel.disabled=true;body.append(labeled(tr('Administrative plan','الخطة الممنوحة من الإدارة'),planSel));
     body.append(
       labeled(tr('Role', 'الدور'), roleSel),
       labeled(tr('Status', 'الحالة'), statusSel),
@@ -1810,13 +1918,13 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var patch={};if(statusSel.value!==u.status)patch.status=statusSel.value;if(days>0)patch.trial_days=days;
       for(const [key,input] of Object.entries(profileFields)){if(input.value!==String(u[key]||''))patch[key]=input.value;}
       for(const [key,input] of Object.entries(locationInputs)){if(!input.disabled&&String(u[key]||'')!==input.value)patch[key]=input.value?Number(input.value):null;}
-      if(!planSel.disabled&&String(u.plan_id||'')!==planSel.value)patch.plan_id=planSel.value?Number(planSel.value):null;
-      if(currentUser.role==='owner' && roleSel.value!==u.role)patch.role=roleSel.value;
+      if(!planSel.disabled&&String(u.admin_plan_id||'')!==planSel.value)patch.plan_id=planSel.value?Number(planSel.value):null;
+      if(!roleSel.disabled && roleSel.value!==u.role)patch.role=roleSel.value;
       try{if(await adminPatchUser(u.id,patch))modal.close();}catch(error){toast(error.message);}finally{save.disabled=false;}
     };
     openModal(tr('Edit user', 'تعديل المستخدم') + ' · ' + u.username, body, [save]);
     try{await loadLocation('country_id','/api/locations/countries',u.country_id);await loadLocation('region_id',u.country_id?'/api/locations/countries/'+u.country_id+'/regions':null,u.region_id);await loadLocation('city_id',u.region_id?'/api/locations/regions/'+u.region_id+'/cities':null,u.city_id);}catch(error){body.append(el('p','',tr('Location lookup unavailable; existing values are preserved.','تعذر تحميل المواقع؛ تُحفظ القيم الحالية.')));}
-    try{const plans=await api('/api/admin/plans');planSel.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');planSel.append(empty);for(const plan of plans){const option=document.createElement('option');option.value=plan.id;option.textContent=plan.name;planSel.append(option);}planSel.value=u.plan_id||'';planSel.disabled=false;}catch(error){body.append(el('p','',tr('Plan lookup unavailable; existing plan will be preserved.','تعذر تحميل الخطط؛ ستُحفظ الخطة الحالية.')));}
+    try{const plans=await api('/api/admin/plans');planSel.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=tr('Not assigned','غير محدد');planSel.append(empty);for(const plan of plans.filter(plan=>plan.active)){const option=document.createElement('option');option.value=plan.id;option.textContent=plan.name;planSel.append(option);}planSel.value=u.admin_plan_id||'';planSel.disabled=u.role!=='customer'||u.status!=='active'||!Array.from(planSel.options).some(option=>option.value===String(u.admin_plan_id||''));}catch(error){body.append(el('p','',tr('Plan lookup unavailable; existing plan will be preserved.','تعذر تحميل الخطط؛ ستُحفظ الخطة الحالية.')));}
 
   }
 
@@ -1878,6 +1986,14 @@ window.renderGithubConfirmation=function(root,status,refresh){
     var priceIn = document.createElement('input'); priceIn.type = 'number'; priceIn.min = '0'; priceIn.value = String(plan.price_cents);
     var daysIn = document.createElement('input'); daysIn.type = 'number'; daysIn.min = '1'; daysIn.max = '3650'; daysIn.value = String(plan.duration_days);
     var storageIn = document.createElement('input'); storageIn.type = 'number'; storageIn.min = '1'; storageIn.max = '1048576'; storageIn.required = true; storageIn.value = String(plan.storage_mb);
+    const previewInputs=[['preview_max_packages','packages',640,tr('Preview packages','عدد حزم المعاينة')],
+      ['preview_max_mib','mib',40,tr('Preview packages size (MiB)','حجم حزم المعاينة (MiB)')]].map(([field,key,max,label])=>{
+      const input=document.createElement('input');
+      input.type='number';input.min='1';input.max=String(max);input.step='1';
+      input.value=plan[field]??'';
+      input.placeholder=tr('Automatic','تلقائي')+' · '+String(plan.preview_dependency_limits[key]);
+      return {field,input,label};
+    });
     var arDescription = document.createElement('textarea');
     arDescription.dir = 'rtl';
     arDescription.maxLength = 2000;
@@ -1898,13 +2014,14 @@ window.renderGithubConfirmation=function(root,status,refresh){
     body.append(labeled(tr('Name', 'الاسم'), nameIn), labeled(tr('Price (USD cents)', 'السعر (سنت)'), priceIn),
       labeled(tr('Duration days', 'المدة بالأيام'), daysIn),
       labeled(tr('Storage (MiB)', 'التخزين (MiB)'), storageIn),
+      ...previewInputs.map(({input,label})=>labeled(label,input)),
       labeled(tr('Arabic plan description', 'وصف الخطة بالعربية'), arDescription),
       labeled(tr('English plan description', 'وصف الخطة بالإنجليزية'), enDescription),
       labeled(tr('Status', 'الحالة'), activeSel));
     var save = el('button', 'button small', tr('Save', 'حفظ'));
     save.type = 'button';
     save.onclick = async function () {
-      if (!storageIn.reportValidity()) return;
+      if (!storageIn.reportValidity()||previewInputs.some(({input})=>!input.reportValidity())) return;
       save.disabled = true;
       try {
         await api('/api/admin/plans/' + plan.id, {
@@ -1912,6 +2029,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
           body: JSON.stringify({
             name: nameIn.value, price_cents: Number(priceIn.value),
             duration_days: Number(daysIn.value), storage_mb: Number(storageIn.value),
+            ...Object.fromEntries(previewInputs.map(({field,input})=>[field,input.value===''?null:Number(input.value)])),
             description_ar: arDescription.value, description_en: enDescription.value,
             active: activeSel.value === 'true',
           }),

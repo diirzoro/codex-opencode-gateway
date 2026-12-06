@@ -27,7 +27,7 @@ def plan(workspace):
     framework=detected['framework']
     web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php'}
     family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else None
-    package_manager = preview_package_manager.detect(workspaces.root_for(workspace)) if family == "node" else None
+    package_manager = preview_package_manager.detect(workspaces.safe_path(workspace, detected.get("source_subdir") or "")) if family == "node" else None
     return {**preview_scheduling.classify(detected), "package_preparation":package_manager, "mode":"static" if framework=='html' else "isolated_runner_required",
             "runtime_family":family,"web_candidate":web,
             "state":"static_available" if framework=='html' else "blocked",
@@ -55,12 +55,13 @@ class IsolatedRunner(Protocol):
     def logs(self, *, owner_id: str, project_id: str, workspace_id: str, limit: int) -> dict: ...
 
 
-def launch_options(workspace):
+def launch_options(workspace, *, prebuilt=False):
     """Expose only verified entry shapes, never guess an ASGI module or npm script."""
     from . import workspaces
     detected = preview.detect(workspace)
     framework = detected['framework']
-    profile = PROFILES.get(framework)
+    source_subdir = detected.get('source_subdir')
+    profile = None if source_subdir else PROFILES.get(framework)
     if framework == 'java' and not workspaces.safe_path(workspace, 'Main.java').is_file():
         # Maven/Gradle projects require their own dependency/build stage.
         profile = None
@@ -84,12 +85,20 @@ def launch_options(workspace):
     prebuilt_static=False
     import os
     build_static=framework in {'vite','react'} and os.environ.get('PREVIEW_REACT_BUILD_ENABLED')=='1'
-    if build_static:
-        profile=LaunchProfile('react_build',('node',))
-    elif framework in {'vite','react'} and workspaces.safe_path(workspace,'dist/index.html').is_file():
-        profile=LaunchProfile('static',())
-        prebuilt_static=True
-    return {'framework': framework, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
+    artifact_path = f'{source_subdir}/dist/index.html' if source_subdir else 'dist/index.html'
+    artifact_available = (
+        framework in {'vite', 'react'}
+        and workspaces.safe_path(workspace, artifact_path).is_file()
+    )
+    if prebuilt and not artifact_available:
+        raise HTTPException(422, 'No built React/Vite preview found at dist/index.html')
+    if artifact_available and (prebuilt or not build_static):
+        profile = LaunchProfile('static', ())
+        prebuilt_static = True
+        build_static = False
+    elif build_static:
+        profile = LaunchProfile('react_build', ('node',))
+    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
             'internal_port': profile.internal_port if profile else None,
@@ -131,20 +140,20 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False):
-    if not launch_options(workspace).get('build_static'):
-        return _start(workspace,fresh=fresh)
+def start(workspace, *, fresh=False, limits=None, prebuilt=False):
+    info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
+    if not info.get('build_static'):
+        return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,fresh=fresh)
+    try:return _start(workspace,info=info,fresh=fresh,limits=limits)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, fresh=False):
+def _start(workspace, *, info, fresh=False, limits=None):
     import base64
     import tempfile
     from .preview_snapshot import export
     from .preview_worker_client import PreviewWorkerUnavailable
-    info = launch_options(workspace)
     framework = info["framework"]
     # Package-based frameworks require a preparation stage, and cannot be
     # declared running until dependencies and browser routing are available.
@@ -177,7 +186,10 @@ def _start(workspace, *, fresh=False):
             if "unregistered_job" not in str(exc):
                 raise
         with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024) as spool:
-            export(workspace, spool)
+            if info.get('source_subdir'):
+                export(workspace, spool, source_subdir=info['source_subdir'])
+            else:
+                export(workspace, spool)
             spool.seek(0)
             snapshot=spool.read()
         if compare_static:
@@ -189,8 +201,14 @@ def _start(workspace, *, fresh=False):
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
         if info.get('build_static'):
-            from .preview_npm_cache import prepare,PackagePreparationError
-            try:packages=prepare(snapshot)
+            from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
+            try:packages=prepare(snapshot, storage_mb=50, limits=limits)
+            except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
+            except PreviewPackagesNotCached as exc:
+                raise HTTPException(422, {
+                    'code': 'preview_packages_not_cached',
+                    'message': str(exc),
+                }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
                 raise HTTPException(413,'Combined preview source and packages exceed 50 MiB')
@@ -207,6 +225,54 @@ def _start(workspace, *, fresh=False):
         raise HTTPException(503, str(exc)) from exc
 
 
+def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=None, fresh=False):
+    """Serve compiled files using the existing read-only preview worker."""
+    import base64
+    from .preview_worker_client import PreviewWorkerUnavailable
+
+    try:
+        client = _worker()
+        job = {"job_id": _job_id(workspace)}
+        import os, io, tarfile
+        sandbox = False
+        if os.environ.get('PREVIEW_FULLSTACK_SANDBOX') == '1' and workspaces.safe_path(workspace,'backend/server.py').is_file() and workspaces.safe_path(workspace,'backend/requirements.txt').is_file():
+            from .preview_snapshot import export, MAX_BYTES
+            backend = io.BytesIO()
+            export(workspace,backend,source_subdir='backend')
+            combined = io.BytesIO()
+            with tarfile.open(fileobj=combined,mode='w') as output:
+                for data,prefix in ((snapshot,''),(backend.getvalue(),'backend/')):
+                    with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as source:
+                        for member in source:
+                            if not member.isfile():raise ValueError('Invalid sandbox archive')
+                            content=source.extractfile(member)
+                            member.name=prefix+member.name
+                            output.addfile(member,content)
+            if combined.tell()>MAX_BYTES:raise HTTPException(413,'Combined sandbox snapshot exceeds 50 MiB')
+            snapshot=combined.getvalue()
+            sandbox=True
+        import hashlib
+        source_digest=hashlib.sha256(snapshot).hexdigest()
+        try:
+            existing=client.request("status",{**job,"user_activity":True})
+            if existing.get("state")=="running" and existing.get("source_digest")==source_digest and not fresh:
+                return {**existing,"reused":True,"url":"/api/workspaces/"+job["job_id"]+"/preview/live/"}
+            if existing.get("state") in {"running","building","ready"}:
+                if client.request("stop",job).get("state")!="stopped":raise HTTPException(503,"Previous preview has not stopped")
+        except PreviewWorkerUnavailable as error:
+            if "unregistered_job" not in str(error):raise
+        client.request("prepare", {**job, "framework": framework, "build_static": False,
+                                  "prebuilt_static": True, "packages": [], "sandbox":sandbox,
+                                  "archive": base64.b64encode(snapshot).decode("ascii")})
+        result = client.request("start", job)
+        if result.get("state") != "running":
+            raise HTTPException(503, "Compiled preview could not be started")
+        return {**result, "mode": "sandbox" if result.get("mode")=="sandbox" else "external_static", "execution_enabled": result.get("mode")=="sandbox",
+                "url": "/api/workspaces/" + job["job_id"] + "/preview/live/"}
+    except PreviewWorkerUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+
+
 def stop(workspace):
     from .preview_worker_client import PreviewWorkerUnavailable
     try:
@@ -216,7 +282,7 @@ def stop(workspace):
         raise HTTPException(503, str(exc)) from exc
 
 
-def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browser_lease: str | None = None):
+def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browser_lease: str | None = None, method='GET', request_body=b'', content_type='', authorization=''):
     """Proxy a bounded GET asset from the tenant-owned running preview."""
     import base64
     from fastapi import Response
@@ -227,6 +293,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
         payload = {"job_id": _job_id(workspace), "path": path}
         if browser_lease is not None:
             payload['browser_lease'] = browser_lease
+        if method!='GET' or request_body or authorization or content_type:
+            payload.update(method=method,request_body=base64.b64encode(request_body).decode('ascii'),content_type=content_type,authorization=authorization)
         result = _worker().request("fetch", payload)
         body = base64.b64decode(result["body"], validate=True)
         if len(body) > (2*1024*1024 if result.get('mode')=='prebuilt_static' else 262144):
@@ -243,7 +311,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
         if result.get('mode')=='prebuilt_static' and status_code<400:
             from .preview_static_artifact import rewrite_references
             prefix=relay_prefix or "/api/workspaces/"+_job_id(workspace)+"/preview/live/"
-            body=rewrite_references(body,media_type,prefix)
+            body=rewrite_references(body,media_type,prefix,sandbox=result.get('sandbox') is True)
         if media_type == "text/html" and status_code < 400:
             from html import escape
             import re
@@ -254,7 +322,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 raise HTTPException(502, "Invalid HTML encoding") from exc
             # A nested document must retain its own URL as the resolution base;
             # always using the project root breaks relative links/assets in it.
-            base = '<base href="' + escape(prefix + path.lstrip("/"), quote=True) + '">'
+            document_path = '' if result.get('entry_document') else path.lstrip('/')
+            base = '<base href="' + escape(prefix + document_path, quote=True) + '">'
             # Rewrite customer root-relative references before adding our base.
             # Otherwise the injected href is prefixed again and relative assets
             # and nested-page links resolve to a duplicated Gateway API path.
@@ -266,11 +335,15 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 return match.group(1)+prefix
             page = re.sub(r"""((?:src|href)\s*=\s*["'])/(?!/)""", rebase_attribute, page)
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
-            page = page[:head.end()] + base + page[head.end():] if head else base + page
+            bootstrap = ''
+            if result.get('sandbox') is True and relay_prefix and relay_prefix.startswith('/preview/'):
+                from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
+                bootstrap = sandbox_compatibility_bootstrap()+sandbox_browser_bootstrap()
+            page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')
-        return Response(content=body, status_code=status_code, media_type=media_type,
-                        headers={"Cache-Control": "no-store",
-                                 "Content-Security-Policy": "sandbox allow-scripts"})
+        headers={"Cache-Control":"no-store","Content-Security-Policy":"sandbox allow-scripts"}
+        if result.get('sandbox') is True:headers['X-Preview-Sandbox']='1'
+        return Response(content=body,status_code=status_code,media_type=media_type,headers=headers)
     except (PreviewWorkerUnavailable, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(503, "Preview application is not responding yet") from exc

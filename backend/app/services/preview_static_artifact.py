@@ -60,6 +60,8 @@ def fetch(root,path):
         try:body=_read(root,parts)
         except (FileNotFoundError,NotADirectoryError,IsADirectoryError):
             if extension:raise
+            if relative.startswith('api/') or relative=='api':
+                return {'status':503,'type':'application/json','body':base64.b64encode(b'{"detail":"No isolated API available"}').decode(),'mode':'prebuilt_static'}
             parts=['index.html'];body=_read(root,parts)
         kind=mimetypes.guess_type(parts[-1])[0] or 'application/octet-stream'
     except OverflowError:
@@ -69,9 +71,9 @@ def fetch(root,path):
     except OSError:
         status=404;body=b'Not found'
     return {'status':status,'type':kind,'body':base64.b64encode(body).decode(),
-            'mode':'prebuilt_static'}
+            'mode':'prebuilt_static','entry_document':parts==['index.html'] if status==200 else False}
 
-def rewrite_references(body,media_type,prefix):
+def rewrite_references(body,media_type,prefix,*,sandbox=False):
     """Rebase built root asset URLs under the existing short-lived ticket path."""
     if not re.fullmatch(r'/(?:preview/[A-Za-z0-9_=-]+|api/workspaces/[0-9a-f-]{36}/preview/live)/',prefix):
         raise ValueError('Invalid preview relay prefix')
@@ -86,8 +88,25 @@ def rewrite_references(body,media_type,prefix):
         return 'url('+prefix+match.group(1)+')' if css else match.group(1)+prefix+match.group(2)+match.group(1)
     asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
     text=re.sub(r'(["\'])/('+asset+r')\1',rebase,text)
+    if sandbox and media_type in {'application/javascript','text/javascript'}:
+        text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?(?:\?[A-Za-z0-9_?=&%./-]*)?)\1',rebase,text)
     if media_type=='text/css':
         text=re.sub(r'url\(\s*/('+asset+r')\s*\)',lambda m:rebase(m,css=True),text)
     result=text.encode('utf-8')
     if len(result)>MAX_ASSET_BYTES:raise ValueError('Preview response exceeds asset limit')
     return result
+
+
+# Fixed browser simulation, inserted only into sandbox documents. No network I/O.
+SANDBOX_BROWSER_MOCK = "(()=>{\"use strict\";\nconst base=new URL(document.baseURI);\nconst prefix=base.pathname.match(/^\\/preview\\/[A-Za-z0-9_=-]+\\//)?.[0];\nif(!prefix)return;\nconst original=window.fetch.bind(window);\nconst models={object:\"list\",data:[{id:\"preview-demo\",object:\"model\",owned_by:\"sandbox\"}]};\nfunction mock(method,url){\n if(![\"https:\",\"http:\"].includes(url.protocol))return null;\n const host=url.hostname, path=url.pathname;\n if(![\"api.openai.com\",\"api.deepseek.com\"].includes(host))return null;\n if(method===\"GET\"&&[\"/v1/models\",\"/models\"].includes(path))return models;\n if(method===\"POST\"&&[\"/v1/chat/completions\",\"/chat/completions\"].includes(path))return {id:\"preview-demo\",object:\"chat.completion\",created:0,model:\"preview-demo\",choices:[{index:0,message:{role:\"assistant\",content:\"[Sandbox simulation] This is a demo response. No external service was contacted.\"},finish_reason:\"stop\"}],usage:{prompt_tokens:0,completion_tokens:0,total_tokens:0}};\n return null;\n}\nfunction classify(input,method){\n const raw=typeof input===\"string\"?input:input instanceof URL?input.href:input.url;\n const url=new URL(raw,base);\n if(url.origin===base.origin&&(url.pathname===\"/api\"||url.pathname.startsWith(\"/api/\")))return {local:base.origin+prefix+url.pathname.slice(1)+url.search};\n if(url.origin===base.origin&&url.pathname.startsWith(prefix))return {local:url.href};\n return {value:mock(method,url)};\n}\nfunction reply(value){return new Response(JSON.stringify(value===null?{error:{code:\"preview_integration_unavailable\",message:\"External integration is not configured for simulation.\"}}:value),{status:value===null?503:200,headers:{\"Content-Type\":\"application/json\",\"X-Preview-Mock\":\"1\"}})}\nwindow.fetch=function(input,init){\n const method=String(init?.method||(input instanceof Request?input.method:\"GET\")).toUpperCase();\n let target;try{target=classify(input,method)}catch(e){return Promise.reject(e)}\n if(target.local){return original(input instanceof Request?new Request(target.local,input):target.local,{...init,credentials:\"omit\"});}\n return Promise.resolve(reply(target.value));\n};\nwindow.addEventListener(\"error\",e=>{if(e instanceof ErrorEvent)console.warn(\"[Preview] Application JavaScript error\");});\n})();"
+
+def sandbox_browser_bootstrap():
+    return '<script>'+SANDBOX_BROWSER_MOCK+'</script>'
+
+
+SANDBOX_COMPATIBILITY = "(()=>{\"use strict\";\nfunction memoryStorage(){const data=new Map();return {get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(String(k))??null,setItem:(k,v)=>{k=String(k);v=String(v);if(k.length>1024||v.length>65536||(!data.has(k)&&data.size>=128))throw new DOMException(\"Preview storage limit\",\"QuotaExceededError\");data.set(k,v)},removeItem:k=>data.delete(String(k)),clear:()=>data.clear()};}\nfor(const name of [\"localStorage\",\"sessionStorage\"]){try{window[name].getItem(\"__preview_probe__\")}catch{try{Object.defineProperty(window,name,{configurable:true,value:memoryStorage()})}catch{}}}\ntry{if(\"serviceWorker\" in navigator){const sw=navigator.serviceWorker; if(sw)Object.defineProperty(sw,\"register\",{configurable:true,value:()=>Promise.reject(new DOMException(\"Service workers disabled in isolated preview\",\"NotSupportedError\"))});}}catch{}\nlet issue=false;\nfunction diagnostic(message){if(issue)return;issue=true;const show=()=>{const root=document.getElementById(\"root\")||document.getElementById(\"app\");if(root&&root.childElementCount>0)return;const panel=document.createElement(\"div\");panel.setAttribute(\"role\",\"alert\");panel.style.cssText=\"position:fixed;inset:12px auto auto 12px;max-width:calc(100% - 24px);z-index:2147483647;background:#20242c;color:white;padding:14px;border:1px solid #717985;border-radius:8px;font:14px system-ui\";panel.textContent=message;document.body.append(panel);};if(document.body)show();else document.addEventListener(\"DOMContentLoaded\",show,{once:true});}\nwindow.addEventListener(\"error\",e=>{if(e.target instanceof HTMLScriptElement||e instanceof ErrorEvent)diagnostic(\"Preview: application script failed to load or execute. Check the application console.\");},true);\nwindow.addEventListener(\"unhandledrejection\",()=>diagnostic(\"Preview: application initialization failed. Check the application console.\"));\nsetTimeout(()=>{const root=document.getElementById(\"root\")||document.getElementById(\"app\");if(root&&!root.childElementCount&&!root.textContent.trim())diagnostic(\"Preview: application has not rendered. Check API and JavaScript initialization.\");},15000);\n})();"
+
+def sandbox_compatibility_bootstrap():
+    return '<script>'+SANDBOX_COMPATIBILITY+'</script><script>'+SANDBOX_XHR+'</script>'
+
+SANDBOX_XHR = "(()=>{const base=new URL(document.baseURI),prefix=base.pathname.match(/^\\/preview\\/[A-Za-z0-9_=-]+\\//)?.[0];if(!prefix)return;const open=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url,...args){const target=new URL(String(url),base);if(target.origin===base.origin&&(target.pathname===\"/api\"||target.pathname.startsWith(\"/api/\")))url=base.origin+prefix+target.pathname.slice(1)+target.search;return open.call(this,method,url,...args)};})();"

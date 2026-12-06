@@ -40,6 +40,7 @@ def save(db,actor_id,base,data):
     identity_changed=(current.github_app_id,current.github_client_id)!=(data['app_id'],data['client_id'])
     if identity_changed and db.scalar(select(GithubConnection.id).limit(1)) is not None:
         raise HTTPException(409,'Existing customer connections must be preserved; changing GitHub App identity requires an operator migration')
+    prior = read(db) or {}
     values={'github_app_id':data['app_id'],'github_app_slug':data['app_slug'],'github_client_id':data['client_id']}
     for source,target in [('client_secret','github_client_secret'),('private_key','github_private_key'),('webhook_secret','github_webhook_secret')]:
         value=data.get(source)
@@ -54,6 +55,47 @@ def save(db,actor_id,base,data):
         if not isinstance(key,RSAPrivateKey) or key.key_size<2048:raise ValueError()
     except Exception:
         raise HTTPException(422,'A valid unencrypted RSA private key of at least 2048 bits is required') from None
+    if not identity_changed and 'preview_repository' in prior:
+        values['preview_repository'] = prior['preview_repository']
+    if 'preview_app' in prior:
+        values['preview_app'] = prior['preview_app']
+        if 'preview_repository' in prior:
+            values['preview_repository'] = prior['preview_repository']
+    for field in ('preview_repositories', 'preview_active'):
+        if field in prior:
+            values[field] = prior[field]
     token=credentials.encrypt(json.dumps(values))
     db.execute(text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP'),{'data':token,'actor':actor_id.hex if db.bind.dialect.name=='sqlite' else actor_id})
+    db.commit()
+
+
+def preview_records(values):
+    """Normalize the old single configuration without touching customer settings."""
+    records = values.get("preview_repositories")
+    if isinstance(records, dict):
+        return dict(records), values.get("preview_active")
+    repository = values.get("preview_repository")
+    if not repository:
+        return {}, None
+    name = repository["full_name"].lower()
+    return {name: {"repository": repository, "app": values.get("preview_app")}}, name
+
+
+def save_preview_records(db, actor_id, base, records, active):
+    if not schema_ready(db) or not credentials.available():
+        raise HTTPException(503, "Encrypted GitHub settings are unavailable")
+    # The caller locks before reading or checking a replacement.
+    previous = read(db)
+    values = dict(previous) if previous is not None else {key: getattr(base, key) for key in FIELDS}
+    values["preview_repositories"] = records
+    values["preview_active"] = active
+    selected = records.get(active) or {}
+    values["preview_repository"] = selected.get("repository")
+    values["preview_app"] = selected.get("app")
+    db.execute(
+        text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) '
+             'ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,'
+             'updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP'),
+        {"data": credentials.encrypt(json.dumps(values)), "actor": actor_id.hex if db.bind.dialect.name == "sqlite" else actor_id},
+    )
     db.commit()

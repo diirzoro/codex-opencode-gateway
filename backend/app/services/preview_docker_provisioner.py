@@ -50,7 +50,7 @@ class DockerProvisioner:
             raise PreviewProvisioningError(MESSAGES[code], code=code, operation=args[0]) from exc
         return (completed.stdout + ((completed.stderr or '') if include_stderr else '')).strip()
 
-    def launch_smoke(self, job_id: str, spec: ContainerSpec) -> str:
+    def launch_smoke(self, job_id: str, spec: ContainerSpec, *, database_id=None) -> str:
         """Run a pinned, network-disconnected smoke container.
 
         Not available to the Gateway; provisioner must verify authorization,
@@ -66,6 +66,15 @@ class DockerProvisioner:
         except UnsafeContainerSpec as exc:
             raise PreviewProvisioningError(MESSAGES['invalid_container_spec'],
                 code='invalid_container_spec', operation='run') from exc
+        if database_id is not None:
+            if not spec.sandbox or spec.database != "mongo":
+                raise PreviewProvisioningError("Invalid database attachment")
+            self._require_owned(database_id, job_id)
+            if self._call(("inspect", "--format", "{{.HostConfig.NetworkMode}}", database_id)) != "none":
+                raise PreviewProvisioningError("Database network is not isolated")
+            base = base[:3] + ("container:" + database_id,) + base[4:]
+        elif spec.database == "mongo":
+            raise PreviewProvisioningError("Isolated database required")
         # docker run --detach returns a container id and does not publish ports.
         args = ("run", "--detach", "--pull", "never", "--name", f"preview-{job_id}",
                 "--label", "opencode.preview.managed=true",
@@ -76,6 +85,24 @@ class DockerProvisioner:
         if CONTAINER_ID.fullmatch(container_id) is None:
             raise PreviewProvisioningError("Docker returned an invalid container identifier")
         return container_id
+
+    def launch_database(self, job_id, image):
+        """Only an operator-pinned Mongo image, no client options or mounts."""
+        if JOB_ID.fullmatch(job_id) is None or re.fullmatch(r"sha256:[0-9a-f]{64}", image or "") is None:
+            raise PreviewProvisioningError("Pinned database image required")
+        cid = self._call(("run", "--detach", "--pull", "never", "--name", "preview-db-"+job_id,
+            "--label", "opencode.preview.managed=true", "--label", "opencode.preview.job="+job_id,
+            "--network", "none", "--memory", "512m", "--memory-swap", "512m", "--cpus", "0.25",
+            "--pids-limit", "128", "--security-opt", "no-new-privileges",
+            "--tmpfs", "/data/db:rw,nosuid,nodev,size=256m", "--tmpfs", "/data/configdb:rw,nosuid,nodev,size=32m",
+            image, "--bind_ip", "127.0.0.1", "--wiredTigerCacheSizeGB", "0.25"), timeout=30)
+        self._require_owned(cid, job_id)
+        return cid
+
+    def database_ready(self, cid, job_id):
+        self._require_owned(cid, job_id)
+        self._call(("exec", cid, "mongosh", "--quiet", "--eval", "if (!db.adminCommand({ping:1}).ok) quit(1)"), timeout=8)
+        return True
 
     def fetch(self, container_id: str, job_id: str, family: str, path: str) -> dict:
         """Fetch a bounded HTTP resource from inside a network-none container.
@@ -103,7 +130,7 @@ class DockerProvisioner:
         ) if family == "node" else (
             "import sys,urllib.request,urllib.error,base64,json;"
             "u='http://127.0.0.1:8080'+sys.argv[1];"
-            "r=urllib.request.urlopen(u,timeout=5);"
+            "exec(\"try:\\n r=urllib.request.build_opener(type(\'NoRedirect\', (urllib.request.HTTPRedirectHandler,), {\'redirect_request\': lambda *a, **k: None})()).open(u,timeout=5)\\nexcept urllib.error.HTTPError as e:\\n r=e\");"
             "b=r.read(262145);"
             "assert len(b)<=262144;"
             "print(json.dumps({'status':r.status,'type':r.headers.get('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))"
@@ -126,6 +153,49 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
+    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization=''):
+        """Fixed loopback relay. No cookies, host headers, arbitrary destinations or redirects."""
+        import base64,json
+        from urllib.parse import urlsplit,unquote
+        self._require_owned(container_id,job_id)
+        parsed=urlsplit(path)
+        decoded=unquote(parsed.path)
+        if (len(path)>2048 or parsed.scheme or parsed.netloc or parsed.fragment
+            or not (decoded=='/api' or decoded.startswith('/api/'))
+            or any(x in {'.','..'} for x in decoded.split('/')) or '\\' in decoded or '%' in decoded
+            or any(ord(c)<32 or ord(c)==127 for c in decoded)
+            or method not in {'GET','HEAD','POST','PUT','PATCH','DELETE'}
+            or content_type not in {'','application/json','application/x-www-form-urlencoded','text/plain'}
+            or not isinstance(authorization,str) or len(authorization)>4096
+            or any(ord(c)<32 or ord(c)>126 for c in authorization)):
+            raise PreviewProvisioningError('Invalid sandbox API request')
+        if not isinstance(encoded,str) or len(encoded)>88000:
+            raise PreviewProvisioningError('Sandbox request exceeds limit')
+        body=base64.b64decode(encoded,validate=True)
+        if len(body)>65536:raise PreviewProvisioningError('Sandbox request exceeds limit')
+        # Pass request through stdin rather than command-line args / Docker event logs.
+        script = """import sys,json,base64,http.client
+p=json.load(sys.stdin)
+h={}
+if p['type']:h['Content-Type']=p['type']
+if p['auth']:h['Authorization']=p['auth']
+c=http.client.HTTPConnection('127.0.0.1',8080,timeout=5)
+c.request(p['method'],p['path'],body=base64.b64decode(p['body']),headers=h)
+r=c.getresponse()
+b=r.read(262145)
+assert len(b)<=262144
+print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))
+"""
+        payload=json.dumps({'path':path,'method':method,'body':encoded,'type':content_type,'auth':authorization})
+        try:
+            proc=self.run((self.docker_binary,'exec','-i',container_id,'python','-c',script),
+                input=payload,capture_output=True,text=True,check=True,timeout=12)
+            result=json.loads(proc.stdout)
+            if not isinstance(result,dict) or not 200<=result.get('status',0)<=599:raise ValueError()
+            return result
+        except (subprocess.SubprocessError,OSError,ValueError,TypeError) as exc:
+            raise PreviewProvisioningError('Sandbox API unavailable') from exc
+
     def status(self, container_id: str, job_id: str) -> str:
         """Inspect a matching sandbox, without ever running an application."""
         self._require_owned(container_id, job_id)
@@ -140,11 +210,12 @@ class DockerProvisioner:
             "process.stdout.write(require('fs').existsSync('/build/complete')?'ready':'building')"),timeout=10)=='ready'
 
     def export_build(self,container_id,job_id):
-        """Stream a bounded tar from the sandbox; never buffer arbitrary cp output."""
+        """Stream a bounded tar from the build tmpfs through the running sandbox."""
         import os,select,time
         from .preview_react_build import MAX_ARTIFACT
         self._require_owned(container_id,job_id)
-        process=subprocess.Popen((self.docker_binary,'cp',container_id+':/build/project/dist/.','-'),
+        process=subprocess.Popen((self.docker_binary,'exec',container_id,'/bin/tar',
+                                  '-C','/build/project/dist','-cf','-','.'),
                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         result=bytearray();deadline=time.monotonic()+20
         try:
@@ -200,7 +271,7 @@ class DockerProvisioner:
             raise PreviewProvisioningError('Ambiguous sandbox identity')
         self._require_owned(container_id, job_id)
         self._call(("stop", "--time", "2", container_id), timeout=15)
-        self._call(("rm", container_id), timeout=15)
+        self._call(("rm", "-v", container_id), timeout=15)
 
     def logs(self, container_id: str, job_id: str) -> str:
         """Bound logs and verify job identity before reading."""

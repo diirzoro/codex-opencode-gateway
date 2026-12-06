@@ -1,7 +1,7 @@
 """Fetch public, integrity-locked npm archives; never execute or unpack them.
 
-This runs only on an explicit Preview request, outside the network-disconnected
-execution worker. No customer source or credentials are sent to a registry.
+Preview builds only read verified local archives. Designated host operations can
+explicitly populate the cache outside the network-disconnected execution worker.
 """
 import base64
 import hashlib
@@ -20,13 +20,30 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 MAX_PACKAGE = 8 * 1024 * 1024
-MAX_TOTAL = 20 * 1024 * 1024
-MAX_PACKAGES = 250
+MAX_TOTAL = 40 * 1024 * 1024
+MAX_PACKAGES = 640
+PREVIEW_PLAN_LIMITS = ((250, MAX_PACKAGES, 40), (150, 550, 32), (100, 400, 25), (0, 300, 20))
 MAX_CACHE = 128 * 1024 * 1024
+MAX_CACHE_FILES = 768
+FETCH_WORKERS = 8
+FETCH_SECONDS = 45
 INTEGRITY = re.compile(r'^sha512-([A-Za-z0-9+/]{86}==)$')
 
 class PackagePreparationError(ValueError):
     pass
+
+class PreviewPackagesNotCached(PackagePreparationError):
+    pass
+
+
+class PlanDependencyLimit(PackagePreparationError):
+    def __init__(self, message, *, metric, limit, required=None):
+        super().__init__(message)
+        self.detail = {
+            "code": "preview_dependency_limit", "metric": metric,
+            "limit": limit, "required": required, "message": message,
+        }
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -83,9 +100,79 @@ def lock_from_snapshot(snapshot):
     except (KeyError,ValueError,tarfile.TarError,UnicodeError) as exc:
         raise PackagePreparationError('A valid package-lock.json is required for automatic preview builds') from exc
 
+MIRROR_NAME = re.compile(r'@?[A-Za-z0-9_.+-]{1,220}\.tgz')
+
+
+# Yarn Classic records native optional packages for all platforms but does
+# not record their os/cpu constraints. Filter only known platform-qualified
+# binary families for the Linux x64 Alpine worker.
+YARN_LINUX_LIBC = "musl"
+YARN_NATIVE_PACKAGE = re.compile(
+    r'(?:@rolldown/binding-|@rollup/rollup-|@esbuild/|@swc/core-|lightningcss-|@oxlint/binding-|@tailwindcss/oxide-|@typescript/typescript-)'
+    r'(aix|android|darwin|freebsd|linux|netbsd|openbsd|openharmony|sunos|win32)-'
+    r'(arm|arm64|ia32|loong64|mips64el|ppc64|riscv64|s390x|x64)(?:-|$)'
+)
+
+
+def _yarn_packages(snapshot):
+    """Collect only Yarn Classic registry tarballs with locked SHA-512 hashes."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:') as archive:
+            member = archive.getmember('yarn.lock')
+            if not member.isfile() or member.size > 2 * 1024 * 1024:
+                raise PackagePreparationError('Invalid Yarn lockfile')
+            with archive.extractfile(member) as stream:
+                lock = stream.read().decode('utf-8')
+    except (KeyError, tarfile.TarError, UnicodeError) as exc:
+        raise PackagePreparationError('A valid npm or Yarn Classic lockfile is required') from exc
+    if '# yarn lockfile v1' not in lock.splitlines()[:5]:
+        raise PackagePreparationError('Automatic Yarn builds require a Yarn Classic lockfile')
+
+    packages = {}
+    for entry in re.split(r'(?m)^(?=[^\s#])', lock)[1:]:
+        urls = re.findall(r'(?m)^  resolved "([^"\r\n]+)"$', entry)
+        hashes = re.findall(r'(?m)^  integrity (\S+)$', entry)
+        if len(urls) != 1 or len(hashes) != 1:
+            raise PackagePreparationError('Every Yarn package must have one public URL and SHA-512 integrity')
+        url = re.sub(r'#[0-9a-fA-F]{40}$', '', urls[0])
+        registry = 'https://registry.yarnpkg.com/'
+        if url.startswith(registry):
+            url = 'https://registry.npmjs.org/' + url[len(registry):]
+        validate_url(url)
+        integrity = hashes[0]
+        digest_for(integrity)
+        match = re.fullmatch(r'/(?:(@[A-Za-z0-9_.+-]+)/)?([A-Za-z0-9_.+-]+)/-/([A-Za-z0-9_.+-]+\.tgz)',
+                             urlsplit(url).path)
+        if not match:
+            raise PackagePreparationError('Unsupported Yarn tarball name')
+        scope, package, basename = match.groups()
+        qualified = f'{scope}/{package}' if scope else package
+        platform = YARN_NATIVE_PACKAGE.match(qualified)
+        if platform and (platform.groups() != ('linux', 'x64') or
+                         qualified.endswith(('-gnu', '-musl')) and
+                         not qualified.endswith('-' + YARN_LINUX_LIBC)):
+            continue
+        name = f'{scope}-{basename}' if scope else basename
+        if not MIRROR_NAME.fullmatch(name) or (name in packages and packages[name] != (url, integrity)):
+            raise PackagePreparationError('Conflicting Yarn mirror filenames')
+        packages[name] = (url, integrity)
+        if len(packages) > MAX_PACKAGES:
+            raise PackagePreparationError('Too many preview build packages')
+    return [(url, integrity, name) for name, (url, integrity) in packages.items()]
+
+
+def _snapshot_packages(snapshot):
+    with tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:') as archive:
+        if 'package-lock.json' not in archive.getnames():
+            return _yarn_packages(snapshot)
+    return [(url, integrity, None) for url, integrity in locked_packages(lock_from_snapshot(snapshot))]
+
+
 def _cache_root():
-    root=Path(tempfile.gettempdir())/'pi-preview-public-npm-cache'
-    root.mkdir(mode=0o700,exist_ok=True)
+    from ..config import settings
+
+    root = settings.workspace_root / '.preview-package-library'
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if root.is_symlink() or not root.is_dir():raise PackagePreparationError('Public package cache is unavailable')
     return root
 
@@ -96,7 +183,12 @@ def _cached(root,key,expected):
             info=os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>MAX_PACKAGE:return None
             body=stream.read(MAX_PACKAGE+1)
-        if hmac.compare_digest(hashlib.sha512(body).digest(),expected):return body
+            if hmac.compare_digest(hashlib.sha512(body).digest(), expected):
+                try:
+                    os.utime(stream.fileno(), None)
+                except OSError:
+                    pass
+                return body
     except OSError:pass
     return None
 
@@ -114,37 +206,120 @@ def _fetch(item,root,deadline):
     except OSError as exc:raise PackagePreparationError('Public package download is unavailable') from exc
     if len(body)>MAX_PACKAGE or not hmac.compare_digest(hashlib.sha512(body).digest(),expected):
         raise PackagePreparationError('Package size or SHA-512 integrity check failed')
+    _store_archive(root, key, body)
+    return integrity, body
+
+
+def _store_archive(root, key, body):
     fd,path=tempfile.mkstemp(prefix='part-',dir=root)
     try:
         with os.fdopen(fd,'wb') as stream:stream.write(body)
         os.replace(path,root/key)
     finally:Path(path).unlink(missing_ok=True)
-    return integrity,body
 
-def prepare(snapshot,*,cache_root=None):
-    packages=locked_packages(lock_from_snapshot(snapshot));root=Path(cache_root) if cache_root is not None else _cache_root()
-    # Only immutable public archives are shared. No project output is cached here.
-    files=[];size=0
+def dependency_limits(storage_mb):
+    return next((count, mib) for minimum, count, mib in PREVIEW_PLAN_LIMITS if storage_mb >= minimum)
+
+
+def plan_dependency_limits(plan):
+    count, mib = dependency_limits(plan.storage_mb)
+    return (
+        min(MAX_PACKAGES, plan.preview_max_packages) if plan.preview_max_packages is not None else count,
+        min(MAX_TOTAL // (1024 * 1024), plan.preview_max_mib) if plan.preview_max_mib is not None else mib,
+    )
+
+
+def user_dependency_limits(db, user):
+    from .storage_policy import MAX_PLAN_MB, TRIAL_MB, verified_storage_plan
+    if user.role in {"admin", "owner"}:
+        return dependency_limits(MAX_PLAN_MB)
+    plan = verified_storage_plan(db, user.id)
+    return plan_dependency_limits(plan) if plan else dependency_limits(TRIAL_MB)
+
+
+def _read_cached_package(item, root, legacy_root):
+    _, integrity = item
+    expected = digest_for(integrity)
+    key = hashlib.sha256(expected).hexdigest()
+    body = _cached(root, key, expected)
+    if body is None and legacy_root is not None:
+        body = _cached(legacy_root, key, expected)
+        if body is not None:
+            _store_archive(root, key, body)
+    if body is None:
+        raise PreviewPackagesNotCached(
+            'This preview needs a package that has not been prepared in the shared cache.'
+        )
+    return integrity, body
+
+
+def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_download=False):
+    packages = _snapshot_packages(snapshot)
+    package_limit, size_limit_mib = limits if limits is not None else dependency_limits(storage_mb)
+    if len(packages) > package_limit:
+        raise PlanDependencyLimit(
+            f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
+            metric='packages', limit=package_limit, required=len(packages))
+    root = Path(cache_root) if cache_root is not None else _cache_root()
+    legacy_root = None if cache_root is not None else Path(tempfile.gettempdir()) / 'pi-preview-public-npm-cache'
+    if legacy_root and (legacy_root.is_symlink() or not legacy_root.is_dir()):
+        legacy_root = None
+    try:
+        result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
+        def resolve(item):
+            try:
+                return _read_cached_package(item[:2], root, legacy_root)
+            except PreviewPackagesNotCached:
+                if not allow_download:
+                    raise
+                return _fetch(item[:2], root, deadline)
+
+        with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+            for offset in range(0,len(packages),FETCH_WORKERS):
+                batch = packages[offset:offset+FETCH_WORKERS]
+                fetched = pool.map(resolve, batch)
+                for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
+                    total+=len(body)
+                    if total > size_limit_mib * 1024 * 1024:
+                        raise PlanDependencyLimit(
+                            f'Preview packages exceed your plan limit of {size_limit_mib} MiB.',
+                            metric='mib', limit=size_limit_mib)
+                    record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
+                    if name is not None:
+                        record['mirror_name'] = name
+                    result.append(record)
+        return result
+    finally:
+        _prune_cache(root)
+
+
+def _prune_cache(root):
+    """Retain recently reused archives within the shared disk budget."""
+    files = []
     for file in root.iterdir():
-        if re.fullmatch('[0-9a-f]{64}',file.name) and not file.is_symlink():
-            info=file.stat();files.append((info.st_mtime,file,info.st_size));size+=info.st_size
-    remaining_files=len(files)
-    for modified,file,length in sorted(files):
-        if size<=MAX_CACHE and remaining_files<=512 and time.time()-modified<86400:break
-        file.unlink(missing_ok=True);size-=length;remaining_files-=1
-    result=[];total=0;deadline=time.monotonic()+30
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for offset in range(0,len(packages),4):
-            for integrity,body in pool.map(lambda item:_fetch(item,root,deadline),packages[offset:offset+4]):
-                total+=len(body)
-                if total>MAX_TOTAL:raise PackagePreparationError('Preview dependency cache exceeds 20 MiB')
-                result.append({'integrity':integrity,'body':base64.b64encode(body).decode('ascii')})
-    return result
+        if not re.fullmatch('[0-9a-f]{64}', file.name):
+            continue
+        try:
+            info = file.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            files.append((info.st_mtime, file, info.st_size))
+    size = sum(length for _, _, length in files)
+    count = len(files)
+    for _, file, length in sorted(files):
+        if size <= MAX_CACHE and count <= MAX_CACHE_FILES:
+            break
+        file.unlink(missing_ok=True)
+        size -= length
+        count -= 1
+
 
 def stage(packages,directory):
     """Worker-side verification before staging opaque tgz files for the sandbox."""
     if not isinstance(packages,list) or len(packages)>MAX_PACKAGES:raise PackagePreparationError('Invalid package cache')
     directory.mkdir(mode=0o755)
+    directory.chmod(0o755)  # The isolated builder runs under a different UID.
     total=0
     for index,item in enumerate(packages):
         if not isinstance(item,dict):raise PackagePreparationError('Invalid package cache entry')
@@ -154,4 +329,28 @@ def stage(packages,directory):
         total+=len(body)
         if len(body)>MAX_PACKAGE or total>MAX_TOTAL or not hmac.compare_digest(hashlib.sha512(body).digest(),expected):
             raise PackagePreparationError('Invalid package integrity or quota')
-        path=directory/f'{index:04d}.tgz';path.write_bytes(body);path.chmod(0o644)
+        name = item.get('mirror_name', f'{index:04d}.tgz')
+        if not isinstance(name, str) or not MIRROR_NAME.fullmatch(name):
+            raise PackagePreparationError('Invalid mirror filename')
+        path = directory / name
+        try:
+            with path.open('xb') as output:
+                output.write(body)
+        except FileExistsError as exc:
+            raise PackagePreparationError('Duplicate mirror filename') from exc
+        path.chmod(0o644)
+
+
+if __name__ == '__main__':
+    import argparse
+
+    parser = argparse.ArgumentParser(description='Populate the shared preview package library from a reviewed lockfile.')
+    parser.add_argument('lockfile', type=Path)
+    path = parser.parse_args().lockfile
+    if path.name not in {'yarn.lock', 'package-lock.json'} or not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+        parser.error('Supply a Yarn Classic or npm lockfile of at most 2 MiB')
+    snapshot = io.BytesIO()
+    with tarfile.open(fileobj=snapshot, mode='w') as archive:
+        archive.add(path, arcname=path.name, recursive=False)
+    packages = prepare(snapshot.getvalue(), allow_download=True)
+    print(f'Prepared {len(packages)} verified shared packages.')

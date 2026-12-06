@@ -1,21 +1,28 @@
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import uuid as _uuid
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import BillingMethod, GithubConnection, PaymentOrder, Plan, PlatformPolicy, Project, Subscription, User, Workspace, WorkspaceSession
 from ..models.platform import get_policy
+from ..models.management import SupportEmailPlacement, SupportMessage
 from ..services import github
+from ..services.resend_webhook import is_support_mail as _is_support_mail, support_mailboxes as _support_mailboxes
 from ..services.accounts import user_payload
+from ..services.entitlements import CORE_TRIAL_DAYS
 from .dependencies import require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+from ..services.preview_npm_cache import MAX_PACKAGES, MAX_TOTAL, plan_dependency_limits
+
 
 class PlanIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -25,6 +32,8 @@ class PlanIn(BaseModel):
     currency: str = Field(default="USD", min_length=3, max_length=3)
     duration_days: int = Field(ge=1, le=3650)
     storage_mb: int = Field(default=50, ge=1, le=1048576)
+    preview_max_packages: int | None = Field(default=None, ge=1, le=MAX_PACKAGES)
+    preview_max_mib: int | None = Field(default=None, ge=1, le=MAX_TOTAL // (1024 * 1024))
     description_ar: str = Field(default="", max_length=2000)
     description_en: str = Field(default="", max_length=2000)
     active: bool = True
@@ -37,12 +46,14 @@ class PlanPatch(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     duration_days: int | None = Field(default=None, ge=1, le=3650)
     storage_mb: int = Field(default=50, ge=1, le=1048576)
+    preview_max_packages: int | None = Field(default=None, ge=1, le=MAX_PACKAGES)
+    preview_max_mib: int | None = Field(default=None, ge=1, le=MAX_TOTAL // (1024 * 1024))
     description_ar: str = Field(default="", max_length=2000)
     description_en: str = Field(default="", max_length=2000)
     active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=10000)
 
-from ..schemas import ProfilePatch
+from ..schemas import ProfilePatch, RegisterRequest
 
 class UserAdminPatch(ProfilePatch):
     model_config = ConfigDict(extra="forbid")
@@ -79,22 +90,93 @@ def _runtime_health():
 
 def plan_payload(row: Plan) -> dict:
     return {"id": row.id, "code": row.code, "name": row.name, "price_cents": row.price_cents, "currency": row.currency, "duration_days": row.duration_days, "active": bool(row.active), "sort_order": row.sort_order, "storage_mb": row.storage_mb,
+            "preview_max_packages": row.preview_max_packages, "preview_max_mib": row.preview_max_mib,
+            "preview_dependency_limits": dict(zip(("packages", "mib"), plan_dependency_limits(row))),
             "description_ar": row.description_ar, "description_en": row.description_en,
             "includes_ai_api": False}
+
+class AdminCustomerCreate(RegisterRequest):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: int | None = Field(default=None, ge=1)
+    plan_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class AdminPlanAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: int | None = Field(ge=1)
+    plan_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+def assign_customer_plan(db, user, plan_id, plan_days):
+    if plan_id is None:
+        user.admin_plan_id = None
+        user.admin_plan_ends_at = None
+        return
+    plan = db.get(Plan, plan_id)
+    if not plan or not plan.active or plan.code in {"monthly", "two_months", "three_months"}:
+        raise HTTPException(422, "Choose an active plan")
+    user.admin_plan_id = plan.id
+    user.admin_plan_ends_at = datetime.now(timezone.utc) + timedelta(days=plan_days or plan.duration_days)
+
+
+@router.post("/users", status_code=201)
+def create_customer(data: AdminCustomerCreate, actor: User = Depends(require_admin),
+                    db: Session = Depends(get_db)):
+    if data.social_signup:
+        raise HTTPException(422, "Social signup is unavailable for administrator-created accounts")
+    from ..services.registration_drafts import normalized
+    from .management import audit
+
+    now = datetime.now(timezone.utc)
+    user = User(**normalized(data, db), role="customer", status="active",
+                trial_started_at=now, trial_ends_at=now if data.plan_id else now + timedelta(days=CORE_TRIAL_DAYS))
+    assign_customer_plan(db, user, data.plan_id, data.plan_days)
+    try:
+        db.add(user)
+        db.flush()
+        audit(db, actor, "account.admin_created", user.id)
+        if data.plan_id:
+            audit(db, actor, "account.admin_plan_assigned", user.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Email, username or phone is already registered") from None
+    return user_payload(user)
+
+
+@router.put("/users/{user_id}/admin-plan")
+def set_customer_plan(user_id: _uuid.UUID, data: AdminPlanAssignment, actor: User = Depends(require_admin),
+                      db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None:
+        raise HTTPException(404, "User not found")
+    if user.role != "customer" or user.status != "active":
+        raise HTTPException(409, "Only active customer accounts can receive plan access")
+    assign_customer_plan(db, user, data.plan_id, data.plan_days)
+    from .management import audit
+    audit(db, actor, "account.admin_plan_assigned" if data.plan_id else "account.admin_plan_revoked", user.id)
+    db.commit()
+    return {"admin_plan_id": user.admin_plan_id, "admin_plan_ends_at": user.admin_plan_ends_at}
+
 
 @router.get("/users")
 def users(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(User).order_by(User.created_at.desc())))
     project_counts = dict(db.execute(select(Project.user_id, func.count()).group_by(Project.user_id)).all())
     workspace_counts = dict(db.execute(select(Workspace.user_id, func.count()).group_by(Workspace.user_id)).all())
-    return [{**user_payload(u), "country_id":u.country_id,"region_id":u.region_id,"city_id":u.city_id,"created_at":u.created_at,"plan_id": u.plan_id, "plan": u.plan.name if u.plan else None,
+    grants = {p.id: p.name for p in db.scalars(select(Plan).where(Plan.id.in_(
+        {u.admin_plan_id for u in rows if u.admin_plan_id}
+    )))}
+    return [{**user_payload(u), "admin_plan_id": u.admin_plan_id,
+             "admin_plan": grants.get(u.admin_plan_id), "admin_plan_ends_at": u.admin_plan_ends_at,
+             "country_id":u.country_id,"region_id":u.region_id,"city_id":u.city_id,"created_at":u.created_at,"plan_id": u.plan_id, "plan": u.plan.name if u.plan else None,
              "projects_count": project_counts.get(u.id, 0), "workspaces_count": workspace_counts.get(u.id, 0)} for u in rows]
 
 @router.patch("/users/{user_id}")
 def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     import uuid as _uuid
     try:
-        user = db.get(User, _uuid.UUID(user_id))
+        user = db.scalar(select(User).where(User.id == _uuid.UUID(user_id)).with_for_update())
     except ValueError:
         raise HTTPException(422, "Invalid user id")
     if user is None:
@@ -103,6 +185,8 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
         raise HTTPException(409, 'Released archived identities cannot be edited or reactivated')
     if user.id == actor.id or user.role == 'owner' or (actor.role != 'owner' and user.role == 'admin'):
         raise HTTPException(403, 'Cannot change this administrator account')
+    if user.status == 'pending_email' and (data.status is not None or data.role is not None):
+        raise HTTPException(409, 'Use manual activation for accounts awaiting email verification')
     if data.role is not None and actor.role != 'owner':
         raise HTTPException(403, 'Owner role required')
     values=data.model_dump(exclude_unset=True,exclude={'plan_id','status','role','trial_days'})
@@ -126,9 +210,11 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
         db.execute(update(PasswordReset).where(PasswordReset.user_id==user.id).values(used=True))
         db.execute(update(EmailVerification).where(EmailVerification.user_id==user.id,EmailVerification.used_at.is_(None)).values(used_at=datetime.now(timezone.utc)))
     if "plan_id" in data.model_fields_set:
-        if data.plan_id is not None and db.get(Plan, data.plan_id) is None:
-            raise HTTPException(422, "Unknown plan")
-        user.plan_id = data.plan_id
+        if user.status != "active" or user.role != "customer":
+            raise HTTPException(409, "Only active customer accounts can receive plan access")
+        assign_customer_plan(db, user, data.plan_id, None)
+        from .management import audit
+        audit(db, actor, "account.admin_plan_assigned" if data.plan_id else "account.admin_plan_revoked", user.id)
     if data.status is not None:
         from .management import stop_work, revoke
         if data.status != 'active': stop_work(db, user)
@@ -148,6 +234,27 @@ def update_user(user_id: str, data: UserAdminPatch, actor: User = Depends(requir
     if 'email' in values:audit(db,actor,'account.email_changed',user.id)
     db.commit(); db.refresh(user)
     return {**user_payload(user), "plan_id": user.plan_id, "plan": user.plan.name if user.plan else None}
+
+@router.post('/users/{user_id}/activate-without-email')
+def activate_without_email(user_id: _uuid.UUID, actor: User = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update()
+                     .execution_options(populate_existing=True))
+    if user is None:
+        raise HTTPException(404, 'User not found')
+    if user.role != 'customer':
+        raise HTTPException(403, 'Manual activation is limited to customer accounts')
+    if user.status != 'pending_email':
+        raise HTTPException(409, 'Account is not awaiting email verification')
+    now = datetime.now(timezone.utc)
+    user.status = 'active'
+    user.trial_started_at = now
+    user.trial_ends_at = now + timedelta(days=CORE_TRIAL_DAYS)
+    from .management import audit
+    audit(db, actor, 'account.admin_activated_without_email', user.id)
+    db.commit()
+    return user_payload(user)
+
 
 @router.delete('/users/{user_id}')
 def archive_user(user_id:_uuid.UUID,actor:User=Depends(require_admin),db:Session=Depends(get_db)):
@@ -358,15 +465,21 @@ def admin_projects(_: User = Depends(require_admin), db: Session = Depends(get_d
     workspaces = list(db.scalars(select(Workspace)))
     session_counts = dict(db.execute(select(WorkspaceSession.workspace_id, func.count()).group_by(WorkspaceSession.workspace_id)).all())
     ws_by_project = {}
+    last_activity = {}
     for workspace in workspaces:
         ws_by_project.setdefault(workspace.project_id, []).append(workspace.id)
+        if workspace.last_activity_at:
+            previous = last_activity.get(workspace.project_id)
+            if previous is None or workspace.last_activity_at > previous:
+                last_activity[workspace.project_id] = workspace.last_activity_at
     output = []
     for project in db.scalars(select(Project).order_by(Project.created_at.desc())):
         owner = owners.get(project.user_id)
         ws_ids = ws_by_project.get(project.id, [])
         output.append({"id": str(project.id), "owner": owner.username if owner else None, "owner_email": owner.email if owner else None,
                        "name": project.name, "source_type": project.source_type, "repository": project.repository, "template": project.template,
-                       "workspaces": len(ws_ids), "sessions": sum(session_counts.get(w, 0) for w in ws_ids), "archived": project.archived_at is not None, "created_at": project.created_at})
+                       "workspaces": len(ws_ids), "sessions": sum(session_counts.get(w, 0) for w in ws_ids), "archived": project.archived_at is not None, "created_at": project.created_at,
+                       "last_activity_at": last_activity.get(project.id)})
     return output
 
 @router.get("/workspaces")
@@ -971,6 +1084,9 @@ def write_policy(data: PolicyIn, _: User = Depends(require_admin), db: Session =
                       'platform_defaults':previous.get('platform_defaults') or {}}
     if isinstance(pi_registry, dict):
         provider_rules['pi_registry'] = pi_registry
+    directory = existing_rules.get("provider_directory") if isinstance(existing_rules, dict) else None
+    if isinstance(directory, dict):
+        provider_rules["provider_directory"] = directory
     budget_modes = {**previous["budget_modes"], **(data.budget_modes or {})}
     if not any(budget_modes.values()):
         raise HTTPException(422, "Keep at least one project action visible: analysis or execution")
@@ -1044,6 +1160,30 @@ def _saved_provider_keys(saved, mail):
         })
     return keys
 
+class SupportRecipient(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+
+@router.get("/service-integrations/feedback-recipient")
+def feedback_recipient(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config, email_delivery, email_verification
+    return {
+        "email": (admin_email_config.read(db) or {}).get("feedback_recipient"),
+        "sender_configured": email_delivery.ready(email_verification.smtp_settings(db)),
+    }
+
+
+@router.put("/service-integrations/feedback-recipient")
+def save_feedback_recipient(data: SupportRecipient, actor: User = Depends(require_admin),
+                            db: Session = Depends(get_db)):
+    from ..services import admin_email_config
+    existing = admin_email_config.read(db) or {}
+    existing["feedback_recipient"] = str(data.email)
+    admin_email_config.save(db, actor.id, existing)
+    return feedback_recipient(actor, db)
+
+
 @router.put("/service-integrations/email")
 def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import admin_email_config, email_delivery
@@ -1051,7 +1191,7 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     accounts=dict(existing.get('provider_accounts') or {})
     old_provider=existing.get('provider','resend')
     if old_provider in email_delivery.PROVIDERS:
-        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key')}
+        accounts[old_provider]={key:value for key,value in existing.items() if key not in ('provider_accounts','inbox_api_key','feedback_recipient','resend_webhook_secret')}
     selected=accounts.get(data.provider,{})
     sender=data.smtp_from or selected.get('smtp_from') or email_delivery.DEFAULT_SENDER
     if not sender.endswith("@opencode-gateway.codes") or any(c in sender for c in "\r\n<> ,"):
@@ -1072,6 +1212,8 @@ def save_email_delivery(data: EmailDeliveryUpdate, actor: User = Depends(require
     accounts[data.provider]=dict(cfg)
     cfg['provider_accounts']=accounts
     # Read credentials belong to Resend, independent of the active sender.
+    if existing.get('feedback_recipient'):cfg['feedback_recipient']=existing['feedback_recipient']
+    if existing.get('resend_webhook_secret'):cfg['resend_webhook_secret']=existing['resend_webhook_secret']
     if existing.get('inbox_api_key'):cfg['inbox_api_key']=existing['inbox_api_key']
     elif data.provider=='resend' and data.api_key:cfg['inbox_api_key']=data.api_key
     admin_email_config.save(db,actor.id,cfg)
@@ -1102,10 +1244,14 @@ def delete_provider_key(provider: str, actor: User = Depends(require_admin), db:
                         'resend')
         # Rebuild a flattened top-level config so smtp_settings/ready stay correct.
         inbox=existing.get('inbox_api_key')
+        recipient=existing.get('feedback_recipient')
+        webhook_secret=existing.get('resend_webhook_secret')
         existing={'provider':new_active}
         if new_active in accounts:
             existing.update(accounts[new_active])
         if inbox:existing['inbox_api_key']=inbox
+        if recipient:existing['feedback_recipient']=recipient
+        if webhook_secret:existing['resend_webhook_secret']=webhook_secret
     existing['provider_accounts']=accounts
     admin_email_config.save(db,actor.id,existing)
     return {'deleted':True,'provider':provider}
@@ -1123,10 +1269,35 @@ def save_inbox_credential(data:SupportInboxCredential,actor:User=Depends(require
     if config is None:
         raise HTTPException(409,"Configure the Resend sender first")
     from ..services.email_delivery import read_resend
-    read_resend("/emails/receiving?limit=1",data.api_key)
+    read_resend("/emails/receiving",data.api_key)
     config["inbox_api_key"]=data.api_key
     admin_email_config.save(db,actor.id,config)
     return {"configured":True,"address":"support@opencode-gateway.codes"}
+
+class ResendWebhookConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    secret: str = Field(min_length=10, max_length=512)
+
+
+@router.get("/service-integrations/resend-webhook")
+def resend_webhook_status(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config
+    config = admin_email_config.read(db) or {}
+    return {"configured": bool(config.get("resend_webhook_secret"))}
+
+
+@router.put("/service-integrations/resend-webhook")
+def save_resend_webhook(data: ResendWebhookConfig, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import admin_email_config, resend_webhook
+    try:
+        resend_webhook.signing_key(data.secret)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid Resend webhook signing secret") from error
+    config = admin_email_config.read(db) or {}
+    config["resend_webhook_secret"] = data.secret
+    admin_email_config.save(db, actor.id, config)
+    return {"configured": True}
+
 
 class AdminDraftWrite(BaseModel):
     model_config=ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1237,25 +1408,58 @@ def resend_sent_emails(_:User=Depends(require_admin),db:Session=Depends(get_db))
         for item in payload.get("data",[]) if isinstance(item,dict)
     ],"has_more":bool(payload.get("has_more",False))}
 
+def _is_mail_uuid(value: str) -> bool:
+    try:
+        return str(_uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
 @router.get("/service-integrations/support-inbox")
-def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db)):
+def support_inbox(_:User=Depends(require_admin),db:Session=Depends(get_db),
+                  folder: Literal["received", "archive", "trash"] = "received"):
     """Admin-only, read-only metadata for messages addressed to support mailbox."""
-    from ..services import admin_email_config
-    cfg=admin_email_config.read(db) or {}
-    key=cfg.get("inbox_api_key")
-    if not key:return {"configured":False,"items":[],"reason":"Receiving API key has not been configured"}
-    from ..services.email_delivery import read_resend
-    payload=read_resend("/emails/receiving?limit=50",key)
-    items=[]
-    for message in payload.get("data",[]):
-        if not isinstance(message,dict):continue
-        recipients=message.get("to") or []
-        if not isinstance(recipients,list) or not any(str(x).lower()=="support@opencode-gateway.codes" for x in recipients):
-            continue
-        items.append({"id":str(message.get("id","")),"from":str(message.get("from",""))[:254],
-                      "subject":str(message.get("subject",""))[:300],
-                      "created_at":str(message.get("created_at",""))})
-    return {"configured":True,"items":items,"has_more":bool(payload.get("has_more",False))}
+    records = list(db.scalars(select(SupportEmailPlacement).where(SupportEmailPlacement.folder == folder)
+                              .order_by(SupportEmailPlacement.received_at.desc(), SupportEmailPlacement.id.desc())
+                              .limit(51)))
+    cached = [{"id": str(item.id), "from": item.sender, "subject": item.subject,
+               "created_at": item.received_at} for item in records[:50]]
+    if folder != "received":
+        return {"configured": True, "items": cached, "has_more": len(records) > 50}
+
+    from ..services import admin_email_config, email_delivery
+    cfg = admin_email_config.read(db) or {}
+    key = cfg.get("inbox_api_key")
+    payload = {}
+    warning = None
+    if key:
+        try:
+            payload = email_delivery.read_resend("/emails/receiving", key)
+        except HTTPException as error:
+            warning = error.detail
+    mailboxes = _support_mailboxes(cfg)
+    items = [
+        {"id": str(message.get("id", "")), "from": str(message.get("from", ""))[:254],
+         "subject": str(message.get("subject", ""))[:300], "created_at": str(message.get("created_at", ""))}
+        for message in payload.get("data", []) if isinstance(message, dict)
+        and _is_support_mail(message.get("received_for") or message.get("to"), mailboxes)
+    ]
+    ids = [_uuid.UUID(item["id"]) for item in items if _is_mail_uuid(item["id"])]
+    moved = {str(value) for value in db.scalars(select(SupportEmailPlacement.id)
+                                                .where(SupportEmailPlacement.id.in_(ids)))} if ids else set()
+    items = cached + [item for item in items if item["id"] not in moved]
+    notices = {}
+    for item in items:
+        match = re.fullmatch(r"OpenCode Gateway · Customer (?:complaint|suggestion) · ([0-9a-f-]{36})",
+                             item["subject"])
+        if match and _is_mail_uuid(match[1]):
+            notices[item["id"]] = _uuid.UUID(match[1])
+    saved = set(db.scalars(select(SupportMessage.id).where(SupportMessage.id.in_(list(notices.values()))))) if notices else set()
+    items = [item for item in items if notices.get(item["id"]) not in saved]
+    items.sort(key=lambda item: item["created_at"], reverse=True)
+    return {"configured": bool(key or cfg.get("resend_webhook_secret") or cached),
+            "items": items[:50], "has_more": bool(payload.get("has_more") or len(items) > 50 or len(records) > 50),
+            "warning": warning}
 
 @router.get("/service-integrations/sent-emails/{message_id}")
 def resend_sent_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db:Session=Depends(get_db)):
@@ -1283,13 +1487,42 @@ def support_inbox_message(message_id:_uuid.UUID,_:User=Depends(require_admin),db
     from ..services.email_delivery import read_resend
     email=read_resend("/emails/receiving/"+str(message_id),key)
     recipients=email.get("to") or []
-    if not isinstance(recipients,list) or not any(str(x).lower()=="support@opencode-gateway.codes" for x in recipients):
+    if not _is_support_mail(email.get("received_for") or recipients, _support_mailboxes(cfg)):
         raise HTTPException(404,"Support email not found")
     # Plain text only; never render untrusted email HTML.
     return {"id":str(message_id),"subject":str(email.get("subject",""))[:300],
             "from":str(email.get("from",""))[:254],
+            "to":[str(address)[:254] for address in recipients[:10]],
             "text":str(email.get("text") or "")[:50000],
             "created_at":str(email.get("created_at",""))}
+
+class SupportEmailFolderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: Literal["received", "archive", "trash"]
+
+
+@router.put("/service-integrations/support-inbox/{message_id}/folder")
+def move_support_email(message_id: _uuid.UUID, data: SupportEmailFolderChange,
+                       actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from sqlalchemy.dialects.postgresql import insert
+
+    existing = db.get(SupportEmailPlacement, message_id)
+    if data.folder == "received":
+        if existing:
+            existing.folder = "received"
+    else:
+        if existing:
+            sender, subject, received_at = existing.sender, existing.subject, existing.received_at
+        else:
+            mail = support_inbox_message(message_id, actor, db)
+            sender, subject, received_at = mail["from"], mail["subject"], mail["created_at"][:64]
+        statement = insert(SupportEmailPlacement).values(id=message_id, folder=data.folder,
+                                                          sender=sender, subject=subject, received_at=received_at)
+        db.execute(statement.on_conflict_do_update(index_elements=[SupportEmailPlacement.id],
+                                                   set_={"folder": data.folder}))
+    db.commit()
+    return {"folder": data.folder}
+
 
 class EmailServiceToggle(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -1420,3 +1653,92 @@ def save_github_configuration(data:GithubAppConfigurationIn,user:User=Depends(re
     from ..services import github_app_config
     github_app_config.save(db,user.id,settings,data.model_dump())
     return github_configuration(user,db)
+
+
+class PreviewRepositoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    repository: str | None = Field(default=None, max_length=141,
+                                   pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
+    previous_repository: str | None = Field(default=None, max_length=141,
+                                   pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
+    app_id: int | None = Field(default=None, gt=0)
+    installation_id: int | None = Field(default=None, gt=0)
+    private_key: str | None = Field(default=None, max_length=32768)
+    operation: Literal["save", "verify", "activate", "unlink"] = "save"
+
+
+def public_preview_settings(values):
+    from ..services import github_app_config
+    records, active = github_app_config.preview_records(values)
+    rows = []
+    for name, record in sorted(records.items()):
+        app = record.get("app") or {}
+        rows.append({"repository": record["repository"], "app_id": app.get("app_id"),
+                     "installation_id": app.get("installation_id"),
+                     "key_configured": bool(app.get("private_key")), "active": name == active})
+    selected = next((row for row in rows if row["active"]), None) or {}
+    return {"repositories": rows, "active_repository": active,
+            "repository": selected.get("repository"), "app_id": selected.get("app_id"),
+            "installation_id": selected.get("installation_id"),
+            "key_configured": selected.get("key_configured", False)}
+
+
+@router.get("/github-preview-repository")
+def github_preview_repository(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import github_app_config
+    return public_preview_settings(github_app_config.read(db) or {})
+
+
+@router.put("/github-preview-repository")
+def set_github_preview_repository(data: PreviewRepositoryIn, actor: User = Depends(require_admin),
+                                  db: Session = Depends(get_db)):
+    from ..services import github_app_config, github_preview_build
+    from sqlalchemy import text
+    if not github_app_config.schema_ready(db):
+        raise HTTPException(503, "Encrypted GitHub settings are unavailable")
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(6070262)"))
+        db.execute(text("SELECT id FROM github_app_settings WHERE id=1 FOR UPDATE"))
+    values = github_app_config.read(db) or {}
+    records, active = github_app_config.preview_records(values)
+    name = data.repository.lower() if data.repository else None
+    previous = data.previous_repository.lower() if data.previous_repository else name
+    if data.operation == "unlink" or not name:
+        target = previous or active
+        if target:
+            records.pop(target, None)
+        if target == active:
+            active = None
+    elif data.operation in ("verify", "activate"):
+        record = records.get(name)
+        if not record or not record.get("app"):
+            raise HTTPException(422, "Independent preview App must be configured")
+        record = dict(record)
+        record["repository"] = github_preview_build.verify_template_repository(db, data.repository, record["app"])
+        records[name] = record
+        if data.operation == "activate":
+            active = name
+    else:
+        if previous != name and previous not in records:
+            raise HTTPException(404, "Previous preview repository not found")
+        if previous != name and name in records:
+            raise HTTPException(409, "Preview repository already exists")
+        prior = (records.get(previous) or {}).get("app") or {}
+        app_id = data.app_id or prior.get("app_id")
+        installation_id = data.installation_id or prior.get("installation_id")
+        key = data.private_key or (prior.get("private_key") if app_id == prior.get("app_id") else None)
+        if not app_id or not installation_id or not key:
+            raise HTTPException(422, "Independent preview App ID, installation ID and private key are required")
+        if str(app_id) == str(github_app_config.effective(settings, db).github_app_id):
+            raise HTTPException(422, "Use a separate GitHub App for preview builds")
+        app = {"app_id": app_id, "installation_id": installation_id, "private_key": key}
+        verified = github_preview_build.verify_template_repository(db, data.repository, app)
+        if previous != name:
+            records.pop(previous, None)
+        records[name] = {"repository": verified, "app": app}
+        if active is None or active == previous:
+            active = name
+        if len(records) > 20:
+            raise HTTPException(422, "Maximum 20 preview repositories")
+    github_app_config.save_preview_records(db, actor.id, settings, records, active)
+    return public_preview_settings(github_app_config.read(db) or {})

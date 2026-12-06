@@ -155,7 +155,7 @@ def test_nvidia_verification_failure_prevents_key_persistence(monkeypatch):
         def commit(self):
             raise AssertionError("Must not commit NVIDIA key")
     with pytest.raises(HTTPException) as exc:
-        management._ai_save(SimpleNamespace(provider_id="nvidia",
+        management._ai_save(management.AiKeyInput(provider_id="nvidia",
              api_key="dummy-key-for-test"), SimpleNamespace(id="account-id"), FakeDB())
     assert exc.value.status_code == 403
 
@@ -374,3 +374,99 @@ def test_dynamic_provider_probe_has_no_network_fallback_without_control_token(mo
     with pytest.raises(HTTPException) as exc:
         management._ai_verify_via_pi("fixture", "dummy-key-for-test")
     assert exc.value.status_code == 503
+
+
+def test_public_provider_directory_discards_untrusted_connection_metadata():
+    providers = management._ai_public_provider_names({
+        "example-ai": {
+            "id": "example-ai", "name": "Example AI",
+            "api": "https://example.invalid/v1", "env": ["EXAMPLE_API_KEY"],
+        },
+        "bad/id": {"id": "bad/id", "name": "Invalid"},
+        "mismatch": {"id": "other", "name": "Invalid"},
+    })
+    assert providers == {"example-ai": "Example AI"}
+    with pytest.raises(ValueError):
+        management._ai_public_provider_names({})
+
+
+def test_public_directory_does_not_grant_connection_permissions(monkeypatch):
+    import json
+
+    trusted = {"id": "qwen", "name": "Qwen from Pi", "api_key_supported": True}
+    policy = SimpleNamespace(allowed_providers=json.dumps({
+        "provider_directory": {"providers": {
+            "qwen": "Qwen from the public directory", "example-ai": "Example AI",
+        }},
+    }))
+    monkeypatch.setattr(management, "_ai_get_policy", lambda db: policy)
+    monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [trusted])
+
+    results = {row["id"]: row for row in management._ai_provider_directory(None)}
+    assert results["qwen"] == trusted
+    assert results["example-ai"]["api_key_supported"] is False
+    assert results["example-ai"]["oauth_link_available"] is False
+
+
+def test_free_defaults_use_only_published_zero_cost_model_variants():
+    def model(input=0, output=0, *, shared=True, enabled=True, **cost):
+        return {"cost": {"input": input, "output": output, **cost},
+                "platform_locked": shared, "enabled": enabled}
+
+    providers = [
+        {"id": "opencode", "platform": True, "allowed": True, "models": {
+            "beam-free": model(),
+            "deepseek-v4.1-flash-free": model(),
+            "a-paid-free": model(output=1),
+            "a-cached-free": model(cacheWrite=1),
+            "a-personal-free": model(shared=False),
+        }},
+        {"id": "openrouter", "platform": True, "allowed": True, "models": {
+            "a-model": model(),
+            "a-disabled:free": model(enabled=False),
+            "available:free": model(),
+        }},
+        {"id": "google", "platform": True, "allowed": True, "models": {
+            "flash": model(),
+        }},
+    ]
+    assert management._ai_free_platform_defaults(providers) == {
+        "opencode": "deepseek-v4.1-flash-free", "openrouter": "available:free",
+    }
+    providers[0]["models"]["deepseek-v4.1-flash-free"]["cost"]["output"] = 1
+    assert management._ai_free_platform_defaults(providers)["opencode"] == "beam-free"
+
+
+@pytest.mark.parametrize("provider, fields", [
+    ("cloudflare-workers-ai", {"account_id": "a" * 32}),
+    ("cloudflare-ai-gateway", {"account_id": "b" * 32, "gateway_id": "test-gateway"}),
+])
+def test_cloudflare_probe_forwards_required_connection_fields(monkeypatch, provider, fields):
+    class ProbeClient(FakeClient):
+        def post(self, url, *, headers, json):
+            assert url == "http://pi/internal/provider/verify"
+            assert json == {"provider_id": provider, "api_key": "dummy-key-for-test", **fields}
+            return self.response
+
+    monkeypatch.setattr(management, "_ai_pi_control_headers",
+                        lambda: {"x-pi-gateway-token": "test-token"})
+    response = SimpleNamespace(status_code=200, json=lambda: {
+        "verified": True, "model_id": "fixture-model",
+    })
+    monkeypatch.setattr(management._ai_httpx, "Client", lambda **kwargs: ProbeClient(response))
+    assert set(management._ai_connection_fields(provider)) == set(fields)
+    assert management._ai_verify_via_pi(provider, "dummy-key-for-test", **fields) == "unknown"
+
+
+def test_cloudflare_identifiers_are_preserved_with_encrypted_model_preferences(monkeypatch):
+    monkeypatch.setattr(management.credentials, "encrypt", lambda value: "test-envelope:" + value)
+    monkeypatch.setattr(management.credentials, "decrypt", lambda value: value.removeprefix("test-envelope:"))
+    fields = {"account_id": "a" * 32, "gateway_id": "test-gateway"}
+    key = "dummy-key-for-test"
+    connection = SimpleNamespace(ciphertext=management._ai_seal_connection(key, set(), fields))
+    opened_key, disabled, opened_fields = management._ai_connection_details(connection)
+    assert (opened_key, disabled, opened_fields) == (key, set(), fields)
+
+    connection.ciphertext = management._ai_seal_connection(opened_key, {"fixture-model"}, opened_fields)
+    assert management._ai_connection_details(connection) == (key, {"fixture-model"}, fields)
+    assert management._ai_connection_details(SimpleNamespace(ciphertext="test-envelope:" + key)) == (key, set(), {})

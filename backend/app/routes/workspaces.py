@@ -1,4 +1,8 @@
+import hashlib
+import hmac
+import os
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
@@ -15,7 +19,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..security.origins import same_origin
 from ..database import get_db
-from ..models import ExecutionEvent, Project, ProjectNativeSessionBinding, User, Workspace, WorkspaceSession
+from ..models import AuthSession, ExecutionEvent, Project, ProjectNativeSessionBinding, User, Workspace, WorkspaceSession
 from ..services import github, policy, preview, attachment_reader
 from ..services import workspaces as manager
 from ..services.entitlements import access_payload, require_advanced
@@ -372,20 +376,93 @@ def workspace_preview_plan(workspace_id: uuid.UUID,user: User=Depends(require_us
 
 @router.get("/workspaces/{workspace_id}/preview/status")
 def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
-    from ..services.preview_runner import status
-    return status(manager.owned(db,Workspace,workspace_id,user.id))
+    from ..services.github_preview_jobs import status
+    return status(db, user, manager.owned(db,Workspace,workspace_id,user.id))
 
 
 @router.post("/workspaces/{workspace_id}/preview/start")
-def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False):
-    from ..services.preview_runner import start
+def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False,external_approved: bool=False):
+    from ..services.github_preview_jobs import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
-    return start(workspace,fresh=True) if fresh else start(workspace)
+    from ..services.preview_npm_cache import user_dependency_limits
+    return start(db, user, workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt, external_approved=external_approved)
+
+
+# Pi calls this narrow endpoint with a short-lived signature bound to the
+# authenticated login, project workspace and operation. Browser preview
+# tickets and application responses are deliberately never returned to Pi.
+agent_preview_router = APIRouter(prefix="/api/pi", tags=["preview"])
+
+
+class AgentPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login_id: uuid.UUID
+    operation: Literal["start", "status"]
+    expires: int
+
+
+@agent_preview_router.post("/workspaces/{workspace_id}/preview")
+def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: Request,
+                  db: Session = Depends(get_db)):
+    from ..security.sessions import idle_expires_at, normal_access_ready
+    from ..services import preview_runner
+    from ..services.preview_npm_cache import user_dependency_limits
+
+    secret = os.getenv("PI_GATEWAY_INTERNAL_TOKEN", "")
+    signature = request.headers.get("x-pi-preview-signature", "")
+    if len(secret) < 32 or not re.fullmatch(r"[0-9a-f]{64}", signature):
+        raise HTTPException(401, "Preview authorization required")
+    message = f"preview-v1:{workspace_id}:{body.login_id}:{body.operation}:{body.expires}"
+    expected = hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+    now = time.time()
+    if not hmac.compare_digest(signature, expected) or not now <= body.expires <= now + 60:
+        raise HTTPException(401, "Invalid preview authorization")
+    login = db.get(AuthSession, body.login_id)
+    if (not login or login.revoked_at or idle_expires_at(login) <= datetime.now(timezone.utc)
+            or not normal_access_ready(login.user)):
+        raise HTTPException(401, "Preview session expired")
+    workspace = manager.owned(db, Workspace, workspace_id, login.user_id)
+    access = access_payload(db, login.user)
+    if not access["allowed"]:
+        raise HTTPException(402, "Workspace access requires an active plan")
+
+    from ..services import github_preview_jobs
+    external = github_preview_jobs.enabled(db)
+    state = github_preview_jobs.status(db, login.user, workspace) if external else preview_runner.status(workspace)
+    if external and state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
+        return {"state": state["state"], "mode": state["mode"]}
+    if state["mode"] == "static":
+        return {"state": "static_available", "mode": "static"}
+    frontend_only = state["launch"].get("source_subdir") == "frontend"
+    if body.operation == "start":
+        if not state["launch"]["profile_available"]:
+            return {"state": "blocked", "reason": "unsupported_preview_profile",
+                    "frontend_only": frontend_only}
+        try:
+            limits = user_dependency_limits(db, login.user)
+            state = (github_preview_jobs.start(db, login.user, workspace, limits=limits)
+                     if external else preview_runner.start(workspace, limits=limits))
+        except HTTPException as error:
+            if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
+                return {"state": "blocked", "reason": "external_preview_consent_required",
+                        "frontend_only": frontend_only}
+            reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
+                      429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
+            return {"state": "blocked", "reason": reason, "frontend_only": frontend_only}
+    result = {"state": state["state"], "mode": state.get("mode"),
+              "frontend_only": frontend_only, "reason": state.get("failure_code")}
+    if state["state"] == "running":
+        try:
+            response = preview_runner.fetch_asset(workspace, "/")
+            result["http_status"] = response.status_code
+        except HTTPException:
+            result["reason"] = "preview_http_check_failed"
+    return result
 
 
 @router.post("/workspaces/{workspace_id}/preview/stop")
 def workspace_preview_stop(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
-    from ..services.preview_runner import stop
+    from ..services.github_preview_jobs import stop
     return stop(manager.owned(db,Workspace,workspace_id,user.id))
 
 
@@ -436,3 +513,14 @@ def storage(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session
     # Both GitHub and local projects return the exact same owner-wide totals.
     return manager.storage_payload(workspace,db)
 
+
+
+preview_snapshot_router = APIRouter(prefix="/api/preview-build-snapshots", tags=["preview"])
+
+
+@preview_snapshot_router.get("/{request_id}")
+def claim_preview_build_snapshot(request_id: uuid.UUID, request: Request):
+    from ..services.preview_snapshot_delivery import take
+    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") == "0":
+        raise HTTPException(404, "Preview snapshot is unavailable")
+    return take(request_id, request.headers.get("authorization", ""))

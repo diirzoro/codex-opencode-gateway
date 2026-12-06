@@ -8,7 +8,7 @@
     document.documentElement.classList.add('bootstrapping','restoring-initial-view');
   </script>
   <meta name="theme-color" content="#ffffff"><meta name="description" content="Your projects, conversations, and reviewed code changes in one Pi workspace."><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 20'%3E%3Cpath fill='%2324272d' d='M12 4H4V16H12V4ZM16 20H0V0H16V20Z'/%3E%3C/svg%3E"><title>Pi Gateway — Hosted Pi</title>
-  <link rel="stylesheet" href="styles.css?v=20261116-finance-tables-v1">
+  <link rel="stylesheet" href="styles.css?v=20261206-task-mode-toggle">
   <style>
     html.bootstrapping .page,html.restoring-initial-view .page { display:none!important }
     html.bootstrapping #welcomeSidebar,html.bootstrapping [data-header-guest] { display:none!important }
@@ -453,6 +453,12 @@
 @media(prefers-reduced-motion:reduce){:root .button,:root input,:root select,:root textarea{transition:none}:root .button:not(:disabled):hover{transform:none}}
 </style>
 <style id="centered-action-forms">
+.support-character-count{justify-self:end;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.support-status{margin:0;font-size:.84rem;line-height:1.5}
+.support-status:empty{display:none}
+.support-status[data-state]{padding:8px 10px;border-radius:9px;background:var(--control-fill);border-inline-start:3px solid var(--primary)}
+.support-status[data-state=success]{font-size:1rem;font-weight:700;line-height:1.65;padding:10px 12px;border-inline-start-color:#16a34a;color:var(--text)}
+.support-status[data-state=error]{border-inline-start-color:#c06328}
 .action-form-dialog{position:fixed;inset:0;margin:auto;width:min(600px,calc(100% - 32px));max-height:calc(100dvh - 48px);padding:0;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--surface-edge);border-radius:20px;box-shadow:0 24px 90px rgba(15,35,75,.24)}
 .action-form-dialog::backdrop,.grid-modal::backdrop{background:rgba(15,23,42,.4);backdrop-filter:blur(4px)}
 .action-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:22px 26px;background:var(--control-fill);border:0}
@@ -591,7 +597,10 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 </div></main>
 
 
-  <main class="page portal-page" id="clientPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Pi <b>Gateway</b></span></button><span class="preview-badge" data-i18n="clientDashboardBadge">CLIENT DASHBOARD</span><button class="text-link" id="logoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button><button class="button ghost" data-go="onboarding"><span data-i18n="ui3">New project</span></button><button class="button ghost" data-go="adminPage" hidden data-i18n="adminConsole">Admin Console</button></header><section class="admin-shell"><aside class="portal-nav" id="clientNav"><b data-i18n="clientNavTitle">Client</b><button type="button" data-client-view="dashboard" class="active" data-i18n="clientDashboard">Dashboard</button><button type="button" data-client-view="projects" data-i18n="clientProjects">Projects</button><button type="button" data-client-view="ai" data-i18n="clientAi">Pi</button><button type="button" data-client-view="github" data-i18n="adminGithub">GitHub</button><button type="button" data-client-view="billing" data-i18n="ui61">Plan &amp; Billing</button><button type="button" data-client-view="account" data-i18n="clientAccount">Account / Profile</button><button type="button" data-client-view="security" data-i18n="ui64">Security</button></aside><div class="portal-content client-content">
+  <main class="page portal-page" id="clientPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Pi <b>Gateway</b></span></button><span class="preview-badge" data-i18n="clientDashboardBadge">CLIENT DASHBOARD</span><button class="text-link" id="logoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button><button class="button ghost" data-go="onboarding"><span data-i18n="ui3">New project</span></button><button class="button ghost" data-go="adminPage" hidden data-i18n="adminConsole">Admin Console</button></header><section class="admin-shell"><aside class="portal-nav" id="clientNav"><b data-i18n="clientNavTitle">Client</b><button type="button" data-client-view="dashboard" class="active" data-i18n="clientDashboard">Dashboard</button><button type="button" data-client-view="projects" data-i18n="clientProjects">Projects</button><button type="button" data-client-view="ai" data-i18n="clientAi">Pi</button><button type="button" data-client-view="github" data-i18n="adminGithub">GitHub</button><button type="button" data-client-view="billing" data-i18n="ui61">Plan &amp; Billing</button><button type="button" data-client-view="account" data-i18n="clientAccount">Account / Profile</button><button type="button" data-client-view="security" data-i18n="ui64">Security</button><button type="button" data-client-view="support">
+      <svg class="nav-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <span data-i18n="clientSupportTitle">Contact and support</span>
+    </button></aside><div class="portal-content client-content">
   <section class="client-view active" data-client-panel="dashboard"><div class="page-head"><div><h1 data-i18n="clientDashboard">Dashboard</h1><p class="lead" data-i18n="clientDashboardLead">Your trial, connections, projects and recent activity in one place.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div class="quick-actions" id="clientQuickActions"></div><div class="card-grid" id="clientSummary"></div><div class="section-title" data-i18n="clientRecentProjects">Recent projects</div><div id="clientRecentProjects"></div><div class="section-title" data-i18n="clientRecentSessionsTitle">Recent sessions</div><div id="clientRecentSessions"></div></section>
   <section class="client-view" data-client-panel="projects"><div class="page-head"><div><h1 data-i18n="clientProjects">Projects</h1><p class="lead" data-i18n="clientProjectsLead">Your projects and workspaces.</p></div><div class="head-actions"><button class="button" data-go="onboarding"><span data-i18n="ui3">New project</span></button></div></div><div id="clientProjectsList"></div></section>
   
@@ -612,11 +621,19 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     </div>
     <details class="account-extra-details" id="accountDetails"><summary data-i18n="accountAdditional">Sign-in methods, storage and data policies</summary><div id="accountDetailsBody"></div></details>
   </section>
+  <section class="client-view client-support-page" data-client-panel="support">
+    <div class="page-head client-support-header">
+      <div><h1 data-i18n="clientSupportTitle">Contact and support</h1>
+      <p class="lead" data-i18n="clientSupportLead">Send feedback and follow its status and replies from your account.</p></div>
+      <svg class="client-support-symbol" aria-hidden="true"><use href="#icon-chat"/></svg>
+    </div>
+    <div id="clientSupportContent" class="client-support-content"></div>
+  </section>
   <section class="client-view" data-client-panel="security"><div class="page-head"><div><h1 data-i18n="ui64">Security</h1><p class="lead" data-i18n="clientSecurityLead">Session and account security.</p></div></div><div id="clientSecurityPanel"></div></section>
   </div></section></main>
-  <main class="page portal-page" id="adminPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Gateway <b>Admin</b></span></button><span class="preview-badge" data-i18n="adminConsoleBadge">ADMIN CONSOLE</span><button class="text-link" data-admin-view="account" title="Personal account"><svg class="ui-icon" aria-hidden="true"><use href="#icon-user"/></svg><span data-i18n="adminPersonal">Personal account</span></button><button class="text-link" id="adminLogoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button></header><section class="admin-shell"><aside class="portal-nav" id="adminNav"><b data-i18n="adminNavTitle">Administration</b><button type="button" data-admin-view="overview" class="active" data-i18n="adminOverview">Overview</button><button type="button" data-admin-view="users" data-i18n="adminUsers">Users</button><button type="button" data-admin-view="plans" data-i18n="adminPlans">Plans &amp; Offers</button><button type="button" data-admin-view="homepage" data-i18n="adminHomepage">Homepage Content</button><button type="button" data-admin-view="billing" data-i18n="adminBilling">Billing / Subscriptions</button><button type="button" data-admin-view="reports" data-i18n="adminReports">Reports</button><button type="button" data-admin-view="audit" data-i18n="adminAudit">Audit Logs</button><button type="button" data-admin-view="health" data-i18n="adminHealth">Platform Logs / Health</button><button type="button" data-admin-view="policy" data-i18n="adminPolicy">AI / Pi Policy</button><button type="button" data-admin-view="github" data-i18n="adminGithubSettings">GitHub Integration Settings</button><button type="button" data-admin-view="trial" data-i18n="adminTrial">Trial / Entitlement Settings</button><button type="button" data-admin-view="settings" data-i18n="adminSettings">Platform Settings</button><button type="button" data-admin-view="email" id="adminEmailNav" data-i18n="adminEmailNav">Email &amp; Verification</button><button type="button" data-admin-view="security" data-i18n="adminSecurity">Security</button><button type="button" data-admin-view="account" data-i18n="adminPersonal">Personal account</button></aside><div class="portal-content admin-content">
-  <section class="admin-view" data-admin-panel="projects"><span class="eyebrow">ADMIN CONSOLE</span><h1 data-i18n="adminProjects">Projects</h1><p class="lead" data-i18n="adminProjectsLead">Metadata only. Customer source code is never shown here.</p><div class="table-wrap"><table><thead><tr><th>Owner</th><th>Project</th><th>Source</th><th>Repository</th><th>Workspaces</th><th>Sessions</th><th>Created</th></tr></thead><tbody id="adminProjectsBody"></tbody></table></div></section><section class="admin-view" data-admin-panel="workspaces"><span class="eyebrow">ADMIN CONSOLE</span><h1 data-i18n="adminWorkspaces">Workspaces</h1><p class="lead" data-i18n="adminWorkspacesLead">Real workspace metadata. The physical path is never exposed.</p><div class="table-wrap"><table><thead><tr><th>Owner</th><th>Project</th><th>Status</th><th>Base commit</th><th>Sessions</th><th>Created</th><th>Last activity</th></tr></thead><tbody id="adminWorkspacesBody"></tbody></table></div></section><section class="admin-view active" data-admin-panel="overview"><div class="page-head"><div><h1 data-i18n="adminOverview">Overview</h1><p class="lead" data-i18n="adminOverviewLead">Real backend metrics only. Metrics without a real query show "Not available yet".</p></div></div><div class="stat-grid" id="adminOverviewStats"></div><section class="admin-section"><header><div><small data-i18n="adminPlatformStatus">PLATFORM STATUS</small><h2 data-i18n="adminIntegrations">Integrations</h2></div></header><div class="table-wrap"><table><tbody id="adminIntegrationsBody"></tbody></table></div></section></section>
-  <section class="admin-view" data-admin-panel="users"><div class="page-head"><div><h1 data-i18n="adminUsers">Users</h1><p class="lead" data-i18n="adminUsersLead">Real account records. Role, status and trial changes call the admin API.</p></div></div><div class="table-wrap wide-table"><table><thead><tr><th data-i18n="aUsername">Username</th><th data-i18n="aEmail">Email</th><th data-i18n="aRole">Role</th><th data-i18n="aStatus">Status</th><th data-i18n="aTrialRemaining">Trial remaining</th><th data-i18n="aTrialEnd">Trial end</th><th data-i18n="aPlan">Plan</th><th data-i18n="aLastLogin">Last login</th><th data-i18n="aCreated">Created</th><th data-i18n="aProjectsWorkspaces">Projects / Workspaces</th><th data-i18n="adminActions">Actions</th></tr></thead><tbody id="adminUsersBody"></tbody></table></div><div id="adminUserMessage" class="api-message"></div></section>
+  <main class="page portal-page" id="adminPage"><header class="portal-header"><button class="brand" data-go="landing"><span class="logo"><svg><use href="#icon-opencode"/></svg></span><span>Gateway <b>Admin</b></span></button><span class="preview-badge" data-i18n="adminConsoleBadge">ADMIN CONSOLE</span><button class="text-link" data-admin-view="account" title="Personal account"><svg class="ui-icon" aria-hidden="true"><use href="#icon-user"/></svg><span data-i18n="adminPersonal">Personal account</span></button><button class="text-link" id="adminLogoutButton" title="Logout"><svg class="ui-icon" aria-hidden="true"><use href="#icon-logout"/></svg><span data-i18n="ui57">Logout</span></button><button class="icon lang-mirror">EN</button><button class="icon theme-mirror" aria-label="Theme"><svg class="ui-icon" aria-hidden="true"><use href="#icon-moon"/></svg></button></header><section class="admin-shell"><aside class="portal-nav" id="adminNav"><b data-i18n="adminNavTitle">Administration</b><button type="button" data-admin-view="overview" class="active" data-i18n="adminOverview">Overview</button><button type="button" data-admin-view="projects" data-i18n="adminProjects">Customer projects</button><button type="button" data-admin-view="users" data-i18n="adminUsers">Users</button><button type="button" data-admin-view="plans" data-i18n="adminPlans">Plans &amp; Offers</button><button type="button" data-admin-view="billing" data-i18n="adminBilling">Billing / Subscriptions</button><button type="button" data-admin-view="reports" data-i18n="adminReports">Reports</button><button type="button" data-admin-view="audit" data-i18n="adminAudit">Audit Logs</button><button type="button" data-admin-view="health" data-i18n="adminHealth">Platform Logs / Health</button><button type="button" data-admin-view="policy" data-i18n="adminPolicy">AI / Pi Policy</button><button type="button" data-admin-view="github" data-i18n="adminGithubSettings">GitHub Integration Settings</button><button type="button" data-admin-view="trial" data-i18n="adminTrial">Trial / Entitlement Settings</button><button type="button" data-admin-view="settings" data-i18n="adminSettings">Platform Settings</button><button type="button" data-admin-view="email" id="adminEmailNav" data-i18n="adminEmailNav">Email &amp; Verification</button><button type="button" data-admin-view="security" data-i18n="adminSecurity">Security</button><button type="button" data-admin-view="account" data-i18n="adminPersonal">Personal account</button></aside><div class="portal-content admin-content">
+  <section class="admin-view" data-admin-panel="projects"><span class="eyebrow">ADMIN CONSOLE</span><h1 data-i18n="adminProjects">Projects</h1><p class="lead" data-i18n="adminProjectsLead">Metadata only. Customer source code is never shown here.</p><p id="adminProjectCounts" role="status"></p><div class="table-wrap"><table><thead><tr><th data-i18n="aOwner">Owner</th><th data-i18n="adminProjectName">Project</th><th data-i18n="adminProjectSource">Source</th><th data-i18n="adminWorkspaces">Workspaces</th><th data-i18n="adminSessions">Sessions</th><th data-i18n="adminProjectActivity">Last workspace activity</th></tr></thead><tbody id="adminProjectsBody"></tbody></table></div></section><section class="admin-view" data-admin-panel="workspaces"><span class="eyebrow">ADMIN CONSOLE</span><h1 data-i18n="adminWorkspaces">Workspaces</h1><p class="lead" data-i18n="adminWorkspacesLead">Real workspace metadata. The physical path is never exposed.</p><div class="table-wrap"><table><thead><tr><th>Owner</th><th>Project</th><th>Status</th><th>Base commit</th><th>Sessions</th><th>Created</th><th>Last activity</th></tr></thead><tbody id="adminWorkspacesBody"></tbody></table></div></section><section class="admin-view active" data-admin-panel="overview"><div class="page-head"><div><h1 data-i18n="adminOverview">Overview</h1><p class="lead" data-i18n="adminOverviewLead">Real backend metrics only. Metrics without a real query show "Not available yet".</p></div></div><div class="stat-grid" id="adminOverviewStats"></div><section class="admin-section"><header><div><small data-i18n="adminPlatformStatus">PLATFORM STATUS</small><h2 data-i18n="adminIntegrations">Integrations</h2></div></header><div class="table-wrap"><table><tbody id="adminIntegrationsBody"></tbody></table></div></section></section>
+  <section class="admin-view" data-admin-panel="users"><div class="page-head"><div><h1 data-i18n="adminUsers">Users</h1><p class="lead" data-i18n="adminUsersLead">Real account records. Role, status and trial changes call the admin API.</p></div><button id="adminCreateCustomer" type="button" class="button" data-i18n="adminCreateCustomer">Create customer</button></div><div class="table-wrap wide-table"><table><thead><tr><th data-i18n="aUsername">Username</th><th data-i18n="aEmail">Email</th><th data-i18n="aRole">Role</th><th data-i18n="aStatus">Status</th><th data-i18n="aTrialRemaining">Trial remaining</th><th data-i18n="aTrialEnd">Trial end</th><th data-i18n="aPlan">Plan</th><th data-i18n="aLastLogin">Last login</th><th data-i18n="aCreated">Created</th><th data-i18n="aProjectsWorkspaces">Projects / Workspaces</th><th data-i18n="adminActions">Actions</th></tr></thead><tbody id="adminUsersBody"></tbody></table></div><div id="adminUserMessage" class="api-message"></div></section>
   <section class="admin-view" data-admin-panel="plans"><div class="page-head"><div><h1 data-i18n="adminPlans">Plans &amp; Offers</h1><p class="lead" data-i18n="adminPlansLead">Published offers are read by the public landing page through the plans API.</p></div></div><div class="table-wrap"><table><thead><tr><th data-i18n="aCode">Code</th><th data-i18n="aName">Name</th><th data-i18n="aPrice">Price (USD cents)</th><th data-i18n="aDays">Days</th><th data-i18n="aStorage">Storage (MiB)</th><th data-i18n="aActive">Active</th><th data-i18n="adminActions">Actions</th></tr></thead><tbody id="adminPlansBody"></tbody></table></div><form id="adminPlanForm" class="inline-form"><input id="planCode" placeholder="code" pattern="[a-z0-9_]+" required><input id="planName" placeholder="name" required><input id="planPrice" type="number" min="0" step="1" placeholder="price cents" required><input id="planDays" type="number" min="1" step="1" placeholder="duration days" required><input id="planStorage" type="number" min="1" max="1048576" step="1" placeholder="Storage (MiB)" aria-label="Storage (MiB)" data-i18n-placeholder="aStorage" value="50" required><label><span data-i18n="aPlanDescriptionAr">Arabic plan description</span><textarea id="planDescriptionAr" maxlength="2000" dir="rtl" rows="3"></textarea></label><label><span data-i18n="aPlanDescriptionEn">English plan description</span><textarea id="planDescriptionEn" maxlength="2000" dir="ltr" rows="3"></textarea></label><button class="button" type="submit" data-i18n="aAddPlan">Add plan</button></form><div id="adminPlanMessage" class="api-message"></div></section>
   <section class="admin-view" data-admin-panel="homepage"><div class="page-head"><div><h1 data-i18n="adminHomepage">Homepage Content</h1><p class="lead" data-i18n="adminHomepageLead">Manage the Landing carousel: offers, announcements, partner promotions and platform messages.</p></div></div><div id="adminHomepagePanel"></div></section><section class="admin-view" data-admin-panel="billing"><div class="page-head"><div><h1 data-i18n="adminBilling">Billing / Subscriptions</h1><p class="lead" data-i18n="adminBillingLead">Business finance view, separate from the client billing page.</p></div></div><div class="stat-grid" id="adminBillingSummary"></div><section class="admin-section"><header><div><small data-i18n="aSubscriptionsSmall">SUBSCRIPTIONS</small><h2 data-i18n="aSubsTitle">Subscriptions across users</h2></div></header><div class="table-wrap"><table><thead><tr><th data-i18n="aOwner">Owner</th><th data-i18n="aEmail">Email</th><th data-i18n="aPlan">Plan</th><th data-i18n="aStatus">Status</th><th data-i18n="aStarted">Started</th><th data-i18n="aPeriodEnd">Period end</th><th data-i18n="aCancelled">Cancelled</th></tr></thead><tbody id="adminSubscriptionsBody"></tbody></table></div></section><section class="admin-section"><header><div><small data-i18n="aTransactionsSmall">TRANSACTIONS</small><h2 data-i18n="aTransactions">Payment transactions</h2></div></header><div id="adminTransactions"><p data-i18n="aNay">Not available yet.</p></div></section><section class="admin-section"><header><div><small data-i18n="aRevenueSmall">REVENUE</small><h2 data-i18n="aRevenue">Revenue reports</h2></div></header><div id="adminRevenue"><p data-i18n="aNay">Not available yet.</p></div></section></section>
   <section class="admin-view" data-admin-panel="reports"><div class="page-head"><div><h1 data-i18n="adminReports">Reports</h1><p class="lead" data-i18n="adminReportsLead">Real platform counts. Revenue appears only when backed by real payment data.</p></div></div><div class="stat-grid" id="adminReportsCounts"></div><section class="admin-section"><header><div><small data-i18n="aRevenueSmall">REVENUE</small><h2 data-i18n="aRevenue">Revenue</h2></div></header><div id="adminReportsRevenue"><p data-i18n="aNay">Not available yet.</p></div></section></section>
@@ -635,6 +652,14 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 <div class="admin-section" id="adminServiceCenter">
 <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:14px"><button type="button" class="button ghost" data-service-tab="providers" aria-pressed="true" data-i18n="adminEmailProviders">Providers</button><button type="button" class="button ghost" data-service-tab="services" aria-pressed="false" data-i18n="adminEmailServices">Services</button><button type="button" class="button ghost" data-service-tab="inbox" aria-pressed="false" data-i18n="adminEmailInbox">Support Inbox</button><button type="button" class="button ghost" id="adminServiceRefresh" data-i18n="adminEmailRefresh">Refresh status</button></div>
 <p id="adminServiceNotice" role="status">Loading…</p>
+<section class="manage-card">
+<h2 data-i18n="feedbackAdminTitle">Administration emails</h2>
+<form id="feedbackRecipientForm">
+<label class="field"><span data-i18n="feedbackRecipientLabel">Complaints and suggestions recipient</span><input id="feedbackRecipient" type="email" maxlength="254" required></label>
+<button id="feedbackRecipientSave" type="submit" class="button ghost" disabled data-i18n="feedbackSave">Save recipient</button>
+<p id="feedbackRecipientStatus" role="status"></p>
+</form>
+</section>
 <section id="adminProvidersTab">
 <h2 data-i18n="adminEmailDelivery">Email Delivery</h2>
 <div class="field-grid">
@@ -662,17 +687,28 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 <section id="adminInboxTab" hidden>
 <div class="mailbox">
 <aside class="mailbox-folders" aria-label="Mail folders">
-  <h2 data-i18n="adminMailMessagesTitle">Email Messages</h2>
-  <button type="button" class="button" id="adminMailComposeOpen">+ رسالة جديدة · Compose</button>
+  <div class="mailbox-brand">
+    <span class="mailbox-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg></span>
+    <h2 data-i18n="adminMailMessagesTitle">Email Messages</h2>
+  </div>
+  <button type="button" class="button" id="adminMailComposeOpen" data-i18n="adminMailComposeNew">New message</button>
   <nav aria-label="Mail folders">
     <button type="button" id="adminMailReceived" data-i18n="adminMailReceived" aria-current="page">Received</button>
     <button type="button" id="adminMailSent" data-i18n="adminMailSent">Sent</button>
+    <button type="button" id="adminMailComplaints">Complaints</button>
+    <button type="button" id="adminMailSuggestions">Suggestions</button>
     <button type="button" id="adminMailDrafts">مسودات · Drafts</button>
+    <button type="button" id="adminMailArchive">Archive</button>
+    <button type="button" id="adminMailTrash">Trash</button>
   </nav>
-  <p class="mailbox-address" dir="ltr">support@opencode-gateway.codes</p>
+  <div class="mailbox-addresses" dir="ltr">
+    <p class="mailbox-address">support@opencode-gateway.codes</p>
+    <p class="mailbox-address" id="mailboxFeedbackAddress" hidden></p>
+  </div>
 </aside>
 <div class="mailbox-main">
   <header class="mailbox-toolbar">
+    <h3 id="adminMailFolderTitle">Received</h3>
     <label class="mailbox-search"><span class="sr-only">بحث في الرسائل المحملة · Search loaded messages</span><input id="adminMailSearch" type="search" placeholder="بحث في الرسائل · Search mail" aria-label="Search loaded messages"></label>
     <button type="button" class="button ghost small" id="adminInboxRead" data-i18n="adminMailRefresh">Refresh messages</button>
   </header>
@@ -682,31 +718,53 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     <div id="adminInboxMessages" class="mailbox-list" aria-live="polite"></div>
     <section id="adminMailReader" class="mailbox-reader" aria-label="Message reader"><p>اختر رسالة لقراءتها · Select a message to read</p></section>
   </div>
+  <button type="button" id="adminLoadOlderFeedback" class="button ghost small" data-i18n="adminLoadOlderFeedback" hidden>Load older customer messages</button>
 </div>
 </div>
 <div id="adminMailComposeBackdrop" class="mailbox-compose-backdrop" hidden></div>
 <div id="adminMailCompose" hidden class="mailbox-compose" role="dialog" aria-modal="true" aria-labelledby="adminComposeTitle">
-  <header class="mail-compose-head"><h3 id="adminComposeTitle">رسالة جديدة · New message</h3><div><button type="button" id="adminComposeExpand" class="button ghost small" aria-pressed="false" aria-label="Expand composer">تكبير · Expand</button><button type="button" id="adminComposeClose" class="button ghost small" aria-label="Close composer">×</button></div></header>
+  <header class="mail-compose-head"><h3 id="adminComposeTitle" data-i18n="adminMailComposeNew">New message</h3><div><button type="button" id="adminComposeExpand" class="button ghost small" aria-pressed="false" aria-label="Expand composer">تكبير · Expand</button><button type="button" id="adminComposeClose" class="button ghost small" aria-label="Close composer">×</button></div></header>
   <div class="mail-compose-fields">
-  <label class="field"><span>إلى · To</span><input type="email" id="adminComposeTo" maxlength="254" autocomplete="off" required></label>
-  <label class="field"><span>الموضوع · Subject</span><input type="text" id="adminComposeSubject" maxlength="300" required></label>
-  <label class="field"><span>الرسالة · Message</span><textarea id="adminComposeBody" rows="9" maxlength="100000" required></textarea></label>
+  <label class="field"><span data-i18n="adminMailComposeTo">To</span><input type="email" id="adminComposeTo" maxlength="254" autocomplete="off" required></label>
+  <label class="field"><span data-i18n="adminMailComposeSubject">Subject</span><input type="text" id="adminComposeSubject" maxlength="300" required></label>
+  <label class="field"><span data-i18n="adminMailComposeBody">Message</span><textarea id="adminComposeBody" rows="9" maxlength="100000" required></textarea></label>
   </div>
-  <footer class="mail-compose-footer"><p class="mail-compose-hint">رسالة نصية · بدون مرفقات / Plain text · no attachments</p>
-  <div class="mail-compose-actions"><button type="button" class="button" id="adminComposeSend">إرسال · Send</button><button type="button" class="button ghost" id="adminComposeSaveDraft">حفظ مسودة · Save draft</button><button type="button" class="button ghost" id="adminComposeCancel">إلغاء · Cancel</button></div>
+  <footer class="mail-compose-footer"><p class="mail-compose-hint" data-i18n="adminMailComposeHint">Plain text · no attachments</p>
+  <div class="mail-compose-actions"><button type="button" class="button" id="adminComposeSend" data-i18n="adminMailComposeSend">Send</button><button type="button" class="button ghost" id="adminComposeSaveDraft" data-i18n="adminMailComposeDraft">Save draft</button><button type="button" class="button ghost" id="adminComposeCancel" data-i18n="adminMailComposeCancel">Cancel</button></div>
   <p id="adminComposeStatus" role="status"></p></footer>
 </div>
 
-<details style="margin-top:18px"><summary data-i18n="adminMailConnection">Connection diagnostics</summary>
+<details class="mailbox-connection"><summary data-i18n="adminMailConnection">Connection diagnostics</summary>
 <p class="lead" data-i18n="adminMailConnectionHelp">Messages are retrieved from Resend, not fabricated.</p><p>للقراءة استخدم مفتاح Resend بصلاحية Full access؛ مفتاح Sending access للإرسال فقط. يُحفظ مفتاح القراءة منفصلًا ولا يغيّر مفتاح الإرسال. / Use a Resend Full access key for mailbox reads; sending credentials stay separate.</p>
 <label class="field"><span data-i18n="adminMailReadKey">Read-capable Resend API key</span><input id="adminInboxApiKey" type="password" autocomplete="new-password"></label>
 <button type="button" class="button ghost small" id="adminInboxSaveKey" data-i18n="adminMailSaveKey">Save encrypted key</button>
+<section class="mailbox-webhook">
+  <h3 data-i18n="adminResendWebhookTitle">Receive new mail from Resend</h3>
+  <p data-i18n="adminResendWebhookHelp">Add this URL to Resend Webhooks and select email.received. Then save the signing secret shown by Resend.</p>
+  <code dir="ltr">https://opencode-gateway.codes/api/support/resend/webhook</code>
+  <label class="field"><span data-i18n="adminResendWebhookSecretLabel">Webhook signing secret</span><input id="adminResendWebhookSecret" type="password" autocomplete="off" maxlength="512"></label>
+  <button type="button" class="button ghost small" id="adminResendWebhookSave" data-i18n="adminResendWebhookSave">Save signing secret</button>
+  <p id="adminResendWebhookStatus" role="status"></p>
+</section>
 </details></section>
 <section id="adminServicesTab" hidden><h2>تفعيل الخدمات · Service Toggles</h2><div id="adminServiceToggles" aria-live="polite"></div><p class="lead">اضغط بطاقة الخدمة لتغيير إعدادها. الخدمات غير المنفّذة موضحة في القسم المطوي.</p></section>
 </div></section>
   <section class="admin-view" data-admin-panel="security"><div class="page-head"><div><h1 data-i18n="adminSecurity">Security</h1><p class="lead" data-i18n="aNay">Not available yet.</p></div></div><div class="admin-section"><p data-i18n="aAdminSecurityNotAvail">Admin security settings are not available yet.</p></div></section>
   <section class="admin-view" data-admin-panel="account"><div class="page-head"><div><h1 data-i18n="adminPersonal">Personal account</h1><p class="lead" data-i18n="aPersonalLead">Your own account. Administrative controls are on the other pages.</p></div></div><div id="adminAccountPanel"></div></section>
   </div></section></main>
+  <button id="quickSupportLauncher" class="button quick-support-launcher" type="button" aria-expanded="false" aria-controls="quickSupportDialog">
+    <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+    <span data-i18n="quickSupportTitle">Quick support</span>
+  </button>
+  <dialog id="quickSupportDialog" class="quick-support-dialog" aria-labelledby="quickSupportTitle">
+    <header class="quick-support-header">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <h2 id="quickSupportTitle" data-i18n="quickSupportTitle">Quick support</h2>
+      <button id="quickSupportClose" class="button ghost small" type="button" aria-label="Close quick support"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+    </header>
+    <div id="quickSupportBody" class="client-support-composer"></div>
+    <div class="quick-support-actions"><button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">View my messages</button></div>
+  </dialog>
   <div class="toast" id="toast"></div><div class="backdrop" id="backdrop"></div>
   <script>
   // Unified App Shell (DOM structure only). Loaded before app.js so the existing
@@ -850,18 +908,34 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .email-services-upcoming{grid-column:1/-1;padding:16px 20px;border:1px solid var(--line);border-radius:14px}.email-services-upcoming summary{cursor:pointer;font-weight:600}.email-services-upcoming ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:16px 0;color:var(--muted)}
 #verifyEmailCode{width:100%;box-sizing:border-box;text-align:center;font-size:30px;font-variant-numeric:tabular-nums;letter-spacing:.35em;padding:15px!important}#verifyEmailForm .text-link{display:block;margin:14px auto 0}#verifyEmailDestination{overflow-wrap:anywhere}
 /* Scoped mailbox: native Resend data, separate folder/list/reader surfaces. */
-#adminInboxTab .mailbox{display:grid;grid-template-columns:190px minmax(0,1fr);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-height:540px;background:var(--panel)}
-#adminInboxTab .mailbox-folders{padding:20px 12px;background:var(--panel2);border-inline-end:1px solid var(--line)}
-#adminInboxTab .mailbox-folders h2{font-size:16px;margin:0 8px 20px}#adminInboxTab .mailbox-folders nav{display:grid;gap:4px;margin-top:20px}
+#adminInboxTab .mailbox{display:grid;grid-template-columns:210px minmax(0,1fr);border:1px solid var(--line);border-radius:22px;overflow:hidden;min-height:540px;background:var(--panel)}
+#adminInboxTab .mailbox-folders{padding:20px 14px;background:var(--panel2);border-inline-end:1px solid var(--line)}
+#adminInboxTab .mailbox-brand{display:flex;align-items:center;gap:10px;margin-block-end:20px}
+#adminInboxTab .mailbox-symbol{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:12px;background:var(--soft);color:var(--primary)}
+#adminInboxTab .mailbox-symbol svg{width:21px;height:21px}
+#adminInboxTab .mailbox-folders h2{font-size:15px;margin:0;line-height:1.4}
+#adminMailComposeOpen{width:100%;min-height:44px}
+#adminMailFolderTitle{font-size:1.1rem;margin:0;flex:none}#adminInboxTab .mailbox-folders nav{display:grid;gap:4px;margin-top:20px}
 #adminInboxTab .mailbox-folders nav button{border:0;background:transparent;color:inherit;text-align:start;border-radius:10px;padding:11px 14px;font:inherit;cursor:pointer}
 #adminInboxTab .mailbox-folders nav button[aria-current=page]{background:var(--soft);font-weight:700;color:var(--text,#182d49)}
-#adminInboxTab .mailbox-address{font-size:11px;overflow-wrap:anywhere;margin:24px 8px;opacity:.7}
+#adminInboxTab .mailbox-addresses{margin-block-start:20px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#adminInboxTab .mailbox-address{font-size:11px;overflow-wrap:anywhere;margin:0;color:var(--muted)}
+#adminInboxTab .mailbox-address+.mailbox-address{margin-block-start:6px}
+#adminInboxTab .mailbox-connection{margin-block-start:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+#adminInboxTab .mailbox-connection summary{font-weight:650;cursor:pointer}
+#adminInboxTab .mailbox-webhook{margin-block-start:18px;padding-block-start:14px;border-block-start:1px solid var(--line)}
+#adminInboxTab .mailbox-webhook h3{margin:0 0 6px}
+#adminInboxTab .mailbox-webhook code{display:block;overflow-wrap:anywhere;margin-block:10px}
+#adminInboxTab .mailbox-webhook .field{max-width:540px}
 #adminInboxTab .mailbox-main{min-width:0}#adminInboxTab .mailbox-toolbar{display:flex;gap:12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
 #adminInboxTab .mailbox-search{flex:1;min-width:0}#adminMailSearch{width:100%;border-radius:12px;padding:11px 14px}
 #adminMailSendReceipt:empty{display:none}#adminMailSendReceipt{margin:12px 16px;padding:12px 16px;border:1px solid var(--primary);background:var(--soft);color:var(--text);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
-#adminInboxStatus{margin:0;padding:10px 16px;font-size:13px;min-height:38px}#adminInboxTab .mailbox-columns{display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,1.15fr)}
+#adminInboxStatus{margin:0;padding:10px 16px;font-size:13px;min-height:38px}#adminInboxStatus[data-state=error]{margin:10px 14px;padding:10px 12px;border-inline-start:3px solid var(--danger);border-radius:8px;background:var(--panel2);overflow-wrap:anywhere}#adminInboxTab .mailbox-columns{display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,1.15fr)}
 #adminInboxTab .mailbox-list{min-width:0;max-height:620px;overflow:auto;border-inline-end:1px solid var(--line)}
-#adminInboxTab .mailbox-row{display:grid;width:100%;gap:6px;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+#adminInboxTab .mailbox-row{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;width:100%;gap:10px;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:16px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+#adminInboxTab .mailbox-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--soft);color:var(--primary);font-weight:750}
+#adminInboxTab .mailbox-row-content{display:grid;gap:4px;min-width:0}
+#adminInboxTab .mailbox-row-date{font-variant-numeric:tabular-nums}
 #adminInboxTab .mailbox-row[hidden]{display:none}
 #adminInboxTab .mailbox-row:hover,#adminInboxTab .mailbox-row[aria-pressed=true]{background:var(--soft)}#adminInboxTab .mailbox-row strong{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 #adminInboxTab .mailbox-row small{font-size:12px;opacity:.75;overflow-wrap:anywhere}#adminInboxTab .mailbox-row:focus-visible{outline:2px solid var(--primary);outline-offset:-3px}
@@ -882,17 +956,88 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 #adminInboxTab .mail-compose-hint{font-size:12px;color:var(--muted);margin:0 0 12px}#adminComposeStatus{margin:10px 0 0;font-size:13px;overflow-wrap:anywhere}
 #adminInboxTab .mailbox-compose.is-expanded{width:calc(100vw - 32px);height:calc(100dvh - 32px);max-height:calc(100dvh - 32px)}
 @media(max-width:650px){#adminInboxTab .mailbox-compose{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);min-height:calc(100dvh - 32px);border-radius:14px}#adminInboxTab .mail-compose-fields{padding:16px}#adminInboxTab .mail-compose-head,#adminInboxTab .mail-compose-footer{padding:14px 16px}#adminInboxTab .mailbox-compose textarea{min-height:230px}#adminInboxTab .mail-compose-head h3{font-size:16px}}
-@media(max-width:1050px){#adminInboxTab .mailbox{grid-template-columns:155px minmax(0,1fr)}#adminInboxTab .mailbox-columns{grid-template-columns:1fr}#adminInboxTab .mailbox-reader{border-top:1px solid var(--line)}}
-@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-folders h2,#adminInboxTab .mailbox-address{display:none}#adminInboxTab .mailbox-folders nav{display:flex;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%}}
+@media(max-width:1050px){#adminInboxTab .mailbox{grid-template-columns:175px minmax(0,1fr)}#adminInboxTab .mailbox-columns{grid-template-columns:1fr}#adminInboxTab .mailbox-reader{border-top:1px solid var(--line)}}
+@media(max-width:650px){#adminInboxTab .mailbox{grid-template-columns:1fr;min-height:400px}#adminInboxTab .mailbox-folders{padding:14px;border-inline-end:0}#adminInboxTab .mailbox-brand,#adminInboxTab .mailbox-addresses{display:none}#adminInboxTab .mailbox-folders nav{display:flex;flex-wrap:wrap;margin-top:12px}#adminInboxTab .mailbox-folders nav button{flex:1;text-align:center;padding:9px}#adminInboxTab .mailbox-reader{display:none}#adminInboxTab .mailbox.has-selection .mailbox-reader{display:block}#adminInboxTab .mailbox.has-selection .mailbox-list{display:none}#adminInboxTab .mailbox-toolbar{flex-wrap:wrap}#adminInboxTab .mailbox-search{flex-basis:100%;order:1}#adminInboxRead{margin-inline-start:auto}}
 .mailbox-compose input[type=email]{direction:ltr;text-align:start}
+.client-support-composer[hidden],.support-history[hidden],.support-history button[hidden]{display:none}
+.client-support-page{max-width:1120px;margin-inline:auto}
+.client-support-header{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:clamp(18px,4vw,36px);margin-block-end:20px;border:1px solid var(--line);border-radius:20px;background:var(--soft)}
+.client-support-header h1{margin:0;font-size:clamp(1.45rem,3vw,2rem)}
+.client-support-header .lead{margin:.55rem 0 0;color:var(--text)}
+.client-support-symbol{width:46px;height:46px;flex:none;color:var(--primary)}
+.client-support-content{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
+.quick-support-launcher{display:none;position:fixed;z-index:46;right:max(18px,env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));min-height:44px;align-items:center;gap:8px;border-radius:999px;padding-inline:16px;box-shadow:var(--shadow)}
+body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active) .quick-support-launcher:not([aria-expanded=true]){display:inline-flex}
+.quick-support-launcher.button{background:#15803d;border-color:#15803d;color:#fff;box-shadow:0 0 12px #22c55e70;animation:quick-support-glow 2.8s ease-in-out infinite}
+.quick-support-launcher.button:hover,.quick-support-launcher.button:focus-visible{background:#166534;border-color:#166534;color:#fff}
+@keyframes quick-support-glow{0%,100%{box-shadow:0 0 7px #22c55e65}50%{box-shadow:0 0 17px 3px #22c55e90}}
+@media(prefers-reduced-motion:reduce){.quick-support-launcher.button{animation:none}}
+.quick-support-dialog{position:fixed;inset:auto max(18px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) auto;z-index:70;margin:0;padding:0;width:min(420px,calc(100% - 36px));max-height:calc(100dvh - 36px);overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 18px 56px #101e3f40}
+.quick-support-header{position:static;display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--soft);border-block-end:1px solid var(--line)}
+.quick-support-header h2{flex:1;margin:0;font-size:1.08rem}
+.quick-support-header .ui-icon{color:var(--primary)}
+.quick-support-dialog #quickSupportBody{padding:16px}
+.quick-support-dialog #quickSupportBody form{gap:12px}
+.quick-support-dialog #quickSupportBody textarea{min-height:112px;height:112px;font-size:16px}
+.quick-support-actions{padding:0 16px 14px}
+@media(max-width:600px){
+  body:has(#workspacePage.active) .quick-support-launcher{top:calc(64px + env(safe-area-inset-top,0px));bottom:auto;right:auto;left:8px;width:36px;min-height:36px;height:36px;padding:0;justify-content:center;gap:0;box-shadow:none}
+  body:has(#workspacePage.active) .quick-support-launcher span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  body:has(#workspacePage.active) .quick-support-launcher svg{width:19px;height:19px}
+  .quick-support-dialog{right:max(10px,env(safe-area-inset-right,0px));width:min(420px,calc(100% - 20px))}
+}
+.client-support-content .support-tabs{padding:12px clamp(14px,3vw,28px);background:var(--panel2)}
+.client-support-content .support-tabs button{min-height:42px;padding-inline:16px}
+.client-support-body{padding:clamp(16px,4vw,36px)}
+.client-support-composer h2{margin:0 0 18px;font-size:1.2rem}
+.client-support-composer form{display:grid;gap:18px}
+.client-support-composer label{display:grid;gap:8px;font-weight:650}
+.client-support-composer :is(select,textarea){box-sizing:border-box;max-width:100%;width:100%;padding:12px 14px;border:1px solid var(--control-edge,var(--line));border-radius:12px;background:var(--control-fill,var(--panel2));color:var(--text);font:inherit;font-size:1rem;font-weight:400}
+.client-support-composer select{max-width:380px;min-height:46px}
+.client-support-composer textarea{min-height:230px;resize:vertical;line-height:1.75}
+.client-support-composer footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-block-start:1px solid var(--line);padding-block-start:16px}
+.client-support-composer footer small{color:var(--muted)}
+.client-support-composer .support-send{min-height:44px;padding-inline:23px}
+.client-support-body>.support-history{padding:0}
+.client-support-content :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media(max-width:600px){.client-support-symbol{display:none}.client-support-composer textarea{min-height:180px}.client-support-composer .support-send{width:100%}}
+.support-tabs{display:flex;gap:8px;padding:9px 20px;border-block-end:1px solid var(--line)}
+.support-tabs button[aria-pressed=true]{background:var(--soft);color:var(--text);font-weight:750}
+.support-history{display:grid;gap:10px;padding:14px 20px}
+.support-history>button{justify-self:start}
+.support-history-status{margin:0;overflow-wrap:anywhere}
+.support-history-status:empty{display:none}
+.support-history-list{display:grid;gap:8px}
+.support-history-card{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.support-history-card summary{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;background:var(--panel2);cursor:pointer}
+.support-history-state{margin-inline-start:auto;padding:3px 8px;background:var(--soft);border-radius:8px;font-size:.8rem;font-weight:650}
+.support-history-preview{flex-basis:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.support-history-body{padding:10px 12px}
+.support-history-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.support-history-sender{overflow-wrap:anywhere}
+.support-history-reply{border-inline-start:3px solid var(--primary);background:var(--soft);padding:10px 12px}
+.support-history-reply small{margin-inline-start:8px}
+.support-history form label{display:grid;gap:6px}
+.support-history textarea{width:100%;box-sizing:border-box;margin-block-end:8px}
+#adminInboxTab .mailbox-message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-block-end:12px}
+#adminInboxTab .mailbox-message-actions .button{min-height:40px}
+#adminLoadOlderFeedback{margin:14px}
+#adminLoadOlderFeedback[hidden]{display:none}
+#adminInboxTab .mailbox-message-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin:12px 0 18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+#adminInboxTab .mailbox-message-details dt{color:var(--muted);font-size:.8rem}
+#adminInboxTab .mailbox-message-details dd{margin:4px 0 0;overflow-wrap:anywhere;unicode-bidi:plaintext}
+#adminInboxTab .mailbox-row .support-history-state{justify-self:start;margin:0}
+#adminInboxTab .mailbox-reader .support-history-reply{margin-block-start:18px}
+#adminInboxTab .mailbox-reader .support-history-reply label{display:grid;gap:8px}
+#adminInboxTab .mailbox-reader .support-history-reply textarea{width:100%;box-sizing:border-box;margin-block-end:8px}
 .mailbox-search .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
-  <script defer src="app.js?v=20261128-budget-modes-v3"></script>
-  <script defer src="enhancements.js?v=20261117-dynamic-stripe-billing-v1"></script>
-  <script defer src="native-session-client.js?v=20261128-budget-modes-v5"></script>
-  <script type="application/json" id="managementAsset" data-src="management.js?v=20261129-provider-search-v3"></script>
+  <script defer src="app.js?v=20261204-preview-capacity"></script>
+  <script defer src="enhancements.js?v=20261204-plan-preview-limits"></script>
+  <script defer src="native-session-client.js?v=preview-consent-20261206"></script>
+  <script type="application/json" id="managementAsset" data-src="management.js?v=preview-repositories-20261206"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261129-budget-models-v13"></script>
+  <script defer src="dashboards.js?v=20261206-task-mode-toggle"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.

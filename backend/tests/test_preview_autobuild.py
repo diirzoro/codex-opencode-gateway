@@ -70,7 +70,7 @@ def test_build_profile_retains_network_and_host_limits():
     assert args[args.index('--network')+1]=='none'
     assert '--read-only' in args and '10001:10001' in args
     assert 'type=bind,src=/var/lib/preview-worker/jobs/test/packages,dst=/preview-packages,readonly' in args
-    assert '/build:rw,nosuid,nodev,size=384m,mode=1777' in args
+    assert '/build:rw,nosuid,nodev,exec,size=384m,mode=1777' in args
     assert args[args.index('--cpus')+1]=='0.5'
 
 def test_real_offline_npm_uses_verified_tar_without_install_hooks(tmp_path):
@@ -179,3 +179,319 @@ def test_building_status_does_not_issue_browser_access():
         with urlopen(request) as response:result=json.load(response)
         assert result['state']=='building' and result['browser_lease'] is None
     finally:server.shutdown();thread.join();server.server_close()
+
+
+def test_vite_frontend_is_prepared_from_split_project(monkeypatch, tmp_path):
+    from app.services import preview_runner as runner, workspaces
+
+    workspace = SimpleNamespace(id='11111111-1111-1111-1111-111111111111')
+    monkeypatch.setattr(workspaces, 'root_for', lambda workspace: tmp_path)
+    monkeypatch.setenv('PREVIEW_REACT_BUILD_ENABLED', '1')
+    frontend = tmp_path / 'frontend'
+    frontend.mkdir()
+    (frontend / 'package.json').write_text('{"devDependencies":{"vite":"6.0.0"}}')
+    (frontend / 'package-lock.json').write_text('{"lockfileVersion":3,"packages":{}}')
+    (frontend / 'index.html').write_text('<main>Frontend</main>')
+    (frontend / '.env').write_text('PRIVATE=excluded')
+    backend = tmp_path / 'backend'
+    backend.mkdir()
+    (backend / 'server.py').write_text('# FastAPI entry')
+    (backend / 'requirements.txt').write_text('fastapi')
+    calls = []
+
+    class Worker:
+        def request(self, operation, payload):
+            calls.append(operation)
+            if operation == 'prepare':
+                assert payload['framework'] == 'vite'
+                assert payload['build_static']
+                snapshot = base64.b64decode(payload['archive'])
+                with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
+                    assert set(archive.getnames()) == {'package.json', 'package-lock.json', 'index.html'}
+            return {'state': 'building'} if operation == 'start' else {}
+
+    monkeypatch.setattr(runner, '_worker', Worker)
+    assert runner.plan(workspace)['package_preparation']['package_manager'] == 'npm'
+    assert runner.start(workspace)['state'] == 'building'
+    assert calls == ['status', 'prepare', 'start']
+
+    monkeypatch.delenv('PREVIEW_REACT_BUILD_ENABLED')
+    assert not runner.launch_options(workspace)['profile_available']
+    (frontend / 'dist').mkdir()
+    (frontend / 'dist/index.html').write_text('<main>Built frontend</main>')
+    assert runner.launch_options(workspace)['prebuilt_static']
+
+    (tmp_path / 'package.json').write_text('{"dependencies":{"next":"15.0.0"}}')
+    launch = runner.launch_options(workspace)
+    assert (launch['framework'], launch['source_subdir']) == ('nextjs', None)
+
+
+def test_frontend_snapshot_rejects_directory_symlink(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from app.services import preview_snapshot, workspaces
+
+    workspace = tmp_path / 'workspace'
+    outside = tmp_path / 'outside'
+    workspace.mkdir()
+    outside.mkdir()
+    (outside / 'index.html').write_text('outside source')
+    (workspace / 'frontend').symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(workspaces, 'root_for', lambda workspace_id: workspace)
+    with pytest.raises(HTTPException) as exc:
+        preview_snapshot.export(object(), io.BytesIO(), source_subdir='frontend')
+    assert exc.value.status_code == 403
+
+
+def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
+    import hmac
+    import time
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi import HTTPException, Response
+
+    from app.routes import workspaces as route
+    from app.services import preview_runner as runner
+
+    secret = 'preview-test-signing-key-' * 2
+    monkeypatch.setenv('PI_GATEWAY_INTERNAL_TOKEN', secret)
+    login_id, user_id, workspace_id = (uuid.uuid4() for _ in range(3))
+    now = datetime.now(timezone.utc)
+    login = SimpleNamespace(user_id=user_id, revoked_at=None, created_at=now, last_seen_at=now,
+                            expires_at=now + timedelta(hours=1),
+                            user=SimpleNamespace(status='active', password_hash='fixture'))
+    db = SimpleNamespace(get=lambda model, identifier: login if identifier == login_id else None)
+    workspace = object()
+    calls = []
+
+    def owned(_db, _model, identifier, owner):
+        assert identifier == workspace_id and owner == user_id
+        return workspace
+
+    def start(current, *, limits):
+        assert current is workspace and limits == (300, 20)
+        calls.append('start')
+        return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
+
+    monkeypatch.setattr(route.manager, 'owned', owned)
+    monkeypatch.setattr(cache, 'user_dependency_limits', lambda db, user: (300, 20))
+    monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
+    monkeypatch.setattr(runner, 'status', lambda current: {
+        'state': 'blocked', 'mode': 'isolated_runner_required',
+        'launch': {'source_subdir': 'frontend', 'profile_available': True}})
+    monkeypatch.setattr(runner, 'start', start)
+    monkeypatch.setattr(runner, 'fetch_asset', lambda current, path: Response('private application'))
+    expires = int(time.time()) + 30
+    request_body = route.AgentPreviewRequest(login_id=login_id, operation='start', expires=expires)
+    signature = hmac.new(secret.encode(), f'preview-v1:{workspace_id}:{login_id}:start:{expires}'.encode(),
+                         hashlib.sha256).hexdigest()
+    request = SimpleNamespace(headers={'x-pi-preview-signature': signature})
+
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(uuid.uuid4(), request_body, request, db)
+    assert error.value.status_code == 401 and not calls
+    status_body = request_body.model_copy(update={'operation': 'status'})
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(workspace_id, status_body, request, db)
+    assert error.value.status_code == 401 and not calls
+    assert route.agent_preview(workspace_id, request_body, request, db) == {
+        'state': 'running', 'mode': 'built_static', 'frontend_only': True,
+        'reason': None, 'http_status': 200}
+    login.revoked_at = now
+    with pytest.raises(HTTPException) as error:
+        route.agent_preview(workspace_id, request_body, request, db)
+    assert error.value.status_code == 401 and calls == ['start']
+
+
+def test_yarn_classic_mirror_uses_verified_npm_tarballs(tmp_path, monkeypatch):
+    body = b'verified archive'
+    locked_integrity = integrity(body)
+    lock = ('# yarn lockfile v1\n\n"@scope/package@1.0.0":\n'
+            '  version "1.0.0"\n'
+            '  resolved "https://registry.yarnpkg.com/@scope/package/-/package-1.0.0.tgz#'
+            + 'a' * 40 + '"\n  integrity ' + locked_integrity + '\n')
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+    expected = 'https://registry.npmjs.org/@scope/package/-/package-1.0.0.tgz'
+
+    def fetch(item, root, deadline):
+        assert item == (expected, locked_integrity)
+        return locked_integrity, body
+
+    monkeypatch.setattr(cache, '_fetch', fetch)
+    packages = cache.prepare(snapshot, cache_root=tmp_path, allow_download=True)
+    cache.stage(packages, tmp_path / 'mirror')
+    assert (tmp_path / 'mirror/@scope-package-1.0.0.tgz').read_bytes() == body
+    invalid_lock = lock.replace('registry.yarnpkg.com', 'packages.example.org')
+    with pytest.raises(cache.PackagePreparationError):
+        cache.prepare(tgz({'yarn.lock': invalid_lock.encode()}, mode='w'), cache_root=tmp_path)
+    packages[0]['mirror_name'] = '../outside.tgz'
+    with pytest.raises(cache.PackagePreparationError):
+        cache.stage(packages, tmp_path / 'invalid')
+
+
+def test_yarn_preview_prepares_and_stages_more_than_250_packages(tmp_path, monkeypatch):
+    body = b'verified tarball fixture'
+    checksum = integrity(body)
+    lock = '# yarn lockfile v1\n\n' + '\n'.join(
+        f'package-{index}@1.0.0:\n'
+        '  version "1.0.0"\n'
+        f'  resolved "https://registry.npmjs.org/package-{index}/-/package-{index}-1.0.0.tgz"\n'
+        f'  integrity {checksum}\n'
+        for index in range(537)
+    )
+    monkeypatch.setattr(cache, '_fetch', lambda item, root, deadline: (checksum, body))
+    mirror = tmp_path / 'mirror'
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+    with pytest.raises(cache.PlanDependencyLimit, match='300 preview packages'):
+        cache.prepare(snapshot, cache_root=tmp_path, storage_mb=50)
+    assert [cache.dependency_limits(mb) for mb in [50, 100, 150, 250, 1000]] == [
+        (300, 20), (400, 25), (550, 32), (640, 40), (640, 40)]
+    packages = cache.prepare(snapshot, cache_root=tmp_path, storage_mb=250, allow_download=True)
+    cache.stage(packages, mirror)
+    assert len(list(mirror.iterdir())) == 537
+    assert (mirror / 'package-536-1.0.0.tgz').read_bytes() == body
+    with pytest.raises(cache.PackagePreparationError, match='Invalid package cache'):
+        cache.stage([packages[0]] * (cache.MAX_PACKAGES + 1), tmp_path / 'over-limit')
+
+
+def test_verified_plan_preview_overrides_respect_worker_ceiling(monkeypatch):
+    from app.routes.admin import PlanPatch
+    from app.services import storage_policy
+
+    plan = SimpleNamespace(storage_mb=100, preview_max_packages=575, preview_max_mib=None)
+    monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: plan)
+    customer = SimpleNamespace(id='customer', role='customer')
+    assert cache.user_dependency_limits(None, customer) == (575, 25)
+
+    with pytest.raises(ValueError):
+        PlanPatch(preview_max_packages=641)
+    with pytest.raises(ValueError):
+        PlanPatch(preview_max_mib=41)
+    assert PlanPatch(preview_max_packages=None).model_dump(exclude_unset=True) == {
+        'preview_max_packages': None}
+    monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: None)
+    assert cache.user_dependency_limits(None, customer) == (300, 20)
+
+
+def test_shared_package_cache_retains_reused_archive_within_disk_budget(tmp_path, monkeypatch):
+    import time
+
+    body = b'public package archive'
+    expected = hashlib.sha512(body).digest()
+    popular = tmp_path / hashlib.sha256(expected).hexdigest()
+    unused = tmp_path / ('a' * 64)
+    poison = tmp_path / ('b' * 64)
+    popular.write_bytes(body)
+    unused.write_bytes(body)
+    poison.write_bytes(body)
+    now = time.time()
+    os.utime(popular, (now - 100, now - 100))
+    os.utime(unused, (now - 50, now - 50))
+    os.utime(poison, (now - 75, now - 75))
+    monkeypatch.setattr(cache, 'MAX_CACHE', len(body))
+    assert cache._cached(tmp_path, popular.name, expected) == body
+    assert cache._cached(tmp_path, poison.name, b'incorrect hash') is None
+
+    cache._prune_cache(tmp_path)
+
+    assert list(tmp_path.iterdir()) == [popular]
+
+
+def test_yarn_preview_skips_unused_oxide_oxlint_and_typescript_binaries():
+    names = [
+        '@tailwindcss/oxide-win32-x64-msvc', '@tailwindcss/oxide-linux-x64-gnu',
+        '@tailwindcss/oxide-linux-x64-musl', '@tailwindcss/oxide-wasm32-wasi',
+        '@oxlint/binding-darwin-arm64', '@oxlint/binding-linux-x64-musl',
+        '@typescript/typescript-aix-ppc64', '@typescript/typescript-linux-mips64el',
+        '@typescript/typescript-linux-x64',
+    ]
+    lines = []
+    for name in names:
+        basename = name.split('/')[-1]
+        lines.append(
+            f'"{name}@1.0.0":\n  version "1.0.0"\n'
+            f'  resolved "https://registry.npmjs.org/{name}/-/{basename}-1.0.0.tgz"\n'
+            f'  integrity {integrity(name.encode())}\n'
+        )
+    lock = '# yarn lockfile v1\n\n' + '\n'.join(lines)
+    packages = cache._snapshot_packages(tgz({'yarn.lock': lock.encode()}, mode='w'))
+    assert [url.split('/-/')[0].removeprefix('https://registry.npmjs.org/') for url, _, _ in packages] == [
+        '@tailwindcss/oxide-linux-x64-musl', '@tailwindcss/oxide-wasm32-wasi',
+        '@oxlint/binding-linux-x64-musl', '@typescript/typescript-linux-x64',
+    ]
+
+
+def test_customer_preview_reuses_only_verified_local_archives(tmp_path, monkeypatch):
+    import hashlib
+
+    body = b'shared verified tarball'
+    checksum = integrity(body)
+    lock = '# yarn lockfile v1\n\nfoo@1.0.0:\n  version "1.0.0"\n'
+    lock += '  resolved "https://registry.npmjs.org/foo/-/foo-1.0.0.tgz"\n'
+    lock += f'  integrity {checksum}\n'
+    snapshot = tgz({'yarn.lock': lock.encode()}, mode='w')
+
+    def forbidden(*args):
+        pytest.fail('A customer preview attempted to download a package')
+
+    monkeypatch.setattr(cache, '_fetch', forbidden)
+    with pytest.raises(cache.PreviewPackagesNotCached):
+        cache.prepare(snapshot, cache_root=tmp_path)
+    path = tmp_path / hashlib.sha256(cache.digest_for(checksum)).hexdigest()
+    path.write_bytes(body)
+    assert len(cache.prepare(snapshot, cache_root=tmp_path)) == 1
+    path.write_bytes(b'corrupted')
+    with pytest.raises(cache.PreviewPackagesNotCached):
+        cache.prepare(snapshot, cache_root=tmp_path)
+
+
+@pytest.mark.parametrize("status,detail,expected", [
+    (402, "package limit", True),
+    (422, {"code": "preview_packages_not_cached"}, True),
+    (422, {"code": "invalid_source"}, False),
+    (422, "invalid source", False),
+    (403, "forbidden", False),
+    (503, "worker unavailable", False),
+])
+def test_external_fallback_is_narrow(status, detail, expected):
+    from fastapi import HTTPException
+    from app.services.github_preview_jobs import external_fallback
+    assert external_fallback(HTTPException(status, detail)) is expected
+
+
+def test_preview_settings_hide_private_key():
+    from app.routes.admin import public_preview_settings
+    data = public_preview_settings({"preview_app": {"app_id": 123, "installation_id": 456, "private_key": "secret"}})
+    assert not data["key_configured"] and data["repositories"] == []
+
+
+def test_preview_repository_register_migrates_existing_and_hides_keys():
+    from app.routes.admin import public_preview_settings
+    from app.services.github_app_config import preview_records
+    old = {"preview_repository": {"full_name": "owner/first", "template_sha": "a"*40},
+           "preview_app": {"app_id": 1, "installation_id": 2, "private_key": "secret"}}
+    records, active = preview_records(old)
+    assert active == "owner/first"
+    records["owner/second"] = {"repository": {"full_name": "owner/second"}, "app": {"app_id": 3, "installation_id": 4, "private_key": "secret2"}}
+    output = public_preview_settings({"preview_repositories": records, "preview_active": active})
+    assert len(output["repositories"]) == 2
+    assert output["repositories"][0]["active"] and not output["repositories"][1]["active"]
+    assert "private_key" not in json.dumps(output) and "secret" not in json.dumps(output)
+
+
+def test_zip_preview_does_not_fall_back_to_customer_app(monkeypatch):
+    from app.services import github_app_config, github_preview_build
+    from fastapi import HTTPException
+    monkeypatch.setattr(github_app_config, "read", lambda db: {"preview_repository": {"full_name": "owner/old"}})
+    with pytest.raises(HTTPException) as error:
+        github_preview_build.zip_runner_credentials(None, write=True)
+    assert error.value.status_code == 503
+
+
+def test_external_preview_enabled_by_saved_admin_configuration(monkeypatch):
+    from app.services import github_app_config, github_preview_jobs
+    monkeypatch.delenv("GATEWAY_GITHUB_HEAVY_PREVIEW", raising=False)
+    monkeypatch.setattr(github_app_config, "read", lambda db: {"preview_repository": {"full_name": "owner/preview"}, "preview_app": {"app_id": 1}})
+    assert github_preview_jobs.enabled(None)
+    monkeypatch.setenv("GATEWAY_GITHUB_HEAVY_PREVIEW", "0")
+    assert not github_preview_jobs.enabled(None)

@@ -1,6 +1,7 @@
 import json, secrets, uuid
 from urllib.parse import urlsplit
 import ipaddress
+from typing import Literal
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
@@ -8,7 +9,7 @@ from sqlalchemy import select, update, func
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, AuthSession, Workspace, GithubConnection, Country, Region, City
-from ..models.management import BillingMethod, AccountAudit, PasswordReset
+from ..models.management import BillingMethod, AccountAudit, PasswordReset, SupportMessage, SupportEmailPlacement
 from ..schemas.account import RegisterRequest
 from ..security.passwords import hash_password, verify_password
 from ..security.sessions import (hash_session_token, new_reactivation_token,
@@ -22,6 +23,176 @@ router=APIRouter(prefix='/api',tags=['account management'])
 def now(): return datetime.now(timezone.utc)
 def aware(date): return date if date.tzinfo else date.replace(tzinfo=timezone.utc)
 def audit(db,user,action,subject=None): db.add(AccountAudit(actor_id=user.id if user else None,subject_id=subject or (user.id if user else None),action=action))
+
+class CustomerFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    category: Literal["complaint", "suggestion"]
+    message: str = Field(min_length=10, max_length=4000)
+
+
+@router.post("/support/feedback")
+def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_user),
+                           db: Session = Depends(get_db)):
+    from email.message import EmailMessage
+    from ..services import admin_email_config, email_delivery, email_verification
+
+    # Serialize submissions per customer and record the attempt before contacting
+    # the provider. A timeout may occur after acceptance, so never auto-retry.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    action = "support.feedback_attempt"
+    cutoff = now() - timedelta(minutes=10)
+    if db.scalar(select(func.count()).select_from(AccountAudit).where(
+            AccountAudit.subject_id == user.id, AccountAudit.action == action,
+            AccountAudit.created_at >= cutoff)) >= 3:
+        raise HTTPException(429, "Too many messages. Please try again in ten minutes")
+    audit(db, user, action)
+    record = SupportMessage(user_id=user.id, category=data.category, message=data.message)
+    db.add(record)
+    db.flush()
+    reference = record.id
+    db.commit()
+    try:
+        recipient = (admin_email_config.read(db) or {}).get("feedback_recipient")
+        config = email_verification.smtp_settings(db)
+        if not recipient or not email_delivery.ready(config):
+            return {"accepted": True, "id": reference}
+        message = EmailMessage()
+        message["From"] = config["smtp_from"]
+        message["To"] = recipient
+        message["Subject"] = f"OpenCode Gateway · Customer {data.category} · {reference}"
+        message["Reply-To"] = user.email
+        message.set_content(f"Reference: {reference}\nCustomer email: {user.email}\n\n{data.message}")
+        email_delivery.send(config, message)
+    except HTTPException:
+        return {"accepted": True, "id": reference}
+    record.email_accepted = True
+    db.commit()
+    return {"accepted": True, "id": reference}
+
+
+@router.post("/support/resend/webhook")
+async def receive_resend_email(request: Request, db: Session = Depends(get_db)):
+    from sqlalchemy.dialects.postgresql import insert
+    from ..services import admin_email_config, resend_webhook
+
+    config = admin_email_config.read(db) or {}
+    secret = config.get("resend_webhook_secret")
+    if not secret:
+        raise HTTPException(503, "Resend inbound webhook is not configured")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > resend_webhook.MAX_BODY_BYTES:
+            raise HTTPException(413, "Webhook payload exceeds limit")
+        raw.extend(chunk)
+    body = bytes(raw)
+    if not resend_webhook.valid_signature(secret, request.headers, body):
+        raise HTTPException(401, "Invalid webhook signature")
+    try:
+        event = json.loads(body)
+        if not isinstance(event, dict):
+            raise ValueError
+        if event.get("type") != "email.received":
+            return {"accepted": True}
+        data = event["data"]
+        if not isinstance(data, dict):
+            raise ValueError
+        email_id = uuid.UUID(data["email_id"])
+        sender, subject, received_at = (
+            data.get("from", ""), data.get("subject") or "", data.get("created_at", ""))
+        if not all(isinstance(value, str) and "\x00" not in value for value in (sender, subject, received_at)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(422, "Invalid received email event") from error
+
+    recipients = data.get("received_for") or data.get("to")
+    if not resend_webhook.is_support_mail(recipients, resend_webhook.support_mailboxes(config)):
+        return {"accepted": True}
+    statement = insert(SupportEmailPlacement).values(
+        id=email_id, folder="received", sender=sender[:254], subject=subject[:300],
+        received_at=received_at[:64])
+    db.execute(statement.on_conflict_do_nothing(index_elements=[SupportEmailPlacement.id]))
+    db.commit()
+    return {"accepted": True}
+
+
+class SupportReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=4000)
+
+
+def support_message_payload(record):
+    return {
+        "id": record.id,
+        "category": record.category,
+        "message": record.message,
+        "created_at": record.created_at,
+        "status": "replied" if record.replied_at else "received",
+        "reply": record.reply,
+        "replied_at": record.replied_at,
+    }
+
+
+@router.get("/support/feedback")
+def customer_feedback_history(user: User = Depends(require_user), db: Session = Depends(get_db),
+                              offset: int = Query(0, ge=0)):
+    query = select(SupportMessage).where(SupportMessage.user_id == user.id)
+    records = list(db.scalars(query.order_by(
+        SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)))
+    return {"items": [support_message_payload(record) for record in records[:25]], "has_more": len(records) > 25}
+
+
+@router.get("/admin/support/feedback")
+def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depends(get_db),
+                           offset: int = Query(0, ge=0),
+                           folder: Literal["received", "archive", "trash"] = "received",
+                           category: Literal["complaint", "suggestion"] | None = None):
+    query = select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
+    query = query.where(SupportMessage.folder == folder)
+    if category:
+        query = query.where(SupportMessage.category == category)
+    rows = db.execute(query.order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
+    return {
+        "items": [{**support_message_payload(record), "email": email, "username": username,
+                   "email_accepted": record.email_accepted} for record, email, username in rows[:25]],
+        "has_more": len(rows) > 25,
+    }
+
+
+class SupportFolderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: Literal["received", "archive", "trash"]
+
+
+@router.put("/admin/support/feedback/{message_id}/folder")
+def move_support_feedback(message_id: uuid.UUID, data: SupportFolderChange, actor: User = Depends(require_admin),
+                          db: Session = Depends(get_db)):
+    record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
+    if record is None:
+        raise HTTPException(404, "Support message not found")
+    if record.folder != data.folder:
+        record.folder = data.folder
+        audit(db, actor, "support.feedback_" + data.folder, record.user_id)
+        db.commit()
+    return {"folder": data.folder}
+
+
+@router.post("/admin/support/feedback/{message_id}/reply")
+def reply_to_feedback(message_id: uuid.UUID, data: SupportReply, actor: User = Depends(require_admin),
+                      db: Session = Depends(get_db)):
+    record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
+    if record is None:
+        raise HTTPException(404, "Support message not found")
+    if record.folder == "trash":
+        raise HTTPException(409, "Restore this support message before replying")
+    if record.replied_at is not None:
+        raise HTTPException(409, "A reply has already been published")
+    record.reply = data.message
+    record.replied_at = now()
+    audit(db, actor, "support.feedback_reply", record.user_id)
+    db.commit()
+    return support_message_payload(record)
+
+
 def revoke(db,user):
     db.execute(update(AuthSession).where(AuthSession.user_id==user.id,AuthSession.revoked_at.is_(None)).values(revoked_at=now()))
     # Revoke Pi only after the database commit: the timestamp then rejects
@@ -495,6 +666,109 @@ def _ai_pi_registry(db):
     return snapshot if isinstance(snapshot, dict) else {}
 
 
+def _ai_directory_snapshot(policy):
+    rules = json.loads(policy.allowed_providers or "[]")
+    snapshot = rules.get("provider_directory") if isinstance(rules, dict) else None
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def _ai_public_provider_names(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid public provider catalog")
+    providers = {}
+    for provider_id, info in payload.items():
+        if (not isinstance(provider_id, str) or not 0 < len(provider_id) <= 120 or
+                not provider_id.isascii() or
+                not provider_id.replace("-", "").replace("_", "").replace(".", "").isalnum() or
+                not isinstance(info, dict) or info.get("id") != provider_id):
+            continue
+        name = info.get("name")
+        if isinstance(name, str) and name.strip():
+            providers[provider_id] = name.strip()[:200]
+    if not providers or len(providers) > 2000:
+        raise ValueError("Unexpected public provider catalog size")
+    return providers
+
+
+def _ai_provider_directory(db):
+    policy = _ai_get_policy(db)
+    names = _ai_directory_snapshot(policy).get("providers", {})
+    try:
+        pi_rows = _ai_pi_supported_providers(db)
+    except HTTPException as exc:
+        if exc.status_code != 503 or not names:
+            raise
+        pi_rows = []
+    providers = {row["id"]: row for row in pi_rows}
+    for provider_id, name in names.items():
+        providers.setdefault(provider_id, {
+            "id": provider_id, "name": name, "auth_methods": [],
+            "api_key_supported": False, "api_key_model_probe": False,
+            "oauth_link_available": False,
+        })
+    return sorted(providers.values(), key=lambda row: (row["name"].casefold(), row["id"]))
+
+
+def _ai_refresh_provider_directory(*, force=False):
+    """Cache public names only, independently of verification and Pi's catalog."""
+    from ..database import SessionLocal
+    from ..models import PlatformPolicy
+    with SessionLocal() as db:
+        if getattr(getattr(db.bind, "url", None), "database", None) not in {
+            "opencode_gateway", "opencode_gateway_test"
+        }:
+            return False
+        try:
+            _ai_schema(db)
+            snapshot = _ai_directory_snapshot(_ai_get_policy(db))
+            last = snapshot.get("synced_at")
+            if not force and snapshot.get("providers") and isinstance(last, str):
+                if now() - aware(datetime.fromisoformat(last)) < timedelta(days=_AI_REFRESH_DAYS):
+                    return True
+            db.rollback()
+            locked = db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(732062612)")).scalar_one()
+            if not locked:
+                return False
+            with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+                with client.stream("GET", "https://models.dev/api.json") as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 32 * 1024 * 1024:
+                            raise ValueError("Public provider catalog exceeded the size limit")
+            providers = _ai_public_provider_names(json.loads(body))
+            policy = db.scalar(select(PlatformPolicy).where(
+                PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
+            if policy is None:
+                raise ValueError("Provider policy is unavailable")
+            rules = json.loads(policy.allowed_providers or "[]")
+            if isinstance(rules, list):
+                rules = {"allowed": rules, "hidden": []}
+            if not isinstance(rules, dict):
+                raise ValueError("Invalid provider policy")
+            rules["provider_directory"] = {
+                "providers": providers, "synced_at": now().isoformat(),
+            }
+            policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
+            db.commit()
+            return True
+        except (HTTPException, _AiSqlError, _ai_httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+            db.rollback()
+            import logging
+            logging.getLogger(__name__).warning("Provider directory refresh postponed (%s)", type(exc).__name__)
+            return False
+
+
+_AI_ACCOUNT_PROVIDERS = {"cloudflare-workers-ai", "cloudflare-ai-gateway"}
+
+
+def _ai_connection_fields(provider_id):
+    if provider_id not in _AI_ACCOUNT_PROVIDERS:
+        return []
+    return ["account_id", "gateway_id"] if provider_id == "cloudflare-ai-gateway" else ["account_id"]
+
+
 def _ai_pi_supported_providers(db):
     """Search ONLY the last Pi-native registry saved in PostgreSQL.
 
@@ -523,7 +797,8 @@ def _ai_pi_supported_providers(db):
          # independently authenticated verifier before Gateway accepts it.
          "api_key_supported": row.id in _AI_VERIFY_URLS or row.id in probe_ids,
          "api_key_model_probe": row.id in probe_ids and row.id not in _AI_VERIFY_URLS,
-         "oauth_link_available": False}
+         "oauth_link_available": False,
+         "connection_fields": _ai_connection_fields(row.id)}
         for row in rows if row.id in ids
     ]
 
@@ -602,28 +877,36 @@ def _ai_personal_allowed(db, provider_id, model_id=None, rules=None):
 # readable. No account preferences or secrets live in browser storage.
 _AI_CONNECTION_ENVELOPE = "GATEWAY-AI-CONNECTION-V1:"
 
-def _ai_connection_secret_and_models(row):
+def _ai_connection_details(row):
     value = credentials.decrypt(row.ciphertext)
     if not value.startswith(_AI_CONNECTION_ENVELOPE):
-        return value, set()
+        return value, set(), {}
     try:
         payload = json.loads(value[len(_AI_CONNECTION_ENVELOPE):])
         key = payload["key"]
         disabled = payload.get("disabled_models", [])
         if not isinstance(key, str) or not key or not isinstance(disabled, list):
             raise ValueError("Invalid encrypted connection")
-        return key, {x for x in disabled if isinstance(x, str)}
+        fields = payload.get("connection_fields", {})
+        if not isinstance(fields, dict):
+            raise ValueError("Invalid encrypted connection fields")
+        return key, {x for x in disabled if isinstance(x, str)}, fields
     except (ValueError, KeyError, TypeError):
         raise HTTPException(503, "Stored account connection requires recovery") from None
 
 
-def _ai_seal_connection(key, disabled):
-    if not disabled:
+def _ai_connection_secret_and_models(row):
+    key, disabled, _ = _ai_connection_details(row)
+    return key, disabled
+
+
+def _ai_seal_connection(key, disabled, fields=None):
+    if not disabled and not fields:
         return credentials.encrypt(key)
     if len(disabled) > 2000:
         raise HTTPException(422, "Too many model overrides")
     return credentials.encrypt(_AI_CONNECTION_ENVELOPE + json.dumps({
-        "key": key, "disabled_models": sorted(disabled)
+        "key": key, "disabled_models": sorted(disabled), "connection_fields": fields or {}
     }, separators=(",", ":")))
 
 
@@ -767,6 +1050,7 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
                 "platform_models": sorted(shared["models"]) if shared else [],
                 "credential_stored": False,
                 "credential_source": "platform" if shared and not record else "gateway" if record else "none",
+                "connection_fields": _ai_connection_fields(provider.id),
                 "api_key_supported": provider.id in _AI_VERIFY_URLS or provider.id in probe_ids,
                 "api_key_model_probe": provider.id in probe_ids and provider.id not in _AI_VERIFY_URLS,
                 "auth_status": owned[provider.id].auth_status if provider.id in owned else "not_connected",
@@ -778,13 +1062,42 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
     return result
 
 
+def _ai_free_platform_defaults(rows):
+    """Suggest only published, explicitly free model IDs with zero catalog prices."""
+    defaults = {}
+    for provider in rows:
+        provider_id = provider["id"]
+        if provider_id not in {"opencode", "openrouter"} or not (
+                provider.get("platform") and provider.get("allowed")):
+            continue
+        free_models = []
+        for model_id, model in provider.get("models", {}).items():
+            explicitly_free = (model_id.endswith(":free") if provider_id == "openrouter"
+                               else model_id.endswith("-free") or model_id == "big-pickle")
+            cost = model.get("cost")
+            if not (explicitly_free and model.get("platform_locked") is True
+                    and model.get("enabled") is True and isinstance(cost, dict)):
+                continue
+            if all(type(cost.get(field)) in (int, float) and cost[field] == 0
+                   for field in ("input", "output")) and all(
+                       type(cost[field]) in (int, float) and cost[field] == 0
+                       for field in ("cacheRead", "cacheWrite") if field in cost):
+                free_models.append(model_id)
+        if free_models:
+            preferred = "deepseek-v4.1-flash-free"
+            defaults[provider_id] = preferred if preferred in free_models else min(free_models)
+    return defaults
+
+
 @router.get("/opencode/catalog/providers")
 def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     include_connected_models: bool = False,
                     connected_only: bool = False, discover: bool = False,
-                    pi_supported: bool = False,
+                    pi_supported: bool = False, provider_directory: bool = False,
                     user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Read saved catalog, or explicitly search Pi native providers on demand."""
+    if provider_directory:
+        return {"source": "provider-directory", "connectable": _ai_provider_directory(db)}
     if pi_supported:
         # Names were read from Pi by the existing fortnightly maintenance job;
         # this manual-link search reads PostgreSQL ONLY.
@@ -803,8 +1116,11 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
                              provider_id=provider_id, connected_only=connected_only)
     # Do not advertise a hardcoded global provider list as Pi's inventory.
     # Native suggestions are fetched only with explicit pi_supported=true.
+    defaults = _ai_free_platform_defaults(rows)
     return {"all": rows, "connected": [p["id"] for p in rows if p["connected"]],
-            "default": {}, "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
+            "default": defaults, "free_default_provider": "opencode" if "opencode" in defaults
+            else next(iter(defaults), None),
+            "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
             "stale_after_days": _AI_STALE_DAYS,
             "budget_modes": _ai_policy(db)["budget_modes"]}
 
@@ -893,6 +1209,8 @@ class AiKeyInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     provider_id: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,120}$")
     api_key: str = Field(min_length=8, max_length=8192)
+    account_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{32}$")
+    gateway_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
 
 
 def _ai_verify(provider_id, key):
@@ -992,9 +1310,12 @@ def _ai_save(data, user, db, replace=False):
         raise HTTPException(409, "Connection already exists; use replace")
     if existing is None and replace:
         raise HTTPException(404, "Connection not found")
+    fields = data.model_dump(include={"account_id", "gateway_id"}, exclude_none=True)
+    if set(fields) != set(_ai_connection_fields(data.provider_id)):
+        raise HTTPException(422, "Supply the account and gateway identifiers required by this provider")
     credit = (_ai_verify(data.provider_id, data.api_key)
               if data.provider_id in _AI_VERIFY_URLS
-              else _ai_verify_via_pi(data.provider_id, data.api_key))
+              else _ai_verify_via_pi(data.provider_id, data.api_key, **fields))
     # An explicitly verified connection may be the very first record for
     # this provider. Do not require an unrelated periodic catalog download
     # before the user can securely link their key.
@@ -1005,7 +1326,7 @@ def _ai_save(data, user, db, replace=False):
         db.flush()
     # Preserve this customer's model preferences when rotating a key.
     disabled = _ai_connection_secret_and_models(existing)[1] if existing else set()
-    cipher = _ai_seal_connection(data.api_key, disabled)
+    cipher = _ai_seal_connection(data.api_key, disabled, fields)
     if existing is None:
         existing = AiUserConnection(user_id=user.id, provider_id=data.provider_id,
                                     ciphertext=cipher, last4=data.api_key[-4:],
@@ -1046,7 +1367,7 @@ def _ai_pi_control_headers():
     return headers
 
 
-def _ai_verify_via_pi(provider_id, key):
+def _ai_verify_via_pi(provider_id, key, **fields):
     headers = _ai_pi_control_headers()
     if "x-pi-gateway-token" not in headers:
         raise HTTPException(503, "Provider verification is unavailable; key was not stored")
@@ -1057,7 +1378,7 @@ def _ai_verify_via_pi(provider_id, key):
                 timeout=18, follow_redirects=False, trust_env=False) as client:
             response = client.post(
                 "http://pi/internal/provider/verify", headers=headers,
-                json={"provider_id": provider_id, "api_key": key})
+                json={"provider_id": provider_id, "api_key": key, **fields})
             if response.status_code == 401:
                 raise HTTPException(422, "Provider rejected this API key; key was not stored")
             if response.status_code != 200:
@@ -1120,12 +1441,12 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
     for connection in db.scalars(select(AiUserConnection).where(
             AiUserConnection.user_id == user.id,
             AiUserConnection.auth_status == "verified")):
-        key, disabled = _ai_connection_secret_and_models(connection)
-        personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled}
+        key, disabled, fields = _ai_connection_details(connection)
+        personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled, **fields}
     shared = {}
     for provider_id, value in _ai_active_platform_defaults(db).items():
-        key, _ = _ai_connection_secret_and_models(value["connection"])
-        shared[provider_id] = {"key": key, "models": sorted(value["models"])}
+        key, _, fields = _ai_connection_details(value["connection"])
+        shared[provider_id] = {"key": key, "models": sorted(value["models"]), **fields}
     if personal:
         models = db.scalars(select(AiProviderModel).where(
             AiProviderModel.provider_id.in_(list(personal)),
@@ -1314,12 +1635,12 @@ def _ai_update_connection_models(db, record, provider_id, model_ids, enabled):
     # can alter them or bypass effective runtime authorization.
     # An admin-hidden model can be personally selected for later use, but is
     # still excluded by _ai_personal_allowed at credential/runtime lookup.
-    key, disabled = _ai_connection_secret_and_models(record)
+    key, disabled, fields = _ai_connection_details(record)
     if enabled:
         disabled.difference_update(ids)
     else:
         disabled.update(ids)
-    record.ciphertext = _ai_seal_connection(key, disabled)
+    record.ciphertext = _ai_seal_connection(key, disabled, fields)
     db.commit()
     _ai_pi_invalidate(record.user_id)
     return {"provider_id": provider_id, "enabled": enabled,
@@ -1336,6 +1657,22 @@ def ai_my_connection_models(provider_id: str, user: User = Depends(require_user)
     if record is None:
         raise HTTPException(404, "Verified personal connection not found")
     return _ai_models_for_connection(db, record, provider_id)
+
+
+@router.post("/opencode/connections/{provider_id}/models/refresh")
+def ai_refresh_connection_models(provider_id: str, user: User = Depends(require_user),
+                                 db: Session = Depends(get_db)):
+    _ai_schema(db)
+    record = db.scalar(select(AiUserConnection).where(
+        AiUserConnection.user_id == user.id,
+        AiUserConnection.provider_id == provider_id,
+        AiUserConnection.auth_status == "verified"))
+    if record is None and not (
+        user.role in {"admin", "owner"} and provider_id in _ai_active_platform_defaults(db)
+    ):
+        raise HTTPException(404, "Verified connection not found")
+    count = _ai_refresh_selected_provider(db, provider_id, online=True)
+    return {"provider_id": provider_id, "count": count}
 
 
 @router.post("/opencode/connections/{provider_id}/models")
@@ -1403,7 +1740,7 @@ def ai_admin_customer_models_bulk(customer_id: uuid.UUID, provider_id: str,
                                         data.model_ids, data.enabled)
 
 
-def _ai_refresh_selected_provider(db, provider_id):
+def _ai_refresh_selected_provider(db, provider_id, *, online=False):
     """Explicit admin/customer connection setup ONLY; never a chat-time call.
 
     Reads one Pi provider's metadata over the existing local UNIX socket and
@@ -1422,12 +1759,15 @@ def _ai_refresh_selected_provider(db, provider_id):
             timeout=30, trust_env=False) as client:
             response = client.get("http://pi/provider", params={
                 "directory": os.getenv("PI_CATALOG_DIRECTORY", "/home/tahir/pi-test"),
-                "models": "provider", "providerID": provider_id
+                "models": "provider", "providerID": provider_id,
+                **({"refresh": "1"} if online else {})
             }, headers=headers)
             response.raise_for_status()
             document = response.json()
     except (_ai_httpx.HTTPError, ValueError, OSError) as exc:
         raise HTTPException(503, "Pi model metadata is temporarily unavailable") from None
+    if online and document.get("catalog_source") != "pi-online":
+        raise HTTPException(503, "Pi did not confirm an online catalog refresh")
     item = next((p for p in document.get("all", []) if
                  isinstance(p, dict) and p.get("id") == provider_id), None)
     if item is None or not isinstance(item.get("models"), dict):
@@ -1471,7 +1811,7 @@ def _ai_refresh_selected_provider(db, provider_id):
 
 class AiPlatformDefaultIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    model_ids: list[str] = Field(default_factory=list, max_length=100)
+    model_ids: list[str] = Field(default_factory=list, max_length=10000)
 
 
 class AiProviderModelSelectionIn(BaseModel):
@@ -1488,7 +1828,7 @@ def _ai_catalog_models(db, provider_id, *, refresh=False):
     if provider_id not in ids:
         raise HTTPException(404, "Provider not found in installed Pi catalog")
     if refresh:
-        _ai_refresh_selected_provider(db, provider_id)
+        _ai_refresh_selected_provider(db, provider_id, online=True)
     models = list(db.scalars(select(AiProviderModel).where(
         AiProviderModel.provider_id == provider_id,
         AiProviderModel.active.is_(True)).order_by(
@@ -1549,7 +1889,7 @@ def ai_admin_select_provider_models(provider_id: str,
     from ..models import PlatformPolicy
     _ai_get_policy(db)
     row = db.scalar(select(PlatformPolicy).where(
-        PlatformPolicy.id == 1).with_for_update())
+        PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
     try:
         payload = json.loads(row.allowed_models or "[]")
     except (ValueError, TypeError):
@@ -1585,7 +1925,11 @@ def ai_admin_catalog_status(_: User = Depends(require_admin),
     saved = db.scalar(select(func.count()).select_from(AiProviderCatalog)) or 0
     connected = db.scalar(select(func.count()).select_from(AiUserConnection).where(
         AiUserConnection.auth_status == "verified")) or 0
-    return {"pi_providers": len(ids), "saved_providers": saved,
+    directory = _ai_directory_snapshot(_ai_get_policy(db))
+    directory_ids = directory.get("providers", {})
+    return {"directory_providers": len(set(ids) | set(directory_ids)),
+            "directory_synced_at": directory.get("synced_at"),
+            "pi_providers": len(ids), "saved_providers": saved,
             "connected_accounts": connected,
             "last_synced_at": registry.get("synced_at"),
             "refresh_days": _AI_REFRESH_DAYS,
@@ -1594,12 +1938,15 @@ def ai_admin_catalog_status(_: User = Depends(require_admin),
 
 @router.post("/admin/ai-catalog/refresh")
 def ai_admin_refresh_catalog(_: User = Depends(require_admin)):
-    """Explicit operator request; same bounded Pi names-only maintenance."""
-    if not _ai_catalog_refresh_if_due(force=True):
-        raise HTTPException(503, "Pi registry refresh did not complete; last saved snapshot retained")
+    """Run the same public directory and Pi refreshes used by maintenance."""
+    directory_ok = _ai_refresh_provider_directory(force=True)
+    pi_ok = _ai_catalog_refresh_if_due(force=True)
+    if not directory_ok and not pi_ok:
+        raise HTTPException(503, "Catalog refresh failed; last saved snapshots retained")
     from ..database import SessionLocal
     with SessionLocal() as db:
-        return ai_admin_catalog_status(_, db)
+        return {**ai_admin_catalog_status(_, db), "directory_refreshed": directory_ok,
+                "pi_refreshed": pi_ok}
 
 
 @router.get("/admin/ai-defaults")
@@ -1620,7 +1967,7 @@ def ai_platform_refresh_provider(provider_id: str, _: User = Depends(require_adm
     if not provider_id or len(provider_id) > 120 or not provider_id.replace("-", "").replace("_", "").replace(".", "").isalnum():
         raise HTTPException(422, "Invalid provider")
     return {"provider_id": provider_id,
-            "models": _ai_refresh_selected_provider(db, provider_id)}
+            "models": _ai_refresh_selected_provider(db, provider_id, online=True)}
 
 
 @router.put("/admin/ai-defaults/{provider_id}")
@@ -1679,7 +2026,7 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
     from ..models import PlatformPolicy
     _ai_get_policy(db)
     policy = db.scalar(select(PlatformPolicy).where(
-        PlatformPolicy.id == 1).with_for_update())
+        PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
     try:
         raw = json.loads(policy.allowed_providers or "[]")
     except ValueError:
@@ -1727,7 +2074,8 @@ def _ai_catalog_refresh_if_due(*, force=False):
                     if (registry.get("model_scope") == "full" and
                             isinstance(registry.get("auth_methods"), dict) and
                             isinstance(registry.get("api_key_probe_ids"), list) and
-                            registry.get("api_key_probe_revision") == 2 and
+                            registry.get("api_key_probe_revision") == 3 and
+                            registry.get("catalog_source") == "pi-online" and
                             now() - aware(datetime.fromisoformat(last.replace("Z", "+00:00"))) < timedelta(days=_AI_REFRESH_DAYS)):
                         return True
                 except (ValueError, OverflowError):
@@ -1744,9 +2092,11 @@ def _ai_catalog_refresh_if_due(*, force=False):
                                   timeout=60, trust_env=False) as client:
                 result = client.get("http://pi/provider", params={
                     "directory": os.getenv("PI_CATALOG_DIRECTORY", "/home/tahir/pi-test"),
-                    "models": "full"}, headers=headers)
+                    "models": "full", "refresh": "1"}, headers=headers)
                 result.raise_for_status()
                 payload = result.json()
+            if payload.get("catalog_source") != "pi-online":
+                raise ValueError("Pi did not confirm an online catalog refresh")
             all_rows = payload.get("all")
             if not isinstance(all_rows, list) or not all_rows:
                 raise ValueError("Pi returned an empty provider catalog")
@@ -1826,7 +2176,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
             from ..models import PlatformPolicy
             _ai_get_policy(db)
             policy = db.scalar(select(PlatformPolicy).where(
-                PlatformPolicy.id == 1).with_for_update())
+                PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
             if policy is None:
                 raise RuntimeError("Existing Gateway platform policy is unavailable")
             try:
@@ -1839,6 +2189,7 @@ def _ai_catalog_refresh_if_due(*, force=False):
                 raise ValueError("Invalid existing Gateway provider policy")
             rules["pi_registry"] = {"synced_at": stamped.isoformat(),
                                     "model_scope": "full",
+                                    "catalog_source": "pi-online",
                                     "provider_ids": sorted(valid),
                                     "auth_methods": auth_methods,
                                     "api_key_probe_ids": sorted(api_key_probe_ids),

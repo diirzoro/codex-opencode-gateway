@@ -77,6 +77,26 @@
   Object.assign(copy.ar,{accountPageTitle:'حسابي وملفي الشخصي',accountPageLead:'بياناتك وتفضيلاتك، في مكان واضح وبسيط.',accountReturnWorkspace:'العودة لمساحة العمل',accountProfileTab:'ملفي الشخصي',accountSecurityTab:'الأمان والدخول',accountDetailsTitle:'بياناتي وتفضيلاتي',accountDetailsLead:'معلومات التواصل وإعدادات العرض.',accountLanguage:'اللغة',accountAppearance:'المظهر',accountLight:'فاتح',accountDark:'داكن',accountAdditional:'طرق الدخول والتخزين وسياسات البيانات'});
   Object.assign(copy.en,{adminEmailNav:'Email & Verification',adminEmailCenterTitle:'Email & Verification',adminEmailCenterLead:'Manage email delivery, verification, and support inbox securely.',adminEmailProviders:'Providers',adminEmailServices:'Services',adminEmailInbox:'Support Inbox',adminEmailRefresh:'Refresh status',adminEmailDelivery:'Email Delivery'});
   Object.assign(copy.ar,{adminEmailNav:'البريد والتحقق الإلكتروني',adminEmailCenterTitle:'البريد والتحقق الإلكتروني',adminEmailCenterLead:'إدارة إرسال البريد والتحقق من الحسابات وبريد الدعم بأمان.',adminEmailProviders:'المزوّدون',adminEmailServices:'الخدمات',adminEmailInbox:'بريد الدعم',adminEmailRefresh:'تحديث الحالة',adminEmailDelivery:'إرسال البريد الإلكتروني'});
+  Object.assign(copy.en,{
+    adminResendWebhookTitle:'Receive new mail from Resend',
+    adminResendWebhookHelp:'Add this URL to Resend Webhooks and select email.received. Then save the signing secret shown by Resend.',
+    adminResendWebhookSecretLabel:'Webhook signing secret',adminResendWebhookSave:'Save signing secret'
+  });
+  Object.assign(copy.ar,{
+    adminResendWebhookTitle:'استقبال البريد الجديد عبر Resend',
+    adminResendWebhookHelp:'أضف هذا الرابط في Webhooks داخل Resend واختر email.received، ثم احفظ سر التوقيع الذي يعرضه Resend.',
+    adminResendWebhookSecretLabel:'سر توقيع Webhook',adminResendWebhookSave:'حفظ سر التوقيع'
+  });
+  Object.assign(copy.en,{
+    adminLoadOlderFeedback:'Load older customer messages',adminMailComposeNew:'New message',adminMailComposeTo:'To',adminMailComposeSubject:'Subject',
+    adminMailComposeBody:'Message',adminMailComposeSend:'Send',adminMailComposeDraft:'Save draft',
+    adminMailComposeCancel:'Cancel',adminMailComposeHint:'Plain text · no attachments'
+  });
+  Object.assign(copy.ar,{
+    adminLoadOlderFeedback:'عرض رسائل العملاء الأقدم',adminMailComposeNew:'رسالة جديدة',adminMailComposeTo:'إلى',adminMailComposeSubject:'الموضوع',
+    adminMailComposeBody:'الرسالة',adminMailComposeSend:'إرسال',adminMailComposeDraft:'حفظ مسودة',
+    adminMailComposeCancel:'إلغاء',adminMailComposeHint:'رسالة نصية · بدون مرفقات'
+  });
   Object.assign(copy.en,{adminMailMessagesTitle:'Email messages',adminMailReceived:'Received',adminMailSent:'Sent',adminMailRefresh:'Refresh messages',adminMailConnection:'Connection diagnostics',adminMailConnectionHelp:'Messages are retrieved from Resend, not fabricated.',adminMailReadKey:'Read-capable Resend API key',adminMailSaveKey:'Save encrypted key'});
   Object.assign(copy.ar,{adminMailMessagesTitle:'رسائل البريد الإلكتروني',adminMailReceived:'الوارد',adminMailSent:'المرسل',adminMailRefresh:'تحديث الرسائل',adminMailConnection:'تفاصيل الاتصال',adminMailConnectionHelp:'تُجلب الرسائل من Resend مباشرة ولا تُعرض بيانات وهمية.',adminMailReadKey:'مفتاح Resend بصلاحية القراءة',adminMailSaveKey:'حفظ المفتاح مشفّرًا'});
   Object.assign(copy.en,{subscriptionNoRefund:'Accepted payments cannot be cancelled or refunded.',clientAccountLead:'Personal details and preferences.'});
@@ -86,6 +106,243 @@
   q('clientNav').querySelector('[data-client-view=dashboard]')?.remove();
   q('clientNav').querySelector('[data-client-view=ai]')?.remove();q('clientNav').querySelector('[data-client-view=github]')?.remove();
   q('clientNav').append(navButton('clientConnections','connectionsSettings','#icon-settings','connectionsPage'));
+  function createSupportHistory(){
+    const endpoint='/api/support/feedback';
+    const root=textElement('div','','support-history');
+    const status=textElement('p','','support-history-status');
+    status.setAttribute('role','status');
+    const list=textElement('div','','support-history-list');
+    const refresh=textElement('button',tr('Refresh','تحديث'),'button ghost small');
+    const more=textElement('button',tr('Load older messages','عرض الرسائل الأقدم'),'button ghost small');
+    refresh.type=more.type='button';
+    more.hidden=true;
+    root.append(refresh,status,list,more);
+    let revision=0,offset=0;
+    const dateFormat=new Intl.DateTimeFormat(lang==='ar'?'ar':'en',{dateStyle:'medium',timeStyle:'short'});
+    const dateLabel=value=>{
+      const date=new Date(value);
+      return value&&!Number.isNaN(date.getTime())?dateFormat.format(date):'';
+    };
+    async function load(append=false){
+      const owner=currentUser?.id, token=++revision;
+      const current=()=>root.isConnected&&currentUser?.id===owner&&token===revision;
+      if(!current())return;
+      if(!append){offset=0;list.replaceChildren();}
+      refresh.disabled=more.disabled=true;
+      more.hidden=true;
+      status.textContent=tr('Loading messages…','جارٍ تحميل الرسائل…');
+      try{
+        const result=await api(endpoint+'?offset='+offset);
+        if(!current())return;
+        for(const item of result.items){
+          const card=textElement('details','','support-history-card');
+          const category=item.category==='complaint'?tr('Complaint','شكوى'):tr('Suggestion','اقتراح');
+          const subject=textElement('summary','');
+          subject.append(textElement('strong',category),
+            textElement('small',dateLabel(item.created_at)),
+            textElement('span',item.status==='replied'?tr('Replied','تم الرد'):tr('Received','تم الاستلام'),
+              'support-history-state'));
+          const preview=textElement('span',item.message.slice(0,110),'support-history-preview');
+          subject.append(preview);
+          card.append(subject);
+          const body=textElement('div','','support-history-body');
+          const original=textElement('p',item.message,'support-history-text');
+          original.dir='auto';body.append(original);
+          if(item.reply){
+            const reply=textElement('section','','support-history-reply');
+            reply.append(textElement('strong',tr('Support reply','رد الدعم')),
+              textElement('small',dateLabel(item.replied_at)));
+            const replyText=textElement('p',item.reply,'support-history-text');
+            replyText.dir='auto';reply.append(replyText);body.append(reply);
+          }
+          card.append(body);list.append(card);
+        }
+        offset+=result.items.length;
+        more.hidden=!result.has_more;
+        status.textContent=offset?'':tr('No support messages yet.','لا توجد رسائل دعم بعد.');
+      }catch{
+        if(current()){
+          status.textContent=tr('Could not load support messages.','تعذّر تحميل رسائل الدعم.');
+          more.hidden=!append;
+        }
+      }finally{if(current())refresh.disabled=more.disabled=false;}
+    }
+    refresh.onclick=()=>void load();
+    more.onclick=()=>void load(true);
+    return {root,load};
+  }
+
+  let feedbackPanel=null;
+  const quickSupport=q('quickSupportDialog');
+  const quickSupportLauncher=q('quickSupportLauncher');
+  const quickSupportBody=q('quickSupportBody');
+  function restoreSupportForm(){
+    feedbackPanel?.restore();
+    quickSupportLauncher.setAttribute('aria-expanded','false');
+  }
+  function closeQuickSupport(){
+    if(!quickSupport.open)return;
+    quickSupport.close();
+    restoreSupportForm();
+  }
+  quickSupport.addEventListener('close',()=>{
+    if(!quickSupport.open)restoreSupportForm();
+  });
+  quickSupport.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();closeQuickSupport();quickSupportLauncher.focus();}
+  });
+  quickSupportLauncher.onclick=()=>{
+    if(!currentUser||admin())return;
+    if(quickSupport.open){closeQuickSupport();return;}
+    window.renderClientSupport();
+    if(!feedbackPanel)return;
+    feedbackPanel.showView('new');
+    feedbackPanel.move(quickSupportBody);
+    q('quickSupportClose').setAttribute('aria-label',tr('Close quick support','إغلاق الدعم السريع'));
+    quickSupport.show();
+    quickSupportLauncher.setAttribute('aria-expanded','true');
+  };
+  q('quickSupportClose').onclick=()=>{closeQuickSupport();quickSupportLauncher.focus();};
+  q('quickSupportHistory').onclick=async()=>{
+    closeQuickSupport();
+    await window.openClientView('support');
+    feedbackPanel?.showView('history');
+  };
+  window.renderClientSupport=function(){
+    const userId=currentUser?.id;
+    if(!userId||admin())return;
+    const previous=feedbackPanel?.userId===userId?feedbackPanel:null;
+    if(previous&&(previous.language===lang||previous.sending())){
+      previous.refresh();
+      return;
+    }
+    const saved=previous?.draft();
+    closeQuickSupport();
+    const panel=q('clientSupportContent');
+    panel.replaceChildren();
+    const form=document.createElement('form');
+    const category=document.createElement('select');
+    category.required=true;
+    category.add(new Option(tr('Suggestion','اقتراح'),'suggestion'));
+    category.add(new Option(tr('Complaint','شكوى'),'complaint'));
+    const categoryLabel=textElement('label',tr('Message type','نوع الرسالة'));
+    categoryLabel.append(category);
+    const message=document.createElement('textarea');
+    message.required=true;message.minLength=10;message.maxLength=4000;message.rows=8;
+    message.dir='auto';
+    message.setAttribute('aria-describedby','customerFeedbackCount');
+    message.placeholder=tr('Tell us what happened or what we could improve…','صف المشكلة أو اقترح تحسينًا…');
+    const messageLabel=textElement('label',tr('Your message','رسالتك'));
+    const count=textElement('small','','support-character-count');
+    count.id='customerFeedbackCount';
+    count.dir='ltr';
+    const updateCount=()=>{count.textContent=message.value.length+' / '+message.maxLength;};
+    messageLabel.append(message,count);
+    if(saved){category.value=saved.category;message.value=saved.message;}
+    updateCount();
+    const status=textElement('p','','support-status');
+    status.setAttribute('role','status');
+    const submit=textElement('button',tr('Send message','إرسال الرسالة'),'button support-send');
+    submit.type='submit';
+    const footer=document.createElement('footer');
+    footer.append(textElement('small',tr('Track the status and replies in My messages.','تابع حالة رسالتك والردود من «رسائلي».')),submit);
+    form.append(categoryLabel,messageLabel,footer,status);
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(submit.disabled||currentUser?.id!==userId)return;
+      const value=message.value.trim();
+      if(value.length<10){
+        status.textContent=tr('Write at least 10 characters.','اكتب عشرة أحرف على الأقل.');
+        message.focus();
+        return;
+      }
+      submit.disabled=message.readOnly=category.disabled=true;
+      delete status.dataset.state;
+      status.textContent=tr('Sending…','جارٍ الإرسال…');
+      try{
+        const result=await api('/api/support/feedback',{method:'POST',body:JSON.stringify({
+          category:category.value,message:value
+        })});
+        if(currentUser?.id!==userId||!form.isConnected)return;
+        if(!result.accepted)throw Error('Submission unconfirmed');
+        message.value='';
+        updateCount();
+        status.dataset.state='success';
+        status.textContent=tr('We received your message and will get back to you as soon as possible.',
+          'تم استلام رسالتك. سنرد عليك في أقرب وقت ممكن.');
+      }catch(error){
+        if(currentUser?.id!==userId||!form.isConnected)return;
+        status.dataset.state='error';
+        status.textContent=error.status===429?
+          tr('Please try again in ten minutes.','حاول مرة أخرى بعد عشر دقائق.'):
+          error.status===503?
+          tr('Support email is temporarily unavailable. Your draft is still here.',
+            'بريد الدعم غير متاح حاليًا. مسوّدة رسالتك محفوظة هنا.'):
+          tr('We couldn’t confirm sending. Your draft is still here.','تعذّر تأكيد الإرسال. مسوّدة رسالتك محفوظة هنا.');
+      }finally{submit.disabled=message.readOnly=category.disabled=false;}
+    };
+    form.addEventListener('input',()=>{
+      updateCount();
+      if(submit.disabled)return;
+      status.textContent='';
+      delete status.dataset.state;
+    });
+    const history=createSupportHistory();
+    const tabs=textElement('nav','','support-tabs');
+    tabs.setAttribute('aria-label',tr('Support views','أقسام الدعم'));
+    const newMessage=textElement('button',tr('New message','رسالة جديدة'),'button ghost small');
+    const myMessages=textElement('button',tr('My messages','رسائلي'),'button ghost small');
+    newMessage.type=myMessages.type='button';
+    const body=textElement('div','','client-support-body');
+    const composer=textElement('section','','client-support-composer');
+    const heading=textElement('h2',tr('Write to support','أرسل رسالة إلى الدعم'));
+    composer.append(heading,form);
+    body.append(composer,history.root);
+    let view='new';
+    function showView(target){
+      view=target;
+      const showingHistory=view==='history';
+      composer.hidden=showingHistory;history.root.hidden=!showingHistory;
+      newMessage.setAttribute('aria-pressed',String(!showingHistory));
+      myMessages.setAttribute('aria-pressed',String(showingHistory));
+      if(showingHistory)void history.load();
+    }
+    newMessage.onclick=()=>showView('new');
+    myMessages.onclick=()=>showView('history');
+    tabs.append(newMessage,myMessages);
+    panel.append(tabs,body);
+    feedbackPanel={userId,language:lang,refresh:()=>{if(view==='history')void history.load();},
+      sending:()=>submit.disabled,draft:()=>({category:category.value,message:message.value}),
+      showView,move:target=>target.append(form),restore:()=>composer.append(form),
+      addCapacityRequest(value){
+        if(submit.disabled)return;
+        showView('new');
+        if(!message.value.includes(value)){
+          const draft=message.value.trim();
+          const next=draft?draft+'\n\n'+value:value;
+          if(next.length<=message.maxLength)message.value=next;
+        }
+        updateCount();
+        message.focus();
+      }};
+    showView('new');
+  };
+  window.openPreviewCapacityRequest=async message=>{
+    await window.openClientView('support');
+    feedbackPanel?.addCapacityRequest(message);
+  };
+  window.addEventListener('authentication-cleared',()=>{
+    closeQuickSupport();
+    q('clientSupportContent').replaceChildren();
+    quickSupportBody.replaceChildren();
+    feedbackPanel=null;
+  });
+  Object.assign(copy.en,{quickSupportTitle:'Quick support',quickSupportHistory:'View my messages',clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
+    adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
+    feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
+  Object.assign(copy.ar,{quickSupportTitle:'الدعم السريع',quickSupportHistory:'عرض رسائلي',clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
+    adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
+    feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
   const oldClientView=window.openClientView;
   window.openClientView=name=>['ai','github'].includes(name)?openConnections(name==='ai'?'providers':'github'):oldClientView(name);
   q('clientNav').querySelectorAll('[data-client-view]').forEach(button=>button.onclick=()=>window.openClientView(button.dataset.clientView));
@@ -145,10 +402,59 @@
     if(!rows.length)host.append(textElement('p',tr('No saved provider keys yet.','لا توجد مفاتيح مزوّد محفوظة بعد.'),'saved-keys-empty'));
   }
 
+  async function loadFeedbackRecipient(owner){
+    const form=q('feedbackRecipientForm'),field=q('feedbackRecipient');
+    const button=q('feedbackRecipientSave'),status=q('feedbackRecipientStatus');
+    const endpoint='/api/admin/service-integrations/feedback-recipient';
+    const isOwner=()=>admin()&&currentUser?.id===owner;
+    const describe=result=>!result.email?
+      tr('Add the inbox that should receive customer messages.','أضف البريد الذي تريد استقبال رسائل العملاء عليه.'):
+      result.sender_configured?
+      tr('Recipient and sender configured. Send a test message to confirm receipt.',
+        'بريد الاستقبال ومزوّد الإرسال مهيّآن. أرسل رسالة تجريبية لتأكيد وصولها.'):
+      tr('Recipient saved. Configure an email provider to receive messages.',
+        'بريد الاستقبال محفوظ. اضبط مزوّد إرسال البريد لتصلك الرسائل.');
+    const feedbackAddress=q('mailboxFeedbackAddress');
+    const showAddress=email=>{
+      const address=String(email||'').trim();
+      feedbackAddress.hidden=!address.toLowerCase().endsWith('@opencode-gateway.codes')||
+        address.toLowerCase()==='support@opencode-gateway.codes';
+      feedbackAddress.textContent=feedbackAddress.hidden?'':address;
+    };
+    showAddress('');
+    field.value='';status.textContent='';button.disabled=true;
+    try{
+      const result=await api(endpoint);
+      if(!isOwner())return;
+      field.value=result.email||'';
+      showAddress(result.email);
+      status.textContent=describe(result);
+      button.disabled=false;
+    }catch{
+      if(isOwner())status.textContent=tr('Could not load the recipient.','تعذّر تحميل بريد الاستقبال.');
+      return;
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!isOwner()||button.disabled)return;
+      button.disabled=true;
+      try{
+        const result=await api(endpoint,{method:'PUT',body:JSON.stringify({email:field.value.trim()})});
+        if(!isOwner())return;
+        field.value=result.email;
+        showAddress(result.email);
+        status.textContent=describe(result);
+      }catch{
+        if(isOwner())status.textContent=tr('Could not save the recipient.','تعذّر حفظ بريد الاستقبال.');
+      }finally{if(isOwner())button.disabled=false;}
+    };
+  }
+
   async function loadServiceCenter(){
     if(!admin())return;
     const notice=q('adminServiceNotice');if(!notice)return;
     const owner=currentUser.id;
+    void loadFeedbackRecipient(owner);
     if(serviceOwner!==owner){
       serviceOwner=owner;
       for(const id of ['adminInboxMessages','adminMailReader'])q(id)?.replaceChildren();
@@ -249,9 +555,20 @@
     let mailRevision=0, readerRevision=0;
     const mailAlive=owner=>admin()&&currentUser?.id===owner&&q('adminInboxTab')?.isConnected;
     function updateMailFolders(){
-      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts']]){
+      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts'],['adminMailArchive','archive'],['adminMailTrash','trash'],['adminMailComplaints','complaint'],['adminMailSuggestions','suggestion']]){
         if(mailFolder===folder)q(id).setAttribute('aria-current','page');else q(id).removeAttribute('aria-current');
       }
+      const draftLabel=tr('Drafts','المسودّات');
+      q('adminMailDrafts').textContent=draftLabel;
+      const title=q('adminMailFolderTitle');
+      const labels={received:tr('Inbox','الوارد'),sent:tr('Sent','المرسل'),drafts:draftLabel,
+        archive:tr('Archive','الأرشيف'),trash:tr('Trash','المحذوفات'),
+        complaint:tr('Complaints','الشكاوى'),suggestion:tr('Suggestions','الاقتراحات')};
+      q('adminMailArchive').textContent=labels.archive;
+      q('adminMailTrash').textContent=labels.trash;
+      q('adminMailComplaints').textContent=labels.complaint;
+      q('adminMailSuggestions').textContent=labels.suggestion;
+      title.textContent=labels[mailFolder];
     }
     function filterMail(){
       const term=q('adminMailSearch').value.trim().toLocaleLowerCase();
@@ -264,28 +581,150 @@
       }
       return true;
     }
-    async function readSupportInbox(){
+    const feedbackEndpoint='/api/admin/support/feedback';
+    const olderFeedback=q('adminLoadOlderFeedback');
+    let incomingFeedback=[];
+    function formatMailDate(value){
+      const date=new Date(value);
+      return !value||Number.isNaN(date.getTime())?value||'':
+        new Intl.DateTimeFormat(lang==='ar'?'ar':'en',{dateStyle:'medium',timeStyle:'short'}).format(date);
+    }
+    function mailMetadata(fields){
+      const details=textElement('dl','','mailbox-message-details');
+      for(const [label,value] of fields){
+        if(!value)continue;
+        const entry=textElement('div','');
+        entry.append(textElement('dt',label),textElement('dd',value));
+        details.append(entry);
+      }
+      return details;
+    }
+    const feedbackState=item=>item.status==='replied'?tr('Replied','تم الرد'):tr('Received','تم الاستلام');
+    const supportCategory=folder=>folder==='complaint'||folder==='suggestion'?folder:null;
+    async function loadIncomingMail(endpoint,folder,older){
+      const previous=older?incomingFeedback:[];
+      const category=supportCategory(folder);
+      const placement=category?'received':folder;
+      const feedbackQuery=new URLSearchParams({folder:placement,offset:String(previous.length)});
+      if(category)feedbackQuery.set('category',category);
+      const externalRequest=category?Promise.resolve({configured:true,items:[]}):api(endpoint+'?folder='+placement);
+      const feedbackRequest=folder==='received'?Promise.resolve({items:[]}):api(feedbackEndpoint+'?'+feedbackQuery);
+      const [mail,feedback]=await Promise.allSettled([externalRequest,feedbackRequest]);
+      const support=previous.concat(feedback.status==='fulfilled'?feedback.value.items:[]);
+      const external=mail.status==='fulfilled'?mail.value.items:[];
+      const items=external.concat(support.map(item=>({
+        ...item,feedback:true,from:item.email,preview:item.message,
+        subject:item.category==='complaint'?tr('Customer complaint','شكوى عميل'):tr('Customer suggestion','اقتراح عميل')
+      })));
+      items.sort((left,right)=>(Date.parse(right.created_at)||0)-(Date.parse(left.created_at)||0));
+      const errors=[];
+      if(mail.status==='rejected')errors.push(tr('Email inbox: ','وارد البريد: ')+mail.reason.message);
+      else if(mail.value.warning)errors.push(tr('Resend listing: ','قائمة Resend: ')+mail.value.warning);
+      else if(!mail.value.configured)errors.push(tr('Configure the Resend reading key to load email.','اضبط مفتاح قراءة Resend لتحميل البريد.'));
+      if(feedback.status==='rejected')errors.push(tr('Customer messages could not be loaded.','تعذّر تحميل رسائل العملاء.'));
+      return {configured:true,items,errors,support,hasOlderFeedback:Boolean(feedback.value?.has_more)||
+        (older&&feedback.status==='rejected'),has_more:Boolean(mail.value?.has_more||feedback.value?.has_more)};
+    }
+    function renderFeedbackReply(reader,item,selected,updateRow){
+      const section=textElement('section','','support-history-reply');
+      function showReply(reply){
+        section.replaceChildren(textElement('strong',tr('Support reply','رد الدعم')));
+        const message=textElement('p',reply,'support-history-text');
+        message.dir='auto';section.append(textElement('small',formatMailDate(item.replied_at)),message);
+      }
+      reader.append(section);
+      if(item.reply){showReply(item.reply);return;}
+      const form=document.createElement('form');
+      const label=textElement('label',tr('Reply in the customer account','الرد داخل حساب العميل'));
+      const field=document.createElement('textarea');
+      field.required=true;field.maxLength=4000;field.rows=4;field.dir='auto';
+      const publish=textElement('button',tr('Publish reply','نشر الرد'),'button');
+      publish.type='submit';label.append(field);
+      const status=textElement('p','');status.setAttribute('role','status');
+      form.append(label,publish,status);section.append(form);
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!selected()||publish.disabled||!field.value.trim())return;
+        publish.disabled=field.readOnly=true;
+        try{
+          const result=await api(feedbackEndpoint+'/'+encodeURIComponent(item.id)+'/reply',{
+            method:'POST',body:JSON.stringify({message:field.value.trim()})});
+          Object.assign(item,result);updateRow();
+          if(selected())showReply(result.reply);
+        }catch(error){
+          if(selected())status.textContent=error.status===409?
+            tr('A reply already exists. Refresh messages.','يوجد رد منشور لهذه الرسالة. حدّث القائمة.'):
+            tr('Could not publish the reply.','تعذّر نشر الرد.');
+        }finally{publish.disabled=field.readOnly=false;}
+      };
+    }
+    function renderMailActions(reader, item, endpoint, folder, selected){
+      const actions=textElement('div','','mailbox-message-actions');
+      const status=textElement('p','');status.setAttribute('role','status');
+      const choices=[];
+      if(folder==='received')choices.push(['archive',tr('Archive','أرشفة')]);
+      if(folder!=='received')choices.push(['received',tr('Restore to inbox','استعادة إلى الوارد')]);
+      if(folder!=='trash')choices.push(['trash',tr('Move to trash','نقل إلى المحذوفات')]);
+      const buttons=[];
+      for(const [target,label] of choices){
+        const button=textElement('button',label,'button ghost small');button.type='button';
+        buttons.push(button);actions.append(button);
+        button.onclick=async()=>{
+          if(!selected()||button.disabled)return;
+          buttons.forEach(action=>{action.disabled=true;});
+          try{
+            await api((item.feedback?feedbackEndpoint:endpoint)+'/'+encodeURIComponent(item.id)+'/folder',{
+              method:'PUT',body:JSON.stringify({folder:target})});
+            if(selected())await readSupportInbox();
+          }catch(error){if(selected())status.textContent=error.message;}
+          finally{buttons.forEach(action=>{action.disabled=false;});}
+        };
+      }
+      reader.append(actions,status);
+    }
+    async function readSupportInbox(older=false){
       if(!admin())return;
       const owner=currentUser.id,revision=++mailRevision,folder=mailFolder;
       ++readerRevision;updateMailFolders();
       const status=q('adminInboxStatus'),list=q('adminInboxMessages'),reader=q('adminMailReader');
       const current=()=>mailAlive(owner)&&mailRevision===revision&&mailFolder===folder;
+      olderFeedback.hidden=true;
+      delete status.dataset.state;
       status.textContent=tr('Loading messages…','جارٍ تحميل الرسائل…');list.replaceChildren();reader.replaceChildren();
       q('adminInboxTab').querySelector('.mailbox')?.classList.remove('has-selection');
       reader.append(textElement('p',tr('Select a message to read','اختر رسالة لقراءتها'),'mailbox-empty'));
       try{
         const sent=folder==='sent',drafts=folder==='drafts';
         const endpoint='/api/admin/service-integrations/'+(drafts?'drafts':sent?'sent-emails':'support-inbox');
-        const result=await api(endpoint);if(!current())return;
+        const incoming=!sent&&!drafts;
+        const result=incoming?await loadIncomingMail(endpoint,folder,older===true):await api(endpoint);
+        if(!current())return;
+        if(incoming){
+          incomingFeedback=result.support;
+          olderFeedback.hidden=!result.hasOlderFeedback;
+        }else incomingFeedback=[];
         if(!drafts&&!result.configured){status.textContent=tr('Message access needs a read-capable Resend key. See Connection diagnostics.','قراءة الرسائل تحتاج مفتاح Resend بصلاحية القراءة. راجع تفاصيل الاتصال.');return;}
-        status.textContent=tr('Messages: ','الرسائل: ')+result.items.length+(result.has_more?tr(' · Showing the first 50',' · عرض أول 50 رسالة'):'');
+        status.textContent=tr('Messages: ','الرسائل: ')+result.items.length+
+          (result.has_more?tr(' · Showing recent messages',' · عرض الرسائل الحديثة'):'');
+        if(result.errors?.length){
+          status.dataset.state='error';
+          status.textContent+=' · '+result.errors.join(' · ');
+        }
         for(const msg of result.items){
           const row=document.createElement('button');row.type='button';row.className='mailbox-row';row.setAttribute('aria-pressed','false');
           const subject=msg.subject||tr('(No subject)','(بدون موضوع)');
           const party=drafts?msg.to:(sent?(Array.isArray(msg.to)?msg.to.join(', '):''):msg.from);
-          row.dataset.mailSearch=[subject,party,msg.preview||''].join(' ').toLocaleLowerCase();
-          row.append(textElement('strong',subject),textElement('small',party||tr('No recipient','بدون مستلم')),textElement('small',(msg.created_at||msg.updated_at||'')+(sent?' · '+msg.status:'')));
-          if(drafts&&msg.preview)row.append(textElement('small',msg.preview));
+          row.dataset.mailSearch=[subject,party,msg.username,msg.preview||''].join(' ').toLocaleLowerCase();
+          const avatar=textElement('span',Array.from(String(party||'').trim())[0]?.toUpperCase()||'—','mailbox-avatar');
+          avatar.setAttribute('aria-hidden','true');
+          const content=textElement('span','','mailbox-row-content');
+          const timestamp=formatMailDate(msg.created_at||msg.updated_at);
+          content.append(textElement('strong',subject),textElement('small',party||tr('No address','لا يوجد عنوان')),
+            textElement('small',timestamp+(sent&&msg.status?' · '+msg.status:''),'mailbox-row-date'));
+          if((drafts||msg.feedback)&&msg.preview)content.append(textElement('small',msg.preview.slice(0,120)));
+          const state=msg.feedback?textElement('span',feedbackState(msg),'support-history-state'):null;
+          if(state)content.append(state);
+          row.append(avatar,content);
           row.onclick=async()=>{
             if(!current())return;
             if(drafts&&!preserveCompose())return;
@@ -295,7 +734,8 @@
             reader.replaceChildren(textElement('p',tr('Loading message…','جارٍ تحميل الرسالة…')));
             q('adminInboxTab').querySelector('.mailbox')?.classList.add('has-selection');
             try{
-              const item=await api(endpoint+'/'+encodeURIComponent(msg.id));if(!selected())return;
+              const item=msg.feedback?msg:await api(endpoint+'/'+encodeURIComponent(msg.id));
+              if(!selected())return;
               if(drafts){
                 currentDraftId=item.id;q('adminComposeTo').value=item.to;q('adminComposeSubject').value=item.subject;q('adminComposeBody').value=item.body;
                 q('adminComposeStatus').textContent='';setComposeOpen(true);q('adminComposeBody').focus();
@@ -303,8 +743,23 @@
               reader.replaceChildren();
               const back=textElement('button',tr('← Back to messages','العودة للرسائل'),'button ghost small');back.type='button';
               back.onclick=()=>{q('adminInboxTab').querySelector('.mailbox')?.classList.remove('has-selection');row.focus();};
-              reader.append(back,textElement('h3',subject),textElement('p',party||''));
-              const body=textElement('div',drafts?item.body:(item.text||tr('No plain text body available','لا يوجد نص للرسالة')),'support-mail-text');body.dir='auto';reader.append(body);
+              const recipients=Array.isArray(item.to)?item.to.join(', '):item.to;
+              const fields=[
+                [tr('From','من'),!sent&&!drafts?party:''],
+                [tr('To','إلى'),recipients],
+                [tr('Received on','التاريخ'),timestamp]
+              ];
+              if(msg.feedback)fields.push(
+                [tr('Username','اسم المستخدم'),item.username],
+                [tr('Status','الحالة'),feedbackState(item)],
+                [tr('Reference','رقم المتابعة'),item.id],
+                [tr('Email notification','إشعار البريد'),item.email_accepted?
+                  tr('Accepted by provider','قبله مزوّد البريد'):tr('Unconfirmed','لم يتأكد إرساله')]
+              );
+              const metadata=mailMetadata(fields);
+              reader.append(back,textElement('h3',subject),metadata);
+              if(incoming)renderMailActions(reader,msg,endpoint,supportCategory(folder)?'received':folder,selected);
+              const body=textElement('div',drafts?item.body:msg.feedback?item.message:(item.text||tr('No plain text body available','لا يوجد نص للرسالة')),'support-mail-text');body.dir='auto';reader.append(body);
               if(drafts){
                 const remove=textElement('button',tr('Delete draft','حذف المسودة'),'button ghost');remove.type='button';
                 remove.onclick=async()=>{
@@ -318,7 +773,14 @@
                   }catch(error){if(selected()){toast(error.message);remove.disabled=false;}}
                 };reader.append(remove);
               }
-              if(!sent&&!drafts){
+              if(msg.feedback&&(folder!=='trash'||item.reply)){
+                renderFeedbackReply(reader,item,selected,()=>{
+                  state.textContent=feedbackState(item);
+                  if(selected())metadata.querySelectorAll('dd').forEach(value=>{
+                    if(value.textContent===tr('Received','تم الاستلام'))value.textContent=feedbackState(item);
+                  });
+                });
+              }else if(!msg.feedback&&incoming&&folder!=='trash'){
                 const reply=textElement('button',tr('Reply','رد'),'button ghost');reply.type='button';
                 reply.onclick=()=>{
                   if(!selected()||!preserveCompose())return;
@@ -327,14 +789,26 @@
                   q('adminComposeStatus').textContent='';setComposeOpen(true);q('adminComposeBody').focus();
                 };reader.append(reply);
               }
-            }catch(error){if(selected())reader.replaceChildren(textElement('p',error.message));}
+            }catch(error){
+              if(!selected())return;
+              const returnButton=textElement('button',tr('Back to messages','العودة للرسائل'),'button ghost small');
+              returnButton.type='button';
+              returnButton.onclick=()=>{q('adminInboxTab').querySelector('.mailbox')?.classList.remove('has-selection');row.focus();};
+              reader.replaceChildren(returnButton,textElement('h3',subject),textElement('p',error.message));
+              if(incoming&&!msg.feedback)renderMailActions(reader,msg,endpoint,folder,selected);
+            }
           };
           list.append(row);
         }
-        if(!result.items.length)list.append(textElement('p',drafts?tr('No saved drafts.','لا توجد مسودات محفوظة.'):tr('No messages returned by Resend.','لم يُرجع Resend أي رسائل.'),'mailbox-empty'));
+        if(!result.items.length)list.append(textElement('p',drafts?tr('No saved drafts.','لا توجد مسودات محفوظة.'):tr('No messages to display.','لا توجد رسائل للعرض.'),'mailbox-empty'));
         filterMail();
-      }catch(error){if(current())status.textContent=error.message;}
+      }catch(error){
+        if(!current())return;
+        status.dataset.state='error';
+        status.textContent=tr('Could not load mail. ','تعذّر تحميل البريد. ')+error.message;
+      }
     }
+    olderFeedback.onclick=()=>void readSupportInbox(true);
     q('adminMailSearch').oninput=filterMail;
     const composePanel=q('adminMailCompose');
     q('adminComposeClose').onclick=()=>setComposeOpen(false);
@@ -401,7 +875,45 @@
     q('adminMailReceived').onclick=()=>{mailFolder='received';readSupportInbox();};
     q('adminMailSent').onclick=()=>{mailFolder='sent';readSupportInbox();};
     q('adminMailDrafts').onclick=()=>{mailFolder='drafts';readSupportInbox();};
+    q('adminMailArchive').onclick=()=>{mailFolder='archive';readSupportInbox();};
+    q('adminMailTrash').onclick=()=>{mailFolder='trash';readSupportInbox();};
+    q('adminMailComplaints').onclick=()=>{mailFolder='complaint';readSupportInbox();};
+    q('adminMailSuggestions').onclick=()=>{mailFolder='suggestion';readSupportInbox();};
     q('adminInboxRead').onclick=readSupportInbox;
+    const webhookEndpoint='/api/admin/service-integrations/resend-webhook';
+    const webhookField=q('adminResendWebhookSecret');
+    const webhookSave=q('adminResendWebhookSave');
+    const webhookStatus=q('adminResendWebhookStatus');
+    const webhookDetails=webhookField.closest('details');
+    const describeWebhook=configured=>configured?
+      tr('Signing secret saved. Send a test email to verify receipt.','سر التوقيع محفوظ. أرسل بريدًا تجريبيًا للتحقق من الاستقبال.'):
+      tr('Signing secret is not configured.','سر التوقيع غير مضبوط.');
+    webhookDetails.addEventListener('toggle',async()=>{
+      if(!webhookDetails.open||!admin())return;
+      const owner=currentUser.id;
+      try{
+        const result=await api(webhookEndpoint);
+        if(mailAlive(owner))webhookStatus.textContent=describeWebhook(result.configured);
+      }catch(error){if(mailAlive(owner))webhookStatus.textContent=error.message;}
+    });
+    webhookSave.onclick=async()=>{
+      if(!admin()||webhookSave.disabled)return;
+      const owner=currentUser.id;
+      const secret=webhookField.value.trim();
+      if(!secret){webhookStatus.textContent=tr('Enter the webhook signing secret first.','أدخل سر توقيع Webhook أولًا.');return;}
+      webhookSave.disabled=true;
+      try{
+        const result=await api(webhookEndpoint,{method:'PUT',body:JSON.stringify({secret})});
+        if(mailAlive(owner)){
+          webhookField.value='';
+          webhookStatus.textContent=describeWebhook(result.configured);
+        }
+      }catch(error){if(mailAlive(owner))webhookStatus.textContent=error.message;}
+      finally{webhookSave.disabled=false;}
+    };
+    window.addEventListener('authentication-cleared',()=>{
+      webhookField.value='';webhookStatus.textContent='';webhookDetails.open=false;
+    });
     q('adminInboxSaveKey').onclick=async()=>{
       const field=q('adminInboxApiKey'),button=q('adminInboxSaveKey');
       if(!field.value){q('adminInboxStatus').textContent='أدخل مفتاح قراءة البريد أولًا';return;}
@@ -664,7 +1176,7 @@
   }
   async function refreshEntitlement(){if(!currentUser||admin())return;entitlement=await api('/api/profile/access');workAccess=entitlement.access.allowed;if(!workAccess){if(activeSession&&!q('stopAgent').disabled){try{await api('/api/sessions/'+activeSession.id+'/stop',{method:'POST'});}catch(error){toast(error.message);}q('stopAgent').disabled=true;}stopEvents();}renderEntitlement();showDemoInvite();}
   const previousPage=page;page=async function(id){await authReady;await interfaceReady;if(admin()&&['workspaceHomePage','connectionsPage'].includes(id))id='adminPage';if(id==='workspacePage'&&currentUser&&!admin())initializeWorkspace();await previousPage(id);if(!currentUser)return;if(!admin()&&['workspaceHomePage','workspacePage','onboarding'].includes(id))refreshEntitlement().then(()=>updateSend()).catch(error=>toast(error.message));if(!admin()&&id==='workspacePage'&&activeWorkspace){refreshChoices().catch(error=>toast(error.message));loadWorkspaceDetails();}if(admin())return;if(q(id)?.classList.contains('active')){if(id==='workspaceHomePage')loadHome().catch(error=>toast(error.message));if(id==='connectionsPage')loadConnections().catch(error=>toast(error.message));}};
-  const previousShow=showPage;showPage=function(id){if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
+  const previousShow=showPage;showPage=function(id){closeQuickSupport();if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
   const lazyOpenWorkspace=async function(project,workspace,options={}){
     if(options.navigate===false&&!workspaceInitialized){
       if(!await usableWorkspace(workspace))return;
@@ -1004,6 +1516,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!data.connected||data.allowed===false||!data.models?.[values.model]||data.models[values.model].enabled===false)throw Error(tr('Connect this provider to your account and choose an allowed Native model.','اربط هذا المزوّد بحسابك واختر نموذج Native مسموحًا.'));
     chosenProvider=values.provider;chosenModel=values.model;await refreshChoices(chosenProvider,true);saveNativeSelection();
   });controls.append(manualModel);
+  function savedBudgetModel(){try{const id=currentUser?.id;if(!id)return null;const v=JSON.parse(localStorage.getItem('og-model-preference:'+id)||'null');return typeof v?.providerID==='string'&&typeof v?.modelID==='string'&&v.providerID&&v.modelID?v:null;}catch{return null;}}
+  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));localStorage.setItem('og-model-by-provider:'+currentUser.id+':'+providerID,modelID);}catch{}}
+  function rememberedProviderModel(providerID){try{return localStorage.getItem('og-model-by-provider:'+currentUser?.id+':'+providerID)||'';}catch{return '';}}
   function saveNativeSelection(){if(window.nativeSession?.active()&&activeSession)window.nativeSession.select(activeSession.id,{providerID:q('providerSelect').value,modelID:q('modelSelect').value,agent:agent.value,variant:nativeVariant.value||undefined});}
   function renderNativeVariants(){
     if(!window.nativeSession?.active()){nativeVariant.hidden=true;return;}
@@ -1354,15 +1869,19 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   window.renderWorkspaceApprovals=renderApprovals;
   async function loadApprovals(){if(!activeSession){await renderApprovals([],null);return;}return refreshPermissions();}
   const paneResizer=document.createElement('div');paneResizer.className='pane-resizer';paneResizer.title=tr('Drag to resize','اسحب لتغيير الحجم');paneResizer.setAttribute('role','separator');paneResizer.setAttribute('aria-label',paneResizer.title);paneResizer.setAttribute('aria-orientation','vertical');paneResizer.tabIndex=0;
-  let paneDragging=false;const dashboardWidth=()=>Math.min(290,Math.max(210,innerWidth*.19));let panelWidth=Math.round(dashboardWidth());
-  function panelBounds(){const width=shell.getBoundingClientRect().width||innerWidth,min=drawer()?Math.min(210,Math.max(180,width-120)):210,rail=dashboardWidth();return {min,max:Math.max(min,Math.min(width*.7,width-(drawer()?120:rail+380)))};}
+  let paneDragging=false,paneCustomized=false;
+  const dashboardWidth=()=>Math.min(290,Math.max(210,innerWidth*.19));
+  const defaultPanelWidth=()=>drawer()?Math.round(Math.min(620,innerWidth*.85)):
+    Math.round(Math.min(400,Math.max(270,innerWidth*.19)));
+  let panelWidth=defaultPanelWidth();
+  function panelBounds(){const width=shell.getBoundingClientRect().width||innerWidth,min=drawer()?Math.min(210,Math.max(180,width-120)):210,rail=dashboardWidth();return {min,max:Math.max(min,Math.min(width*(drawer()?.85:.72),width-(drawer()?Math.min(120,width*.15):rail+340)))};}
   function setPanelWidth(value){const {min,max}=panelBounds();panelWidth=Math.round(Math.min(Math.max(min,value),Math.max(min,max)));shell.style.setProperty('--panel-w',panelWidth+'px');paneResizer.setAttribute('aria-valuenow',String(panelWidth));paneResizer.setAttribute('aria-valuemin',String(Math.round(min)));paneResizer.setAttribute('aria-valuemax',String(Math.round(Math.max(min,max))));shell.style.gridTemplateColumns='';}
   paneResizer.addEventListener('pointerdown',event=>{if(event.button!==0)return;paneDragging=true;paneResizer.setPointerCapture(event.pointerId);document.body.style.userSelect='none';event.preventDefault();});
-  paneResizer.addEventListener('pointermove',event=>{if(!paneDragging)return;const rect=shell.getBoundingClientRect();setPanelWidth(getComputedStyle(shell).direction==='rtl'?event.clientX-rect.left:rect.right-event.clientX);});
+  paneResizer.addEventListener('pointermove',event=>{if(!paneDragging)return;paneCustomized=true;const rect=shell.getBoundingClientRect();setPanelWidth(getComputedStyle(shell).direction==='rtl'?event.clientX-rect.left:rect.right-event.clientX);});
   const paneDragEnd=()=>{paneDragging=false;document.body.style.userSelect='';};paneResizer.addEventListener('pointerup',paneDragEnd);paneResizer.addEventListener('pointercancel',paneDragEnd);paneResizer.addEventListener('lostpointercapture',paneDragEnd);
-  paneResizer.addEventListener('dblclick',()=>setPanelWidth(dashboardWidth()));
-  paneResizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();setPanelWidth(panelWidth+(event.key==='ArrowRight'?-20:20)*(getComputedStyle(shell).direction==='rtl'?-1:1));});
-  function clampPanelWidth(){setPanelWidth(panelWidth);if(drawer()&&!pane.classList.contains('open'))shell.style.gridTemplateColumns='';}
+  paneResizer.addEventListener('dblclick',()=>{paneCustomized=false;setPanelWidth(defaultPanelWidth());});
+  paneResizer.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();paneCustomized=true;setPanelWidth(panelWidth+(event.key==='ArrowRight'?-20:20)*(getComputedStyle(shell).direction==='rtl'?-1:1));});
+  function clampPanelWidth(){setPanelWidth(paneCustomized?panelWidth:defaultPanelWidth());if(drawer()&&!pane.classList.contains('open'))shell.style.gridTemplateColumns='';}
   window.addEventListener('resize',clampPanelWidth);setPanelWidth(panelWidth);
 
   const gitSummary=q('gitSummary'),gitActions=pane.querySelector('.git-actions'),changedFiles=textElement('div','','changed-file-list'),diffView=textElement('pre','','workspace-diff');
@@ -1396,6 +1915,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   const previewPath=document.createElement('input');previewPath.value='index.html';previewPath.setAttribute('aria-label',tr('Preview HTML entry','ملف HTML للمعاينة'));
   const previewStatus=text('p','Select Start to check this project’s preview availability.','اختر التشغيل للتحقق من توفر معاينة هذا المشروع.');
+  const capacityNotice=textElement('section','','preview-capacity-notice');
+  capacityNotice.hidden=true;
   previewStatus.className='preview-status';previewStatus.setAttribute('role','status');previewStatus.setAttribute('aria-live','polite');
   const frame=document.createElement('iframe');frame.title=tr('Project preview','معاينة المشروع');frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('referrerpolicy','no-referrer');frame.hidden=true;
   let previewRevision=0,previewResourceMode=null;
@@ -1409,14 +1930,51 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     for(let index=3;index<5;index++)buttons[index].disabled=state!=='ready';
     previewPanel.setAttribute('aria-busy',String(state==='loading'));
   }
-  function clearPreview(){previewRevision++;previewResourceMode=null;frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
+  let pendingPreviewConsent=null;
+  function requestExternalPreviewConsent(){
+    if(pendingPreviewConsent)pendingPreviewConsent(false);
+    return new Promise(resolve=>{
+      const card=textElement('section','','preview-external-consent');
+      card.setAttribute('role','group');
+      card.setAttribute('aria-label',tr('Preview via GitHub','المعاينة عبر GitHub'));
+      const heading=textElement('h3','','preview-consent-heading');
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');
+      svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#icon-github');svg.append(use);
+      heading.append(svg,textElement('span',tr('Preview via GitHub','المعاينة عبر GitHub')));
+      const note=textElement('p',tr('Your project contains dependencies beyond the available local build capabilities.','يحتوي مشروعك على مكتبات تتجاوز إمكانيات البناء المحلي.'));
+      const question=textElement('p',tr('Do you agree to prepare the preview via GitHub Actions using a temporary copy of the required build files? Your original project files remain in Gateway.','هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام نسخة مؤقتة من ملفات البناء اللازمة؟ ستبقى ملفات مشروعك الأصلية محفوظة في Gateway.'));
+      const actions=textElement('div','','preview-consent-actions');
+      const proceed=textElement('button',tr('Continue preview','متابعة المعاينة'),'button preview-consent-continue');
+      const cancel=textElement('button',tr('Cancel','إلغاء'),'button ghost preview-consent-cancel');
+      proceed.type=cancel.type='button';
+      const finish=approved=>{if(pendingPreviewConsent!==finish)return;pendingPreviewConsent=null;card.remove();previewStatus.hidden=false;resolve(approved);};
+      pendingPreviewConsent=finish;
+      proceed.onclick=()=>finish(true);cancel.onclick=()=>finish(false);
+      card.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();finish(false);}});
+      actions.append(proceed,cancel);card.append(heading,note,question,actions);
+      previewStatus.hidden=true;previewCanvas.prepend(card);proceed.focus({preventScroll:true});
+    });
+  }
+  let previewBuildCard=null;
+  function showPreviewBuilding(external=false){
+    previewBuildCard?.remove();
+    const card=textElement('section','','preview-build-progress');card.setAttribute('role','status');card.setAttribute('aria-live','polite');
+    const heading=textElement('div','','preview-build-heading'),spinner=textElement('span','','preview-build-spinner');spinner.setAttribute('aria-hidden','true');
+    heading.append(spinner,textElement('strong',tr('Building your project…','جارٍ بناء مشروعك…')));
+    const description=textElement('p',external?tr('GitHub Actions is preparing your preview. This may take a few minutes depending on the project and its dependencies.','يجري تجهيز معاينتك عبر GitHub Actions. قد تستغرق العملية بضع دقائق حسب حجم المشروع والمكتبات المطلوبة.'):tr('The preview service is preparing your project. This may take a short while.','تعمل خدمة المعاينة على تجهيز مشروعك. قد تستغرق العملية بعض الوقت.'));
+    const progress=textElement('div','','preview-build-track');progress.setAttribute('aria-hidden','true');progress.append(textElement('span'));
+    card.append(heading,description,progress,textElement('small',tr('Work is in progress. The preview will appear automatically when the build is complete.','العمل جارٍ الآن، وستظهر المعاينة تلقائيًا عند اكتمال البناء.')));
+    previewStatus.hidden=true;previewCanvas.prepend(card);previewBuildCard=card;
+  }
+  function hidePreviewBuilding(){previewBuildCard?.remove();previewBuildCard=null;previewStatus.hidden=false;}
+  function clearPreview(){hidePreviewBuilding();if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
   async function previewBrowserURL(id){
     const access=await api('/api/workspaces/'+id+'/preview/access',{method:'POST'});
     const url=new URL(access.url),gateway=new URL(location.href);
     if(url.protocol!=='https:'||url.hostname===gateway.hostname||url.username||url.password||!url.pathname.startsWith('/preview/'))throw new Error(tr('A separate secure Preview origin is required.','يلزم عنوان HTTPS مستقل للمعاينة.'));
     return url.href;
   }
-  async function startPreview({fresh=false}={}){
+  async function startPreview({fresh=false,attachOnly=false,prebuilt=false}={}){
     updatePreviewIdentity();
     if(!activeWorkspace?.id||!activeProject?.id){setPreviewState('blocked');return;}
     clearPreview();setPreviewState('loading');const revision=previewRevision,id=activeWorkspace.id;
@@ -1433,28 +1991,58 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         if(activeWorkspace?.id!==id||previewRevision!==revision)return;
       }
       let dynamicError=null;
-      if(state.mode!=='static'){
+      if(prebuilt||state.mode!=='static'){
         try {
-          let launched=await api('/api/workspaces/'+id+'/preview/start'+(fresh?'?fresh=true':''),{method:'POST'});
+          let launched;
+          if(attachOnly){
+            if(!['running','building'].includes(state.state)){
+              setPreviewState('blocked');
+              previewStatus.textContent=tr('The agent preview is no longer running.','معاينة الوكيل لم تعد قيد التشغيل.');
+              return;
+            }
+            launched={...state,url:state.state==='running'?'/api/workspaces/'+id+'/preview/live/':null};
+          }else{
+            const endpoint='/api/workspaces/'+id+'/preview/start';
+            const query=new URLSearchParams();
+            if(prebuilt)query.set('prebuilt','true');
+            if(fresh)query.set('fresh','true');
+            const launch=()=>api(endpoint+(query.size?'?'+query.toString():''),{method:'POST'});
+            try{launched=await launch();}
+            catch(error){
+              if(error.detail?.code!=='external_preview_consent_required')throw error;
+              const approved=await requestExternalPreviewConsent();
+              if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+              if(!approved){
+                setPreviewState('blocked');
+                previewStatus.textContent=tr('Preview cancelled.','أُلغيت المعاينة.');
+                return;
+              }
+              query.set('external_approved','true');
+              showPreviewBuilding(true);
+              launched=await launch();
+            }
+          }
           if(activeWorkspace?.id!==id||previewRevision!==revision){
-            if(launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
+            if(!attachOnly&&launched.state==='building')try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
             return;
           }
           if(launched.state==='building'){
             if(stopControl)stopControl.disabled=false;
             previewStatus.textContent=tr('Preparing your project preview…','جارٍ تجهيز معاينة مشروعك…');
-            const deadline=Date.now()+180000;
+            const externalBuild=launched.mode==='external_static';
+            showPreviewBuilding(externalBuild);
+            const deadline=Date.now()+(externalBuild?600000:180000);
             while(Date.now()<deadline){
-              await new Promise(resolve=>setTimeout(resolve,1200));
+              await new Promise(resolve=>setTimeout(resolve,externalBuild?5000:1200));
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               const built=await api('/api/workspaces/'+id+'/preview/status');
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               if(built.state==='building')continue;
               if(built.state!=='running')throw new Error(tr('Preview build failed. Check the dependency lockfile and build script.','تعذر بناء المعاينة. تحقق من ملف قفل الاعتماديات وأمر البناء في المشروع.'));
-              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:'built_static',execution_enabled:false};break;
+              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:built.mode||'built_static',execution_enabled:false};break;
             }
             if(!launched.url){
-              try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
+              if(!attachOnly)try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
               throw new Error(tr('Preview build exceeded its time limit.','تجاوز بناء المعاينة المهلة المحددة.'));
             }
           }
@@ -1462,13 +2050,23 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           if(launched.url){
             const browserURL=state.browser_access_required?await previewBrowserURL(id):launched.url;
             if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+            hidePreviewBuilding();
             previewResourceMode=launched.mode||null;
             frame.src=browserURL;frame.hidden=false;setPreviewState('ready');
+            if(previewResourceMode==='sandbox'){
+              previewStatus.textContent=tr('Sandbox ready · Test database and local API available. Supported external fetch requests are simulated; other integrations are blocked.','المعاينة التجريبية جاهزة · قاعدة بيانات وAPI محليان. تُحاكى بعض الطلبات الخارجية المدعومة، وتظل بقية الاتصالات محظورة.');
+              return;
+            }
+            if(state.launch?.source_subdir==='frontend'){
+              previewStatus.textContent=tr('Frontend build complete. Backend, database and external integrations are not connected in this preview; some pages may remain blank or unavailable.','اكتمل بناء الواجهة الأمامية. خادم API وقاعدة البيانات والتكاملات الخارجية غير متصلة في هذه المعاينة؛ قد لا تظهر بعض الصفحات أو الوظائف.');
+              return;
+            }
             previewStatus.textContent=previewResourceMode==='built_static'?tr('Preview built from your current files. Refresh to rebuild after changes.','تم تجهيز المعاينة من ملفات المشروع الحالية. حدّثها لإظهار التغييرات الجديدة.'):previewResourceMode==='prebuilt_static'?tr('Existing React build · No app server is running. Rebuild the project to include source changes. Refresh reloads dist.','نتيجة بناء React موجودة · دون خادم تطبيق. يلزم إعادة البناء لإظهار تغييرات المصدر؛ التحديث يعيد تحميل dist.'):state.browser_access_required?tr('Running application preview · Read link lasts up to 5 minutes; Refresh renews access.','معاينة التطبيق تعمل · رابط القراءة صالح حتى 5 دقائق؛ زر التحديث يجدّد الوصول.'):tr('Running application preview','معاينة التطبيق تعمل');
             return;
           }
           throw new Error(tr('Container started, but no preview URL was returned.','بدأت الحاوية دون رابط معاينة صالح.'));
         } catch(launchError) {
+          hidePreviewBuilding();
           if(state.launch?.build_static)throw launchError;
           if(activeWorkspace?.id!==id||previewRevision!==revision)return;
           dynamicError=launchError;
@@ -1492,10 +2090,49 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         }
         throw staticError;
       }
-    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');previewStatus.textContent=error.message;}}
+    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');if(error.detail?.code==='preview_dependency_limit')showPreviewCapacity(error.detail,previewRevision);else if(error.detail?.code==='preview_packages_not_cached')previewStatus.textContent=tr('A required package is missing from the shared library. Ask support to prepare it for preview.','إحدى حزم المشروع غير متوفرة في المكتبة المشتركة. تواصل مع الدعم لتجهيزها للمعاينة.');else previewStatus.textContent=error.message;}}
+  }
+  function showPreviewCapacity(limit, revision){
+    const count=limit.metric==='packages';
+    const detail=count
+      ?tr(`Your plan allows ${limit.limit} packages per preview. This project needs ${limit.required}.`,
+          `تسمح خطتك بـ ${limit.limit} حزمة لكل معاينة. يحتاج هذا المشروع إلى ${limit.required} حزمة.`)
+      :tr(`The project's packages exceed the ${limit.limit} MiB build allowance for your plan.`,
+          `تتجاوز حزم المشروع حد البناء في خطتك البالغ ${limit.limit} MiB.`);
+    previewStatus.textContent=detail;
+    capacityNotice.hidden=false;
+    const projectName=activeProject?.name||'';
+    const guidance=text('p',
+      'Remove unused and duplicate dependencies. Prefer built-in features and lightweight libraries. For simple sites, HTML, CSS and JavaScript often need few or no packages.',
+      'راجع الحزم واحذف ما لا يستخدمه المشروع أو ما يكرر وظيفة موجودة. فضّل الميزات المدمجة والمكتبات الخفيفة. للمواقع البسيطة، غالبًا تكفي HTML وCSS وJavaScript مع حزم قليلة أو دون حزم.');
+    const quote=text('p',
+      'Request a quote from administration for extra packages or storage. The price depends on the requested capacity.',
+      'يمكنك طلب زيادة حد الحزم أو المساحة من الإدارة. تحدد الإدارة سعر الإضافة بحسب السعة المطلوبة.');
+    const price=textElement('p');
+    const request=btn('', 'Request extra capacity and pricing','اطلب زيادة السعة والسعر',()=>{
+      const draft=tr(
+        `Preview capacity request for ${projectName}. ${detail} Please quote the extra packages or storage needed for this project.`,
+        `أطلب زيادة سعة المعاينة لمشروع ${projectName}. ${detail} يرجى تزويدي بسعر زيادة الحزم أو المساحة المطلوبة.`);
+      void window.openPreviewCapacityRequest?.(draft);
+    },'button ghost small');
+    capacityNotice.replaceChildren(guidance,quote,price,request);
+    void api('/api/plans').then(plans=>{
+      if(previewRevision!==revision||!price.isConnected||!Array.isArray(plans))return;
+      const eligible=plans.filter(plan=>{
+        const allowance=plan.preview_dependency_limits?.[limit.metric];
+        return Number.isFinite(allowance)&&(count?allowance>=limit.required:allowance>limit.limit);
+      }).sort((a,b)=>a.storage_mb-b.storage_mb);
+      const plan=eligible[0];
+      if(!plan)return;
+      const amount=new Intl.NumberFormat(lang==='ar'?'ar':'en',{style:'currency',currency:plan.currency}).format(plan.price_cents/100);
+      price.textContent=tr(
+        `Plan option: ${plan.name} · ${amount} for ${plan.duration_days} days.`,
+        `خيار الاشتراك ${plan.name} بسعر ${amount} لكل ${plan.duration_days} يومًا.`);
+    }).catch(()=>{});
   }
   async function refreshPreview(){
-    if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true});return;}
+    if(previewResourceMode==='external_static'){await startPreview({fresh:true});return;}
+    if(previewResourceMode==='prebuilt_static'||previewResourceMode==='built_static'){await startPreview({fresh:true,prebuilt:previewResourceMode==='prebuilt_static'});return;}
     if(!frame.hidden && frame.getAttribute('src')){
       const current=new URL(frame.getAttribute('src'),location.href);
       if(current.hostname===new URL(location.href).hostname){
@@ -1536,7 +2173,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   });
-  previewActions.append(btn('startWorkspacePreview','Start preview','ابدأ المعاينة',startPreview),btn('refreshWorkspacePreview','Refresh preview','حدّث المعاينة',refreshPreview),btn('stopWorkspacePreview','Stop preview','إيقاف المعاينة',stopPreview),fullPreview,newTabPreview);
+  previewActions.append(btn('startWorkspacePreview','Start preview','ابدأ المعاينة',startPreview),btn('startBuiltWorkspacePreview','Preview built version','عاين النسخة المبنية',()=>startPreview({prebuilt:true})),btn('refreshWorkspacePreview','Refresh preview','حدّث المعاينة',refreshPreview),btn('stopWorkspacePreview','Stop preview','إيقاف المعاينة',stopPreview),fullPreview,newTabPreview);
   let chatPreviewPending=false;
   window.renderWorkspaceMessageActions=(host,actions,context)=>{
     if(!Array.isArray(actions))return;
@@ -1557,10 +2194,18 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     },'button ghost small');
     button.disabled=Boolean(window.workspaceSubmissionBlocked?.());card.append(button,status);host.append(card);
   };
+  window.openAgentProjectPreview=async(workspaceId,sessionId,needsConsent=false)=>{
+    const current=()=>document.contains(previewPanel)&&activeWorkspace?.id===workspaceId&&activeSession?.id===sessionId;
+    if(!current())return;
+    await setPanel('preview');
+    if(!current())return;
+    if(shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open')))togglePane();
+    await startPreview({attachOnly:!needsConsent});
+  };
   const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
   [...previewActions.children].forEach((button,index)=>{const label=button.textContent;button.title=label;button.setAttribute('aria-label',label);button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+previewIcons[index]+'</svg>';});
   const previewToolbar=textElement('div','','preview-toolbar');previewToolbar.style.cssText='min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap;overflow:hidden';previewToolbar.append(previewPath,previewActions);
-  const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,frame);
+  const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,capacityNotice,frame);
   previewPanel.style.minWidth='0';previewPanel.style.overflowX='hidden';
   previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewIdentity,previewToolbar,previewCanvas);
   setPreviewState('idle');
@@ -2011,6 +2656,13 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   // Budget planning is an opt-in stage in this SAME Pi conversation. Merely
   // opening the chooser does not call a model or create a new Pi session.
   let budgetModes={analysis:false,execution:false},budgetApproval=null,budgetChoice=null;
+  const budgetPreferences=new Map();
+  function budgetPreference(){const id=currentUser?.id;if(!id)return null;if(budgetPreferences.has(id))return budgetPreferences.get(id);try{const v=localStorage.getItem('og-budget-mode:'+id);return v==='on'?true:v==='off'?false:null;}catch{return null;}}
+  function setBudgetPreference(enabled){const id=currentUser?.id;if(!id)return;budgetPreferences.set(id,enabled);try{localStorage.setItem('og-budget-mode:'+id,enabled?'on':'off');}catch{}if(!enabled){budgetApproval=null;clearBudgetChoice();}renderBudgetToggle();}
+  const budgetToggle=btn('budgetFeatureToggle','Task mode','وضع المهام',()=>{setBudgetPreference(budgetPreference()!==true);},'button ghost small');
+  budgetToggle.type='button';budgetToggle.classList.add('budget-feature-toggle');
+  function renderBudgetToggle(){const enabled=budgetPreference()===true;budgetToggle.hidden=!currentUser?.id||!window.nativeSession?.active();budgetToggle.setAttribute('aria-pressed',String(enabled));budgetToggle.textContent=enabled?tr('Task mode: On','وضع المهام: مفعّل'):tr('Task mode: Off','وضع المهام: متوقف');budgetToggle.title=tr('Enable or disable task selection and budget estimates before sending','تشغيل أو إيقاف اختيار نوع المهمة وتقدير الميزانية قبل الإرسال');}
+  function offerBudgetPreference(){const owner=currentUser?.id,workspace=activeWorkspace?.id,session=activeSession?.id,draft=q('promptInput').value;if(document.getElementById('budgetFirstUse'))return;const dialog=document.createElement('dialog');dialog.id='budgetFirstUse';dialog.className='budget-first-use';const title=textElement('h2',tr('Enable task mode?','هل تريد تفعيل وضع المهام؟'));const note=textElement('p',tr('Choose analysis, implementation or ordinary chat before sending, with a cost estimate for budget stages. You can switch this off or on in the composer controls at any time.','اختر التحليل أو التنفيذ أو المحادثة العادية قبل الإرسال، مع تقدير التكلفة لمراحل الميزانية. يمكنك إيقاف الميزة أو تشغيلها في أدوات المحادثة في أي وقت.'));const buttons=textElement('div','','budget-dialog-footer');const finish=enabled=>{if(currentUser?.id!==owner||activeWorkspace?.id!==workspace||activeSession?.id!==session||q('promptInput').value!==draft){dialog.close();return;}setBudgetPreference(enabled);dialog.close();void q('promptForm').onsubmit({preventDefault(){}});};buttons.append(btn('budgetEnableFirst','Enable','تفعيل',()=>finish(true)),btn('budgetDisableFirst','Normal chat','متابعة بمحادثة عادية',()=>finish(false),'button ghost small'));dialog.append(title,note,buttons);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();}
   const budgetButtons=textElement('div','','composer-budget-actions');
   budgetButtons.style.display='flex';budgetButtons.style.flexWrap='wrap';budgetButtons.style.gap='6px';
   const budgetAnalysis=btn('budgetAnalysis','Analyze project','تحليل المشروع',()=>{if(keepBudgetChoice())void chooseBudget('analysis');});
@@ -2018,18 +2670,18 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   budgetAnalysis.type=budgetExecution.type='button';
   budgetButtons.append(budgetAnalysis,budgetExecution);
   function showBudgetModes(value){
-    budgetModes={analysis:value?.analysis!==false,execution:value?.execution!==false};
-    if(!budgetModes.analysis&&!budgetModes.execution)budgetModes={analysis:true,execution:true};
+    budgetModes={analysis:value?.analysis===true,execution:value?.execution===true};
+    renderBudgetToggle();
     const native=window.nativeSession?.active();
     budgetAnalysis.hidden=budgetAnalysis.disabled=!native||!budgetModes.analysis;
     budgetExecution.hidden=budgetExecution.disabled=!native||!budgetModes.execution;
-    if(budgetChoice)budgetChoice.notice.hidden=Boolean(native);
+    if(budgetChoice)budgetChoice.notice.hidden=!budgetAnalysis.disabled||!budgetExecution.disabled;
   }
   showBudgetModes(null);
   const budgetNumber=n=>new Intl.NumberFormat(lang==='ar'?'ar':'en',{maximumFractionDigits:6}).format(n);
   async function chooseBudget(mode){
     const owner=currentUser?.id,workspaceId=activeWorkspace?.id,sessionId=activeSession?.id;
-    const text=q('promptInput').value.trim(),providerId=q('providerSelect').value;
+    const text=q('promptInput').value.trim(),providerId=q('providerSelect').value,preferredModel=q('modelSelect').value;
     if(!owner||!workspaceId||!workAccess||sending||queuing||pendingSubmission||
        anotherProjectRunning||
        ['submitted','waiting_approval'].includes(activeSession?.execution_status)||
@@ -2048,7 +2700,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       toast(tr('Choose a provider in the chat box first.','اختر مزوّدًا في مربع المحادثة أولًا.'));
       return;
     }
-    const modeAllowed=mode==='analysis'||mode==='execution';
+    const modeAllowed=budgetPreference()===true&&((mode==='analysis'&&budgetModes.analysis)||(mode==='execution'&&budgetModes.execution));
     if(!modeAllowed)return;
     const dialog=document.createElement('dialog');
     dialog.className='budget-mode-dialog';
@@ -2058,15 +2710,39 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       tr('Analyze by budget','تحليل بميزانيتي'):tr('Execute by budget','تنفيذ بميزانيتي'));
     const status=textElement('p',tr('Loading models…','جارٍ تحميل النماذج…'));
     const cards=textElement('div','','budget-model-choices');
-    cards.style.display='grid';cards.style.gap='8px';cards.style.maxHeight='40vh';cards.style.overflow='auto';
+    cards.style.maxHeight='40vh';cards.style.overflow='auto';
     const capNote=textElement('p',tr(
       'This estimate covers the current request and known context. Attachments, extra file reads and model calls can increase usage. Provider balance is unknown and a per-task dollar cap is unavailable.',
       'يشمل التقدير الطلب الحالي والسياق المعروف. قد تزيد المرفقات وقراءة الملفات والاستدعاءات الإضافية من الاستهلاك. رصيد المزوّد غير معروف وسقف الدولار للمهمة غير متاح.'));
     const close=btn('budgetCancel', 'Cancel','إلغاء',()=>dialog.close());
     const proceed=btn('budgetProceed','Continue','متابعة',async()=>{});
-    close.type=proceed.type='button';proceed.disabled=true;
+    const reanalyze=btn('budgetReanalyze','Analyze current files','حلّل الملفات الحالية',()=>{
+      dialog.close();
+      void chooseBudget('analysis');
+    });
+    close.type=proceed.type=reanalyze.type='button';proceed.disabled=true;
+    reanalyze.hidden=true;
     const planPreview=textElement('details','','budget-review-plan');
     const planSummary=textElement('summary',tr('Review plan, files and tests','مراجعة الخطة والملفات والاختبارات'));
+    const reuseScope=textElement('section','','budget-scope-approval');
+    reuseScope.hidden=true;
+    const reuseScopeLabel=textElement('label','','budget-scope-label');
+    const reuseScopeInput=document.createElement('input');
+    reuseScopeInput.type='checkbox';
+    const reuseScopeTitle=textElement('strong',tr(
+      'Use the current request and limit edits to the listed files.',
+      'نفّذ الطلب الحالي مع حصر التعديل في الملفات المدرجة.'));
+    const reuseScopeHint=textElement('p',tr(
+      'Check this box, then choose a model to enable Continue.',
+      'فعّل هذا الخيار واختر نموذجًا لتفعيل زر «متابعة».'));
+    reuseScopeHint.id='budget-scope-hint';
+    reuseScopeInput.setAttribute('aria-describedby',reuseScopeHint.id);
+    reuseScopeLabel.append(reuseScopeInput,reuseScopeTitle);
+    const scopeFiles=textElement('details','','budget-scope-files');
+    const scopeFilesSummary=textElement('summary','');
+    const scopeFilesList=textElement('ul','');
+    scopeFiles.append(scopeFilesSummary,scopeFilesList);
+    reuseScope.append(reuseScopeLabel,reuseScopeHint,scopeFiles);
     const planText=textElement('pre','');planText.style.whiteSpace='pre-wrap';
     planText.style.maxHeight='180px';planText.style.overflow='auto';
     planPreview.append(planSummary,planText);
@@ -2080,9 +2756,14 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     search.type='search';search.placeholder=tr('Search models','ابحث عن نموذج');
     search.disabled=true;
     search.setAttribute('aria-label',search.placeholder);
+    const reminder=textElement('p','','budget-continue-reminder');
+    reminder.setAttribute('role','alert');
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
-    choices.append(close,proceed);
-    dialog.append(header,status,planPreview,search,cards,capNote,choices);
+    choices.style.flexWrap='wrap';
+    choices.append(close,reanalyze,proceed);
+    const changeModel=btn('budgetChangeModel','Change model','تغيير النموذج',()=>{} ,'button ghost small');
+    changeModel.type='button';changeModel.hidden=true;
+    dialog.append(header,status,reuseScope,planPreview,changeModel,search,cards,capNote,reminder,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2108,7 +2789,14 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           planId=state.plan_id;
           scopeRequired=state.plan_requires_scope===true;
           stalePlan=state.plan_stale===true||scopeRequired;
-          planPreview.open=true;
+          reanalyze.hidden=!stalePlan||policy.budget_modes.analysis!==true;
+          const files=state.plan_files||[];
+          reuseScope.hidden=!stalePlan||scopeRequired||!inventoryFingerprint||!files.length;
+          if(!reuseScope.hidden){
+            scopeFilesSummary.textContent=tr('Review files','راجع الملفات')+' ('+files.length+')';
+            scopeFilesList.replaceChildren(...files.map(file=>textElement('li',file)));
+          }
+          planPreview.open=reuseScope.hidden;
           planText.textContent=String(state.plan);
           if(!scopeRequired)planText.textContent+='\n\n'+tr(
             'Files approved for editing when you continue. Shell commands are unavailable for this plan.',
@@ -2146,68 +2834,104 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         entries.push({provider:p,model:m,input,output,minInput,minOutput,amount,minimum});
       }
       search.disabled=false;
+      const needsScopeApproval=()=>stalePlan&&!reuseScope.hidden&&!reuseScopeInput.checked;
+      const updateReminder=()=>{reminder.textContent='';};
+      reuseScopeInput.onchange=updateReminder;
+      option=entries.find(entry=>entry.model.id===preferredModel)||null;
+      let expanded=!option;
       function renderBudgetChoices(){
-        if(search.disabled)return;
         const query=search.value.trim().toLocaleLowerCase();
-        const results=entries.filter(({provider,model})=>
-          [provider.id,provider.name,model.id,model.name].join(' ').toLocaleLowerCase().includes(query));
+        const results=(expanded?entries.filter(({provider,model})=>
+          [provider.id,provider.name,model.id,model.name].join(' ').toLocaleLowerCase().includes(query)):option?[option]:[]);
         results.sort((a,b)=>{
           if(a.amount===null&&b.amount!==null)return 1;
           if(b.amount===null&&a.amount!==null)return -1;
           return ((a.amount??0)-(b.amount??0))||
             String(a.model.name||a.model.id).localeCompare(String(b.model.name||b.model.id));
         });
+        search.hidden=!expanded;
+        changeModel.hidden=!option;
+        changeModel.textContent=expanded?tr('Use selected model','استخدم النموذج المحدد'):tr('Change model','تغيير النموذج');
         cards.replaceChildren();
-        option=null;proceed.disabled=true;
         status.textContent=scopeRequired?
-          tr('Run Analysis again to create a plan with an explicit file list.',
-             'أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
-          stalePlan?tr('Project files changed. Run Analysis again before using this plan.',
-             'تغيّرت ملفات المشروع. أعد التحليل قبل استخدام هذه الخطة.'):
-          results.length?
-            tr('Choose a model.','اختر نموذجًا.'):
-            tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
-        for(const entry of results.slice(0,150)){
-          const label=document.createElement('label');label.style.display='block';
-          label.style.border='1px solid var(--border, #aaa)';label.style.padding='9px';
-          label.style.borderRadius='8px';
-          const radio=document.createElement('input');radio.type='radio';radio.name='budget-model-choice';
-          const title=textElement('strong',' '+entry.provider.name+' / '+(entry.model.name||entry.model.id));
-          const price=entry.amount===null?tr('Price unknown','السعر غير معروف'):
-            entry.amount===0?tr('Listed $0 · free quota unconfirmed','السعر المدرج صفر · الحصة المجانية غير مؤكدة'):
-            '≈ $'+budgetNumber(entry.minimum)+'–$'+budgetNumber(entry.amount);
-          const description=textElement('small',price+
-            ' · '+tr('Input','إدخال')+' ≈ '+entry.minInput+'–'+entry.input+
-            ' · '+tr('Output','إخراج')+' ≈ '+entry.minOutput+'–'+entry.output);
-          description.style.display='block';
-          radio.onchange=()=>{option=entry;proceed.disabled=stalePlan;};
-          label.append(radio,title,description);cards.append(label);
+          tr('Run Analysis again to create a plan with an explicit file list.','أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
+          stalePlan?tr('Project files have changed since the last analysis.','تغيّرت ملفات المشروع منذ التحليل السابق.'):
+          option?tr('Selected model · review estimated cost','النموذج المعتمد · راجع تقدير التكلفة'):
+          results.length?tr('Choose a model.','اختر نموذجًا.'):tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
+        const table=document.createElement('table');table.className='budget-compact-table';
+        const head=document.createElement('thead'),heading=document.createElement('tr'),body=document.createElement('tbody');
+        for(const title of [tr('Model','النموذج'),tr('Estimated price','السعر التقديري'),tr('Select','اختيار')]){
+          const th=textElement('th',title);th.scope='col';heading.append(th);
         }
-        if(results.length>150)cards.append(textElement('small',tr(
-          'Use search to find models beyond the first 150 results.','استخدم البحث للوصول إلى النماذج بعد أول 150 نتيجة.')));
+        head.append(heading);table.append(head,body);
+        for(const entry of results.slice(0,150)){
+          const row=document.createElement('tr');row.classList.toggle('selected',entry===option);
+          const model=document.createElement('td'),priceCell=document.createElement('td'),pick=document.createElement('td');
+          const title=textElement('strong',entry.model.name||entry.model.id);
+          const provider=textElement('small',entry.provider.name);
+          model.append(title,provider);
+          const price=entry.amount===null?tr('Unknown','غير معروف'):
+            entry.amount===0?'$0': '≈ $'+budgetNumber(entry.minimum)+'–$'+budgetNumber(entry.amount);
+          priceCell.append(textElement('span',price));
+          const estimate=textElement('small',tr('In','إدخال')+' '+entry.minInput+'–'+entry.input+' · '+tr('Out','إخراج')+' '+entry.minOutput+'–'+entry.output);
+          priceCell.append(estimate);
+          if(entry.amount===0)priceCell.append(textElement('small',tr('Quota unconfirmed','الحصة غير مؤكدة')));
+          const radio=document.createElement('input');radio.type='radio';radio.name='budget-model-choice';radio.className='budget-square-choice';
+          radio.setAttribute('aria-label',tr('Select ','اختيار ')+(entry.model.name||entry.model.id));radio.checked=entry===option;
+          radio.onchange=()=>{option=entry;expanded=false;updateReminder();renderBudgetChoices();changeModel.focus();};
+          pick.append(radio);row.append(model,priceCell,pick);body.append(row);
+        }
+        cards.append(table);
+        if(results.length>150)cards.append(textElement('small',tr('Search for more models.','ابحث عن نماذج إضافية.')));
       }
+      changeModel.onclick=()=>{expanded=!expanded;search.value='';renderBudgetChoices();if(expanded)search.focus();};
       search.oninput=renderBudgetChoices;
       renderBudgetChoices();
       proceed.onclick=async()=>{
-        if(!option||stalePlan||confirming)return;
+        if(confirming)return;
+        if(stalePlan&&reuseScope.hidden){
+          reminder.textContent=tr('Please analyze the current files before continuing.',
+            'رجاءً حلّل الملفات الحالية قبل المتابعة.');
+          if(!reanalyze.hidden)reanalyze.focus();
+          return;
+        }
+        const needsApproval=needsScopeApproval();
+        if(needsApproval||!option){
+          reminder.textContent=needsApproval?
+            (!option?
+              tr('Please approve “Use the current request” and choose a model before continuing.',
+                'رجاءً فعّل خيار «نفّذ الطلب الحالي» واختر نموذجًا قبل المتابعة.'):
+              tr('Please approve “Use the current request” before continuing.',
+                'رجاءً فعّل خيار «نفّذ الطلب الحالي» قبل المتابعة.')):
+            tr('Please choose a model before continuing.','رجاءً اختر نموذجًا قبل المتابعة.');
+          if(needsApproval)reuseScopeInput.focus();
+          else (cards.querySelector('input[type="radio"]')||search).focus();
+          return;
+        }
+        const reusePlanScope=stalePlan&&reuseScopeInput.checked;
         const selected=option;
-        const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected;
+        const current=()=>currentProvider()&&q('promptInput').value.trim()===text&&option===selected&&(!stalePlan||reuseScopeInput.checked===reusePlanScope);
         if(!current())return;
         confirming=true;proceed.disabled=true;
         try{
-          const fresh=await api('/api/opencode/catalog/providers?connected_only=true');
-          if(fresh?.budget_modes?.[mode]!==true)throw Error(tr(
-            'Administrator disabled this stage.','عطّلت الإدارة هذه المرحلة.'));
+          // The native budget signature and prompt admission both validate current policy.
+          // Do not repeat the Gateway catalog request after the user approves.
           if(!current())return;
+          if(q('providerSelect').value!==providerId||selected.provider.id!==providerId||budgetPreference()!==true)return;
+          chosenProvider=selected.provider.id;chosenModel=selected.model.id;
+          q('modelSelect').value=chosenModel;
+          persistBudgetModel(chosenProvider,chosenModel);
+          if(activeSession)window.nativeSession.select(activeSession.id,{providerID:chosenProvider,modelID:chosenModel,agent:agent.value});
           budgetApproval={mode,providerID:selected.provider.id,modelID:selected.model.id,
             estimatedInput:selected.input,estimatedOutput:selected.output,
             approvalId:crypto.randomUUID(),approvedAt:Date.now(),
-            approved:true,owner,workspaceId,sessionId,text,planId,inventoryFingerprint};
+            approved:true,owner,workspaceId,sessionId,text,planId,inventoryFingerprint,reusePlanScope};
           dialog.close();
           await q('promptForm').onsubmit({preventDefault(){}});
         }catch(error){budgetApproval=null;status.textContent=error.message;toast(error.message);}
-        finally{confirming=false;proceed.disabled=!option||stalePlan;}
+        finally{confirming=false;proceed.disabled=false;}
       };
+      proceed.disabled=false;
     }catch(error){if(dialog.open)status.textContent=error.message;}
   }
   function clearBudgetChoice(){
@@ -2272,6 +2996,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   projectPanelBrand.append(q('chatGithub'),q('openTools'));actions.append(q('stopAgent'),q('sendMessage'));
   const choices=textElement('button','','icon-btn composer-choice-toggle');choices.type='button';choices.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';choices.setAttribute('aria-label',tr('Agent, provider and model','الوكيل والمزوّد والنموذج'));choices.setAttribute('aria-expanded','false');
   choices.onclick=()=>{const open=picks.classList.toggle('open');choices.setAttribute('aria-expanded',String(open));};
+  picks.append(budgetToggle);
   controls.replaceChildren(utilities,choices,picks,actions,retryModels);
   document.addEventListener('click',event=>{if(!picks.contains(event.target)&&!choices.contains(event.target)){picks.classList.remove('open');choices.setAttribute('aria-expanded','false');}});
   controls.addEventListener('keydown',event=>{if(event.key==='Escape'){picks.classList.remove('open');choices.setAttribute('aria-expanded','false');choices.focus();}});
@@ -2283,6 +3008,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     updateSend();
   });
   updateSend=function(){
+    renderBudgetToggle();
+    budgetToggle.disabled=sending||Boolean(pendingSubmission)||Boolean(budgetApproval);
     if(pendingSubmission&&pendingSubmission.owner!==currentUser?.id){pendingSubmission=null;retrySubmission.hidden=true;submissionStatus.textContent='';}
     const selected=providers.find(p=>p.id===q('providerSelect').value);
     agent.disabled=!workAccess||!agentsReady;
@@ -2393,9 +3120,23 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(browseGroup.children.length)q('providerSelect').append(browseGroup);
     if(preferredProvider)chosenProvider=preferredProvider;
     if(!providers.some(p=>p.id===chosenProvider)){chosenProvider='';chosenModel='';}
-    if(!chosenProvider){const configured=snapshot.config?.model;const configuredProvider=providers.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));const connected=providers.filter(p=>p.connected&&p.allowed!==false);chosenProvider=configuredProvider?.id||connected[0]?.id||providers[0]?.id||'';if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);}
+    if(!chosenProvider){
+      const saved=savedBudgetModel();
+      if(saved&&providers.some(p=>p.id===saved.providerID&&p.connected&&p.allowed!==false)){chosenProvider=saved.providerID;chosenModel=saved.modelID;}
+    }
+    if(!chosenProvider){
+      const configured=snapshot.config?.model;
+      const connected=providers.filter(p=>p.connected&&p.allowed!==false);
+      const configuredProvider=connected.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));
+      const freeProviders=connected.filter(p=>p.default_model&&
+        p.models?.some(m=>m.id===p.default_model&&m.allowed!==false&&
+          !hidden.has(modelVisibilityId(p.id,m.id))));
+      const freeProvider=freeProviders.find(p=>p.id===snapshot.free_default_provider)||freeProviders[0];
+      chosenProvider=configuredProvider?.id||freeProvider?.id||connected[0]?.id||providers[0]?.id||'';
+      if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);
+    }
     if(providers.some(p=>p.id===chosenProvider))q('providerSelect').value=chosenProvider;
-    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel='';models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;renderNativeVariants();saveNativeSelection();updateSend();};models();
+    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel=rememberedProviderModel(chosenProvider);models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;persistBudgetModel(q('providerSelect').value,chosenModel);renderNativeVariants();saveNativeSelection();updateSend();};models();
   }
   refreshChoices=async function(preferredProvider='',force=false){
     if(!activeWorkspace)return;
@@ -2442,7 +3183,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         q('modelSelect').add(option);
       }
       const preferred=chosenModel||selected?.default_model||'';
-      q('modelSelect').value=rows.some(m=>m.id===preferred&&m.allowed!==false)?preferred:(window.nativeSession?.active()?rows.find(m=>m.allowed!==false)?.id||'':'');
+      q('modelSelect').value=rows.some(m=>m.id===preferred&&m.allowed!==false)?preferred:'';
     };
     render(selected&&workspaceId?window.workspaceRuntime.peekModels(workspaceId,selected.id)?.models||[]:[]);updateSend();
     if(!runtimeReady||!selected||selected.allowed===false)return;
@@ -2543,7 +3284,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!workAccess)await refreshEntitlement();
     if(!workAccess){toast(tr('Subscribe to resume this conversation.','اشترك لاستئناف هذه المحادثة.'));return;}
     saveNativeDraft();window.resetWorkspaceQueue?.();activityStage.textContent=activitySummary.textContent='';await originalSession(session);if(activeSession?.id!==session.id)return;
-    if(window.nativeSession?.active()){restoreNativeDraft();const selected=window.nativeSession.selection(session.id);chosenProvider=selected?.providerID||activeSession.model?.providerID||'';chosenModel=selected?.modelID||activeSession.model?.id||'';chosenAgent=selected?.agent||activeSession.agent||'';await refreshChoices(chosenProvider);}
+    if(window.nativeSession?.active()){restoreNativeDraft();const selected=window.nativeSession.selection(session.id);const saved=savedBudgetModel();chosenProvider=saved?.providerID||selected?.providerID||activeSession.model?.providerID||'';chosenModel=saved?.modelID||selected?.modelID||activeSession.model?.id||'';chosenAgent=selected?.agent||activeSession.agent||'';await refreshChoices(chosenProvider);}
     if(drawer())closePane();
     sessionRows=sessionRows.map(row=>row.id===session.id?{...row,...activeSession}:row);
     let saved=null;try{saved=JSON.parse(sessionStorage.getItem('og-submit:'+currentUser.id+':'+session.id)||'null');}catch(error){}
@@ -2797,8 +3538,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const stageConsent=budgetApproval;budgetApproval=null;
     const typedPrompt=q('promptInput').value.trim(),prompt=typedPrompt|| (attachments.some(a=>a.path&&!a.cancelled&&!a.error)?tr('Inspect the attached files with your actual Pi tools. Describe what you can verify, or explain clearly when the selected model or tools cannot read them. Do not guess file contents.','افحص المرفقات باستخدام أدوات Pi الفعلية، واشرح ما تأكدت منه أو وضح صراحةً إذا لم يستطع النموذج أو الأدوات قراءة الملفات. لا تخمن محتواها.'):'');const provider=stageConsent?.providerID??q('providerSelect').value,model=stageConsent?.modelID??q('modelSelect').value,selectedAgent=(stageConsent||choiceContinuation)?'':agent.value,workspaceId=activeWorkspace.id,owner=currentUser?.id;
     if(!prompt)return;
-    if(!stageConsent&&!event.budgetChoiceConfirmed&&!choiceContinuation&&typedPrompt){
-      showBudgetChoice(prompt);return;
+    if(!stageConsent&&!event.budgetChoiceConfirmed&&!choiceContinuation&&typedPrompt&&window.nativeSession?.active()){
+      const preference=budgetPreference();
+      if(preference===null&&(budgetModes.analysis||budgetModes.execution)){offerBudgetPreference();return;}
+      if(preference===true&&(budgetModes.analysis||budgetModes.execution)){showBudgetChoice(prompt);return;}
     }
     if(!runtimeReady||(!stageConsent&&!modelsReady)||!provider||!model){toast(tr('Connect a provider and select a model before sending.','اربط مزوّدًا واختر نموذجًا قبل الإرسال.'));return;}
     if(stageConsent&&(!window.nativeSession?.active()||stageConsent.owner!==owner||
@@ -2828,7 +3571,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
                mode:stageConsent.mode,approved:true,
                estimatedInput:stageConsent.estimatedInput,estimatedOutput:stageConsent.estimatedOutput,
                approvalId:stageConsent.approvalId,approvedAt:stageConsent.approvedAt,planId:stageConsent.planId,
-               inventoryFingerprint:stageConsent.inventoryFingerprint
+               inventoryFingerprint:stageConsent.inventoryFingerprint,reusePlanScope:stageConsent.reusePlanScope
              }}:{})
         });
         if(receipt?.handled){
@@ -2849,10 +3592,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           return {accepted:true,queued:true};
         }
         if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
-        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError)submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
+        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…'))submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
         // Pi SSE owns reply presentation. The same Pi session now continues.
         return {accepted:true,queued:false};
-      }catch(error){clearSendingPreview();toast(error.message);submissionStatus.textContent=error.message;
+      }catch(error){clearSendingPreview();toast(error.message);if(!submissionStatus.dataset.piProviderError)submissionStatus.textContent=error.message;
         return {accepted:false,reason:error.message,uncertain:Boolean(window.nativeSession?.blocked(activeSession?.id))};
       }finally{draft.restore();sending=false;updateSend();}return;
     }

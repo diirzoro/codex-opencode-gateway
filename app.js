@@ -252,6 +252,7 @@ window.nativeDirectTest=(()=>{
         all,
         connected:all.filter(p=>available.has(p.id)).map(p=>p.id),
         default:value.default&&typeof value.default==='object'?value.default:{},
+        free_default_provider:value.free_default_provider||null,
         public_free:[],
         budget_modes:value.budget_modes||{analysis:false,execution:false}
       };
@@ -292,7 +293,7 @@ window.nativeDirectTest=(()=>{
     const kind=String(value?.kind||value?.data?.code||'');
     const messages={
       quota_exhausted:['The provider reports that this model’s quota is exhausted.','أبلغ المزوّد عن نفاد حصة هذا النموذج.'],
-      insufficient_balance:[ 'Insufficient provider credit balance. Add credit to your account.','رصيد المزوّد غير كافٍ. أضف رصيدًا إلى حسابك.' ],
+      insufficient_balance:[ 'Insufficient provider credit balance. Add credit to the model provider account, then try again.','لا يوجد رصيد كافٍ لدى مزوّد النموذج. يرجى شحن رصيد المزوّد ثم إعادة المحاولة.' ],
       rate_limited:[ 'Provider request limit reached (not necessarily low balance).','وصلت إلى حد طلبات المزوّد، ولا يعني ذلك بالضرورة نفاد الرصيد.' ],
       invalid_key:[ 'The provider rejected the API key.','المزوّد رفض مفتاح API.' ],
       model_unavailable:[ 'The selected model is unavailable.','النموذج المختار غير متاح لدى المزوّد.' ],
@@ -317,7 +318,8 @@ window.nativeDirectTest=(()=>{
       return {kind:'access_denied',message:withDetail('رفض المزود صلاحية هذا المفتاح (403).')};
     if(/(?:insufficient.{0,30}(?:balance|credit|fund)|not.enough.{0,20}(?:balance|credit)|balance.{0,30}insufficient|402|billing.hard.limit)/i.test(raw))
       return {kind:'insufficient_balance',message:lang==='ar'?'رصيد المزوّد غير كافٍ.':'Insufficient provider credit balance.'};
-    if(/(?:429|quota|rate.limit|free usage exceeded)/i.test(raw))
+    if(/(?:insufficient[ _-]*quota|quota[ _-]*(?:exhausted|exceeded)|free usage exceeded)/i.test(raw))return {kind:'quota_exhausted',message:messages.quota_exhausted[lang==='ar'?1:0]};
+    if(/(?:429|quota|rate.limit)/i.test(raw))
       return {kind:'rate_limited',message:lang==='ar'?'المزوّد رفض الطلب بسبب حدود الاستخدام.':'Provider request limit reached.'};
     if(/(?:model.{0,40}(?:not.found|unavailable|not supported)|invalid.model|(?:404).{0,30}model)/i.test(raw))
       return {kind:'model_unavailable',message:withDetail('الموديل المختار غير متاح لدى المزود.')};
@@ -518,7 +520,7 @@ const api=async(path,options={})=>{
           typeof body.detail.provider_hint==='string'&&/^[a-zA-Z0-9 .,:;()\[\]/_=-]{1,320}$/.test(body.detail.provider_hint)?[body.detail.provider_hint]:[]
         ).join(' · ')||('Request failed (HTTP '+response.status+')'):
       (body.detail||'Request failed'));
-  const error=new Error(readable);error.status=response.status;
+  const error=new Error(readable);error.status=response.status;error.detail=body.detail;
   throw error;
  }
  invalidateProviderMutation(path,options.method);return body;
@@ -649,7 +651,7 @@ $$('[data-start]').forEach(el=>el.onclick=()=>{if(!currentUser)$('[data-auth-tab
 $$('[data-auth-tab]').forEach(el=>el.onclick=()=>{authViewRevision++;socialSignupPending=false;setAuthIntent(el.dataset.authTab);$$('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b===el));$$('[data-auth-form]').forEach(f=>f.classList.toggle('active',f.dataset.authForm===el.dataset.authTab))});
 $('#registerCountry').onchange=async()=>{try{await fillSelect('registerRegion',value('registerCountry')?`/api/locations/countries/${value('registerCountry')}/regions`:null,'Optional');await fillSelect('registerCity',null,'Optional')}catch(error){toast(error.message)}};
 $('#registerRegion').onchange=async()=>{try{await fillSelect('registerCity',value('registerRegion')?`/api/locations/regions/${value('registerRegion')}/cities`:null,'Optional')}catch(error){toast(error.message)}};
-/* Signup proof: only a validated code creates a User. */
+/* Email verification keeps the account pending until activation. */
 let verificationState=null,verificationTimer=null;
 function clearEmailCodeState(){
  verificationState=null;clearTimeout(verificationTimer);verificationTimer=null;
@@ -659,7 +661,7 @@ function clearEmailCodeState(){
 window.clearEmailCodeState=clearEmailCodeState;
 function showEmailCodeStep(result,email){
  if(!result.verification_challenge)throw Error('Missing verification challenge');
- const staged=result.status==='pending_verification'||result.staged===true||verificationState?.staged===true;
+ const staged=result.staged??(result.status==='pending_verification'||verificationState?.staged===true);
  verificationState={challenge:result.verification_challenge,email:email||result.email||'',
   staged,expiresAt:result.expiresAt||Date.now()+1000*(result.verification_expires_in??60),
   resendAt:result.resendAt||Date.now()+1000*(result.resend_in??60)};
@@ -671,6 +673,7 @@ function showEmailCodeStep(result,email){
  $('#verifyEmailCode').value='';$('#verifyEmailCode').removeAttribute('aria-invalid');
  apiMessage('verifyEmailMessage','');
  $('#verifyEmailCancel').hidden=!staged;
+ $('#verifyEmailBack').hidden=!staged;
  clearTimeout(verificationTimer);
  const tick=()=>{
   if(!verificationState)return;
@@ -679,7 +682,7 @@ function showEmailCodeStep(result,email){
   $('#resendVerificationCode').disabled=cooldown>0;
   $('#resendVerificationCode').textContent=(lang==='ar'?'إعادة إرسال الرمز':'Resend code')+(cooldown?' · '+cooldown+'s':'');
   $('#verifyEmailCountdown').textContent=remaining
-   ?(lang==='ar'?'تبقى '+remaining+' ثانية. لم يُنشأ الحساب بعد.':'Expires in '+remaining+' seconds. Account not created yet.')
+   ?(lang==='ar'?'يتبقى '+remaining+' ثانية لانتهاء الرمز.':'Code expires in '+remaining+' seconds.')
    :(lang==='ar'?'انتهت صلاحية الرمز؛ أعد الإرسال أو صحّح البريد.':'Code expired; resend or correct your email.');
   verificationTimer=setTimeout(tick,1000);
  };
@@ -786,13 +789,15 @@ $('#registerForm').onsubmit=async event=>{
   }
   const prefs={preferred_language:lang,preferred_theme:dark?'dark':'light'};
   const registered=await api('/api/auth/register',{method:'POST',body:JSON.stringify(registrationPayload())});
-  if(registered.verification_challenge||['pending_email','pending_verification'].includes(registered.status)){
-   // A late registration response must never override the customer's explicit Login choice.
-   if(submissionRevision!==authViewRevision)return;
+  if(submissionRevision!==authViewRevision)return;
+  if(registered.status==='pending_email'&&!registered.verification_challenge){
+   showPendingAccountLogin(registered.email,true);
+   return;
+  }
+  if(registered.verification_challenge){
    showEmailCodeStep({...registered,staged:registered.status==='pending_verification'},value('registerEmail'));return;
   }
-  if(submissionRevision!==authViewRevision)return;
-  // Plain email signup MUST yield an OTP challenge, never an active profile.
+  // Plain email signup must remain pending, never yield an active profile.
   // Even an older or unexpected server response must not skip verification.
   if(!socialSignupPending){
    try{if(await recoverPendingRegistrationFor(value('registerEmail'),submissionRevision))return;}catch(_error){}
@@ -822,13 +827,8 @@ $('#registerForm').onsubmit=async event=>{
   if(error.status===409&&!isEdit){
     const m=error.message||'';
     if(m.startsWith('EMAIL_PENDING')){
-      // Pending account: send a fresh verification code and show the OTP step,
-      // not just a warning.
-      try{
-       const result=await api('/api/auth/pending/resend-code',{method:'POST',body:JSON.stringify({email:value('registerEmail')})});
-       if(submissionRevision!==authViewRevision)return;
-       showEmailCodeStep({...result,staged:false},result.email||value('registerEmail'));
-      }catch(resendError){apiMessage('registerMessage',resendError.message,true);}
+      if(submissionRevision!==authViewRevision)return;
+      showPendingAccountLogin(value('registerEmail'),false);
       return;
     }
     if(/^EMAIL_(ACTIVE|ARCHIVED)/i.test(m)){
@@ -889,6 +889,16 @@ async function offerExistingAccountRecovery(email,context){
     :'If the email belongs to an eligible account, you will receive a recovery email. Check inbox/spam. The link expires after 60 seconds; archived accounts may require reactivation.');
   return true;
 }
+function showPendingAccountLogin(email,deliveryFailed){
+ clearEmailCodeState();
+ document.querySelector('[data-auth-tab="login"]').click();
+ $('#loginIdentity').value=email;
+ $('#registerPassword').value='';
+ apiMessage('loginMessage',deliveryFailed
+  ?(lang==='ar'?'حُفظ حسابك بانتظار التفعيل، وتعذّر إرسال الرمز. أدخل كلمة المرور واختر «إعادة إرسال رسالة التفعيل» لاحقًا، أو تواصل مع الدعم.':'Your account was saved pending activation, but we could not send the code. Enter your password and use Resend verification later, or contact support.')
+  :(lang==='ar'?'هذا الحساب بانتظار التفعيل. أدخل كلمة المرور واختر «إعادة إرسال رسالة التفعيل».':'This account is awaiting activation. Enter your password and use Resend verification.'),deliveryFailed);
+ $('#loginPassword').focus();
+}
 $('#loginForm').onsubmit=async event=>{
  event.preventDefault();if($('#loginSubmit').disabled||!event.currentTarget.reportValidity())return;
  const button=$('#loginSubmit');button.disabled=true;
@@ -899,15 +909,15 @@ $('#loginForm').onsubmit=async event=>{
   await openWorkspaceAfterLogin();
  }catch(error){
   apiMessage('loginMessage',error.status===403&&error.message.startsWith('Confirm your email')
-    ?(lang==='ar'?'حسابك مسجل ولكنه غير مفعّل. يمكنك استرجاع الحساب عبر البريد المسجّل وتعيين كلمة مرور جديدة بعد التحقق.':'Your existing account is not activated. You can recover it through its registered email and set a new password after verification.')
+    ?(lang==='ar'?'حسابك بانتظار التفعيل. اختر «إعادة إرسال رسالة التفعيل» أو تواصل مع الدعم.':'Your account is awaiting activation. Use Resend verification or contact support.')
     :error.message,true);
-  if(error.status===403&&/Confirm your email|Account archived|Account is not active/.test(error.message)){
+  if(error.status===403&&/Account archived|Account is not active/.test(error.message)){
     try{await offerExistingAccountRecovery(value('loginIdentity'),'loginMessage');}
     catch(recoveryError){apiMessage('loginMessage',recoveryError.message,true);}
   }
  }finally{button.disabled=false;}
 };
-$('#resendEmailVerification').onclick=async()=>{const identity=value('loginIdentity').trim();const password=$('#loginPassword').value;if(!identity||!password){apiMessage('loginMessage',lang==='ar'?'أدخل البريد أو اسم المستخدم وكلمة المرور لإعادة إرسال التفعيل.':'Enter your email or username and password to resend verification.',true);return}const button=$('#resendEmailVerification');const resendRevision=authViewRevision;button.disabled=true;try{const result=await api('/api/auth/resend-verification',{method:'POST',body:JSON.stringify({identity,password})});$('#loginPassword').value='';if(resendRevision===authViewRevision)showEmailCodeStep(result,result.email||identity)}catch(error){apiMessage('loginMessage',error.message,true)}finally{button.disabled=false}};
+$('#resendEmailVerification').onclick=async()=>{const identity=value('loginIdentity').trim();const password=$('#loginPassword').value;if(!identity||!password){apiMessage('loginMessage',lang==='ar'?'أدخل البريد أو اسم المستخدم وكلمة المرور لإعادة إرسال التفعيل.':'Enter your email or username and password to resend verification.',true);return}const button=$('#resendEmailVerification');const resendRevision=authViewRevision;button.disabled=true;try{const result=await api('/api/auth/resend-verification',{method:'POST',body:JSON.stringify({identity,password})});$('#loginPassword').value='';if(resendRevision===authViewRevision)showEmailCodeStep({...result,staged:false},result.email||identity)}catch(error){apiMessage('loginMessage',error.message,true)}finally{button.disabled=false}};
 $('#logoutButton').onclick=()=>window.logoutSession().catch(error=>toast(error.message));
 
 $$('[data-preview-action]').forEach(el=>{el.disabled=true;el.title='Not available yet'});
@@ -989,7 +999,7 @@ async function refreshSessions(){if(!activeWorkspace)return;const rows=await api
 async function selectSession(session){const revision=++sessionSelectionRevision,workspaceId=activeWorkspace?.id;const opened=await api(`/api/sessions/${session.id}/open`,{method:'POST'});if(revision!==sessionSelectionRevision||activeWorkspace?.id!==workspaceId)return;stopEvents();activeSession={...session,...opened};window.resetWorkspaceQuestions?.();try{localStorage.setItem('og-context:'+currentUser.id,JSON.stringify({workspace_id:workspaceId,session_id:session.id}));}catch(error){}window.refreshWorkspaceTodos?.(true);$('#runtimeStatus').textContent=opened.status;if($('#agentFeed').workspaceFollow)$('#agentFeed').workspaceFollow.following=true;$('#agentFeed').messageSnapshot=null;$('#agentFeed').replaceChildren(textElement('p',session.title));startEvents();syncPermissionPolling();if(window.nativeSession?.active()){void refreshMessages().catch(error=>{if(revision===sessionSelectionRevision&&activeSession?.id===session.id)toast(error.message);});}else{await refreshMessages();}}
 Object.assign(copy.en,{repeatMsg:'Repeat',copyMsg:'Copy',editMsg:'Edit',regenerateMsg:'Regenerate (new request)',hideMsg:'Hide from your view',copied:'Copied',copyFailed:'Could not copy',resent:'Message resubmitted'});
 Object.assign(copy.ar,{repeatMsg:'إعادة',copyMsg:'نسخ',editMsg:'تعديل',regenerateMsg:'إعادة التوليد بطلب جديد',hideMsg:'إخفاء من واجهتك',copied:'تم النسخ',copyFailed:'تعذر النسخ',resent:'أُعيد إرسال الرسالة'});
-function feedAction(kind,text,attachments=[]){const icons={"repeat":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","regenerate":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","copy":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>","edit":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/></svg>","hide":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/><path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/><path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/><path d=\"m2 2 20 20\"/></svg>"};const label=t({repeat:'repeatMsg',regenerate:'regenerateMsg',copy:'copyMsg',edit:'editMsg',hide:'hideMsg'}[kind]);const b=document.createElement('button');b.type='button';b.className='icon-btn';b.innerHTML=icons[kind];b.querySelector('svg')?.setAttribute('aria-hidden','true');b.title=label;b.setAttribute('aria-label',label);b.onclick=async()=>{if(kind==='repeat'||kind==='regenerate'){if(window.workspaceSubmissionBlocked?.())return;window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptForm').requestSubmit();toast(t('resent'));}else if(kind==='edit'){window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptInput').focus();try{$('#promptInput').setSelectionRange(text.length,text.length)}catch(error){}}else{try{await navigator.clipboard.writeText(text);toast(t('copied'))}catch(error){try{const area=document.createElement('textarea');area.value=text;document.body.append(area);area.select();document.execCommand('copy');area.remove();toast(t('copied'))}catch(fallbackError){toast(t('copyFailed'))}}}};return b;}
+function feedAction(kind,text,attachments=[]){const icons={"repeat":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","regenerate":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","copy":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>","edit":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/></svg>","hide":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/><path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/><path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/><path d=\"m2 2 20 20\"/></svg>"};const label=t({repeat:'repeatMsg',regenerate:'regenerateMsg',copy:'copyMsg',edit:'editMsg',hide:'hideMsg'}[kind]);const b=document.createElement('button');b.type='button';b.className='icon-btn';b.innerHTML=icons[kind];b.querySelector('svg')?.setAttribute('aria-hidden','true');b.title=label;b.setAttribute('aria-label',label);b.onclick=async()=>{if(kind==='repeat'||kind==='regenerate'){if(window.workspaceSubmissionBlocked?.())return;window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptForm').requestSubmit();}else if(kind==='edit'){window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptInput').focus();try{$('#promptInput').setSelectionRange(text.length,text.length)}catch(error){}}else{try{await navigator.clipboard.writeText(text);toast(t('copied'))}catch(error){try{const area=document.createElement('textarea');area.value=text;document.body.append(area);area.select();const copied=document.execCommand('copy');area.remove();if(!copied)throw Error('Clipboard unavailable');toast(t('copied'))}catch(fallbackError){toast(t('copyFailed'))}}}};return b;}
 function workspaceLatestControl(feed){
  let button=document.getElementById('workspaceJumpLatest');
  if(!button){
@@ -1449,9 +1459,17 @@ async function refreshMessages(){
   const lastUserIndex=displayRows.findLastIndex(row=>row.role==='user');
   const currentTurnHasText=displayRows.slice(lastUserIndex+1).some(row=>
     row.role==='assistant'&&Boolean(String(row.text||'').trim()));
+  const finalMessage=displayRows.at(-1),submission=$('#submissionStatus');
+  const waitingForProvider=lang==='ar'?'استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.':
+    'Pi received the request; awaiting provider response.';
+  if(nativeIncremental&&lastUserIndex>=0&&finalMessage?.role==='assistant'&&
+     finalMessage.state==='failed'&&submission?.textContent===waitingForProvider){
+    submission.dataset.piProviderError='history';
+    submission.textContent=finalMessage.text||(lang==='ar'?'فشل الطلب لدى المزوّد.':'Provider request failed.');
+  }
   for(const row of displayRows){
    if(row.id&&seen.has(row.id))continue;if(row.id)seen.add(row.id);
-   if(row.role==='user'){previousPrompt=row.text;previousAttachments=row.attachments||[];}
+   if(row.role==='user'){previousPrompt=row.text;const boundary='\n\nUser goal:\n';if(/^\[PI_BUDGET_ANALYSIS_V1:[a-f0-9]{64}\]/.test(previousPrompt||'')&&previousPrompt.includes(boundary))previousPrompt=previousPrompt.slice(previousPrompt.indexOf(boundary)+boundary.length);previousAttachments=row.attachments||[];}
    const latest=row===latestAssistant,presentation=workspaceMessagePresentation(row,latest,latest?activeSession.execution_status:null);
    if(latest&&currentTurnHasText&&presentation.state==='completed'&&!presentation.activity.length&&!presentation.hasText)
      continue; // Do not append an empty final bubble after a real answer.
@@ -1510,9 +1528,9 @@ async function refreshMessages(){
    if(nativeIncremental){feed.nativeNodes.set(row.id,{signature:nodeSignature,node});nextNodes.push(node);}
    if(row.role==='assistant'&&!hasText){if(!nativeIncremental)feed.append(node);continue;}
    const bar=document.createElement('div');bar.className='feed-actions';bar.setAttribute('role','group');bar.setAttribute('aria-label',lang==='ar'?'إجراءات الرسالة':'Message actions');
-   if(row.role==='user')bar.append(feedAction('repeat',row.text,row.attachments),feedAction('edit',row.text,row.attachments));
+   if(row.role==='user')bar.append(feedAction('repeat',shownText,row.attachments),feedAction('edit',shownText,row.attachments));
    else if(previousPrompt){const regenerate=feedAction('regenerate',previousPrompt,previousAttachments);regenerate.disabled=window.workspaceSubmissionBlocked?.()||false;bar.append(regenerate);}
-   bar.append(feedAction('copy',row.text));
+   bar.append(feedAction('copy',row.role==='user'?shownText:row.text));
    if(row.id&&!nativeIncremental){
     const hide=feedAction('hide',row.text);hide.disabled=['submitted','waiting_approval'].includes(activeSession.execution_status);
     hide.onclick=async()=>{
@@ -1904,3 +1922,6 @@ navigationReady.then(async()=>{
   }catch(_error){clearEmailCodeState();}
  }
 }).catch(()=>{});
+
+Object.assign(copy.en,{adminCreateCustomer:"Create customer"});
+Object.assign(copy.ar,{adminCreateCustomer:"إنشاء حساب عميل"});

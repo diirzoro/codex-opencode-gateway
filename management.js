@@ -118,7 +118,95 @@
     if(!items.length)box.append(node('p',tr('No saved methods','لا توجد وسائل محفوظة')));
     if(!platform){const receiving=section(body,tr('Platform receiving methods','وسائل الاستلام في المنصة'));for(const m of await api('/api/billing/available-methods'))row(receiving,m.label,Object.values(m.details).filter(Boolean).join(' · '))}
   }
-  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
+  async function previewRepositorySettings(body){
+    const box=section(body,tr('Preview workflow repositories','مستودعات إجراءات المعاينة'));
+    box.classList.add('preview-settings-card');
+    const header=node('div','','preview-settings-head'),heading=box.querySelector('h2');
+    const summary=node('div'),status=node('p','','preview-settings-notice');
+    status.setAttribute('role','status');
+    const endpoint='/api/admin/github-preview-repository';
+    let saved=null,busy=false,loaded=false;
+    const exclusive=async(run)=>{if(busy)return;busy=true;try{await run();}finally{busy=false;}};
+    const action=(icon,label,run,danger=false)=>{
+      const b=button(label,run);b.className='icon-btn preview-settings-action'+(danger?' is-danger':'');
+      b.title=label;b.setAttribute('aria-label',label);
+      if(icon==='refresh'){
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
+        const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1');svg.append(path);b.replaceChildren(svg);
+      }else b.replaceChildren(gridIcon(icon,label));
+      return b;
+    };
+    function modal(title,content){
+      const d=node('dialog','','action-form-dialog preview-settings-dialog'),head=node('div','','action-dialog-head'),inner=node('div','','action-dialog-body');
+      const close=button(tr('Close','إغلاق'),()=>{if(!busy)d.close();});close.className='button ghost';
+      head.append(node('h2',title),close);inner.append(content);d.append(head,inner);
+      d.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+      d.addEventListener('close',()=>d.remove(),{once:true});
+      box.append(d);d.showModal();return d;
+    }
+    function editor(isNew,selected=null){
+      if(!loaded||busy)return;
+      const form=node('form','','manage-form'),name=input(form,tr('Private repository','المستودع الخاص'),'repository','text',isNew?'':selected?.repository?.full_name||'');
+      name.placeholder='owner/repository';name.required=true;name.dir='ltr';
+      const app=input(form,'App ID','app_id','number',isNew?'':selected?.app_id||'');
+      const installation=input(form,'Installation ID','installation_id','number',isNew?'':selected?.installation_id||'');
+      for(const field of [app,installation]){field.min='1';field.step='1';field.required=true;field.dir='ltr';}
+      const key=input(form,tr('Private key (.pem)','المفتاح الخاص (.pem)'),'private_key','file');key.accept='.pem';
+      key.required=isNew||!selected?.key_configured;
+      form.append(node('small',isNew?tr('The repository is saved after verification. Choose which repository is active.','يُحفظ المستودع بعد التحقق ويمكنك اختيار المستودع النشط.'):tr('Leave the key empty to keep the saved key.','اترك المفتاح فارغًا للاحتفاظ بالمفتاح المحفوظ.')));
+      const alert=node('p');alert.setAttribute('role','alert');
+      const actions=node('div','','action-form-actions'),save=node('button',tr('Save information','حفظ المعلومات'),'button');save.type='submit';
+      actions.append(save,button(tr('Cancel','إلغاء'),()=>{if(!busy)d.close();}));form.append(alert,actions);
+      const d=modal(isNew?tr('Add new repository','إضافة مستودع جديد'):tr('Edit repository','تعديل المستودع'),form);
+      form.onsubmit=event=>{event.preventDefault();return exclusive(async()=>{
+        save.disabled=true;alert.textContent='';
+        try{
+          const file=key.files[0];
+          if(file&&file.size>32768)throw new Error(tr('Key file too large','ملف المفتاح كبير جدًا'));
+          const payload={operation:'save',previous_repository:isNew?null:selected.repository.full_name,repository:name.value.trim(),app_id:Number(app.value),installation_id:Number(installation.value),private_key:file?await file.text():null};
+          try{render(await api(endpoint,{method:'PUT',body:JSON.stringify(payload)}));status.textContent=tr('Settings verified and saved','تم التحقق وحفظ المعلومات بنجاح');d.close();}
+          finally{payload.private_key=null;}
+        }catch(error){alert.textContent=error.message;}finally{key.value='';save.disabled=false;}
+      });};
+    }
+    const add=button(tr('+ Add new','+ إضافة جديد'),()=>editor(true));add.className='button';add.disabled=true;
+    header.append(heading,add);box.prepend(header);
+    function details(selected){
+      const content=node('div','','preview-settings-details');
+      for(const [label,value] of [[tr('Repository','المستودع'),selected.repository.full_name],['App ID',selected.app_id||'—'],['Installation ID',selected.installation_id||'—'],[tr('Private key','المفتاح الخاص'),selected.key_configured?tr('Saved securely','محفوظ بشكل آمن'):tr('Not configured','غير مهيأ')]]){
+        const line=node('div');line.append(node('strong',label),node('span',String(value)));content.append(line);
+      }
+      modal(tr('Repository details','تفاصيل المستودع'),content);
+    }
+    function render(data){
+      saved=data;loaded=true;add.disabled=false;summary.replaceChildren();
+      const table=node('table','','manage-grid'),wrap=node('div','','manage-grid-wrap'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
+      for(const label of [tr('Repository','المستودع'),tr('Status','الحالة'),tr('Actions','الإجراءات')])hr.append(node('th',label));
+      head.append(hr);table.append(head,tbody);wrap.append(table);summary.append(wrap);
+      const rows=data.repositories||[];
+      if(!rows.length){const r=node('tr'),cell=node('td',tr('No repository linked','لا يوجد مستودع مرتبط'));cell.colSpan=3;r.append(cell);tbody.append(r);return;}
+      for(const selected of rows){
+        const r=node('tr'),name=node('td',selected.repository.full_name),state=node('td'),actions=node('td'),controls=node('div','','manage-actions');
+        name.dir='ltr';name.style.textAlign='start';
+        state.append(node('span',selected.key_configured?(selected.active?tr('Active','نشط'):tr('Linked','مرتبط')):tr('Key required','المفتاح مطلوب'),selected.key_configured?'preview-connected':'preview-pending'));
+        const update=async(operation)=>exclusive(async()=>{
+          render(await api(endpoint,{method:'PUT',body:JSON.stringify({operation,repository:selected.repository.full_name})}));
+          status.textContent=operation==='activate'?tr('Active repository updated','تم تغيير المستودع النشط'):tr('Connection and Actions permission verified','تم التحقق من الربط وصلاحية Actions');
+        });
+        controls.append(action('icon-eye',tr('View details','عرض التفاصيل'),()=>{if(!busy)details(selected);}),action('icon-edit',tr('Edit','تعديل'),()=>editor(false,selected)),action('refresh',tr('Verify connection','التحقق من الربط'),()=>update('verify')));
+        if(!selected.active&&selected.key_configured)controls.append(button(tr('Activate','تفعيل'),()=>update('activate')));
+        controls.append(action('icon-trash',tr('Unlink','إلغاء الربط'),()=>exclusive(async()=>{
+          if(!await window.confirmAction(tr('Unlink this preview repository and remove its saved key?','إلغاء ربط هذا المستودع وحذف مفتاحه المحفوظ؟')))return;
+          render(await api(endpoint,{method:'PUT',body:JSON.stringify({operation:'unlink',repository:selected.repository.full_name})}));status.textContent=tr('Repository unlinked','تم إلغاء الربط');
+        }),true));actions.append(controls);r.append(name,state,actions);tbody.append(r);
+      }
+    }
+    box.append(summary,status);
+    try{render(await api(endpoint));}catch(error){status.textContent=error.message;}
+  }
+
+  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
     box.append(node('p',tr('Connect your own GitHub account and choose its repositories. This authorizes repository access only; your Gateway sign-in stays unchanged.','اربط حساب GitHub الخاص بك واختر مستودعاته. هذا تفويض للمستودعات فقط؛ يبقى تسجيل دخولك إلى Gateway كما هو.')));
     const status=await api('/api/github/status');row(box,status.github_login||status.account_login||tr('Not connected','غير متصل'),status.configured?tr('GitHub App configured','تطبيق GitHub مهيأ'):tr('Administrator must configure the GitHub App','يجب على الإدارة إعداد تطبيق GitHub'));
     window.renderGithubConfirmation(box,status,()=>open('connections'));
@@ -152,12 +240,14 @@
       const inventory=section(body,tr('Pi supported provider inventory','فهرس مزوّدات Pi المحفوظ'));
       const status=node('p',tr('Reading saved provider count…','جارٍ قراءة عدد المزوّدات المحفوظة…'),'provider-picker-help');
       status.setAttribute('role','status');
-      const update=button(tr('Refresh from Pi now','تحديث المزوّدات الآن من Pi'),async()=>{
+      const update=button(tr('Refresh provider catalogs','تحديث فهارس المزوّدين'),async()=>{
         update.disabled=true;
-        status.textContent=tr('Refreshing provider names from Pi…','جارٍ تحديث أسماء المزوّدات من Pi…');
+        status.textContent=tr('Refreshing the public directory and Pi catalog…','جارٍ تحديث دليل المزوّدين وفهرس Pi…');
         try{
-          await api('/api/admin/ai-catalog/refresh',{method:'POST'});
+          const result=await api('/api/admin/ai-catalog/refresh',{method:'POST'});
           await showInventory();
+          if(!result.directory_refreshed)status.textContent+=' · '+tr('Public directory update failed','تعذّر تحديث الدليل العام');
+          if(!result.pi_refreshed)status.textContent+=' · '+tr('Pi catalog update failed','تعذّر تحديث فهرس Pi');
         }catch(error){
           status.textContent=tr('Refresh failed; saved list was retained. ','تعذّر التحديث؛ بقيت القائمة المحفوظة. ')+(error.message||String(error));
         }finally{update.disabled=false;}
@@ -167,7 +257,9 @@
         if(!alive())return;
         status.textContent=tr('Pi providers saved: ','مزوّدات Pi المحفوظة: ')+
           data.pi_providers+' · '+
-          tr('Database providers: ','إجمالي مزوّدات القاعدة: ')+data.saved_providers+
+          tr('Searchable providers: ','المزوّدون المتاحون للبحث: ')+data.directory_providers+
+          ' · '+tr('Public directory last updated: ','آخر تحديث للدليل العام: ')+
+          (data.directory_synced_at?new Date(data.directory_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Last successful update: ','آخر تحديث ناجح: ')+
           (data.last_synced_at?new Date(data.last_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Automatic: every 14 days','تلقائي: كل 14 يومًا');
@@ -420,6 +512,27 @@
       }
       const key=input(f,tr('Personal API key','مفتاح API الشخصي'),'api_key');
       key.type='password';key.required=true;key.autocomplete='off';key.maxLength=8192;
+      const accountId=input(f,tr('Cloudflare Account ID','معرّف حساب Cloudflare'),'account_id');
+      accountId.pattern='[0-9a-fA-F]{32}';accountId.maxLength=32;accountId.autocomplete='off';
+      const gatewayId=input(f,tr('Cloudflare Gateway ID','معرّف بوابة Cloudflare'),'gateway_id');
+      gatewayId.pattern='[a-z0-9_\\-]{1,64}';gatewayId.maxLength=64;gatewayId.autocomplete='off';
+      let currentProviderId=null;
+      const updateConnectionFields=provider=>{
+        const providerId=provider?.id||null;
+        if(providerId!==currentProviderId){
+          key.value=accountId.value=gatewayId.value='';
+          currentProviderId=providerId;
+        }
+        for(const field of [accountId,gatewayId]){
+          const active=provider?.api_key_supported===true&&provider.connection_fields?.includes(field.name);
+          const label=field.closest('label');
+          label.hidden=!active;
+          label.style.display=active?'':'none';
+          field.required=active;
+          field.disabled=!active;
+        }
+      };
+      updateConnectionFields(replaceExisting?p:null);
       methodHint=node('p','','provider-picker-help');
       methodHint.setAttribute('role','status');
       methodHint.textContent=tr('Choose a provider to see available authentication methods.',
@@ -454,6 +567,7 @@
               suggestions.hidden=true;
               providerField.setAttribute('aria-expanded','false');
               providerHint.textContent=tr('Selected provider: ','المزوّد المختار: ')+item.name;
+              updateConnectionFields(item);
               methodHint.textContent=authDescription(item);
               submit.disabled=key.disabled=!item.api_key_supported;
               if(item.api_key_supported)key.focus();
@@ -476,8 +590,9 @@
           providerHint.textContent=matched?
             tr('Selected provider: ','المزوّد المختار: ')+matched.name:
             unsupported?tr('Gateway has no verified integration for this name.','لا يوجد تكامل موثّق لهذا الاسم في Gateway.'):
-            tr('Results come from the installed Pi provider registry. Only verified API-key integrations can be linked.',
-              'النتائج مأخوذة من سجل المزوّدين في Pi. الربط متاح فقط حيث يدعم Gateway التحقق من المفتاح.');
+            tr('Public provider names and Pi integrations are listed. A key is verified only when you connect.',
+              'تظهر الأسماء من الدليل العام وتكاملات Pi. يبدأ التحقق من المفتاح عند طلب الربط.');
+          updateConnectionFields(matched);
           methodHint.textContent=authDescription(matched);
           submit.disabled=key.disabled=matched?.api_key_supported!==true;
         };
@@ -505,16 +620,17 @@
             if(first)first.click();
           }
         });
-        api('/api/opencode/catalog/providers?pi_supported=true').then(data=>{
+        api('/api/opencode/catalog/providers?provider_directory=true').then(data=>{
           if(!host.isConnected)return;
-          if(data.source!=='pi-saved'||!Array.isArray(data.connectable))
-            throw Error(tr('Gateway has no saved Pi provider list.',
-              'لا توجد قائمة مزوّدات Pi محفوظة في Gateway.'));
+          if(data.source!=='provider-directory'||!Array.isArray(data.connectable))
+            throw Error(tr('Gateway has no saved provider directory.',
+              'لا يوجد دليل مزوّدين محفوظ في Gateway.'));
           approvedProviders=data.connectable.filter(p=>p&&
             typeof p.id==='string'&&typeof p.name==='string'&&
             /^[a-zA-Z0-9._-]{1,120}$/.test(p.id)).map(p=>({
               id:p.id,name:p.name,api_key_supported:p.api_key_supported===true,
               api_key_model_probe:p.api_key_model_probe===true,
+              connection_fields:Array.isArray(p.connection_fields)?p.connection_fields:[],
               aliases:/^qwen(?:-|$)/i.test(p.id)?['Alibaba Cloud','علي بابا']:
                 /^amazon-bedrock/i.test(p.id)?['AWS','أمازون']:[],
               auth_methods:Array.isArray(p.auth_methods)?p.auth_methods.filter(
@@ -525,8 +641,8 @@
           // implemented. Never hide the providers or fabricate a connection.
           searchProviderButton.disabled=false;
           providerHint.textContent=tr(
-            'Browse Pi-supported providers and view the authentication methods available in Gateway. Only verified methods can connect.',
-            'تصفّح مزوّدي Pi وطرق المصادقة المتاحة في Gateway. لا يتم الربط إلا بعد التحقق الحقيقي.');
+            'Browse available provider names and see which connection methods Gateway supports.',
+            'تصفّح أسماء المزوّدين واطّلع على طرق الربط المتاحة في Gateway.');
           if(dialog.open&&providerField.value.trim())showMatches();
         }).catch(error=>{
           if(host.isConnected){
@@ -547,14 +663,22 @@
         feedback.textContent=tr('Verifying your API key with the real provider…','جارٍ التحقق من المفتاح لدى المزوّد الحقيقي…');
         const value=key.value;key.value='';
         const providerId=replaceExisting?p.id:selectedProvider().id;
+        const credentials={provider_id:providerId,api_key:value};
+        for(const field of [accountId,gatewayId]){
+          if(!field.disabled)credentials[field.name]=field.value.trim();
+        }
         try{
           const result=await api('/api/opencode/connections'+(replaceExisting?'/'+encodeURIComponent(providerId):''),{
-            method:replaceExisting?'PUT':'POST',body:JSON.stringify({provider_id:providerId,api_key:value})});
+            method:replaceExisting?'PUT':'POST',body:JSON.stringify(credentials)});
           if(result?.provider_id!==providerId||result.auth_status!=='verified')
             throw Error(tr('Provider did not confirm authentication','لم يؤكد المزوّد صلاحية المفتاح'));
           dialog.close();await reload();
           message(tr('Verified and saved for your account','تم التحقق والحفظ لحسابك فقط'));
-        }catch(error){if(dialog.open)feedback.textContent=providerLinkError(error);}
+        }catch(error){
+          if(dialog.open)feedback.textContent=providerLinkError(error)+(!accountId.disabled?
+            tr(' Check that the token and IDs belong to the same Cloudflare account.',
+              ' تأكد من أن الرمز والمعرّفات تخص حساب Cloudflare نفسه.'):'');
+        }
         finally{providerMutation=false;submit.disabled=Boolean(providerField&&!selectedProvider());}
       };
       dialog.addEventListener('close',()=>{key.value='';host.remove()},{once:true});
@@ -576,7 +700,7 @@
     // One model panel for my own connection AND the administrator's customer
     // oversight. The server uses the same encrypted preference mutation for
     // both, but scopes each route to the authorized account.
-    async function renderModelPanel(p,models,countLabel,customerId=''){
+    async function renderModelPanel(p,models,countLabel,customerId='',pendingPlatform=new Map()){
       const isCustomerAdmin=Boolean(customerId);
       if(!p.personal_connected&&!isCustomerAdmin){
         models.replaceChildren();
@@ -723,7 +847,9 @@
         if(platform&&admin()&&!isCustomerAdmin&&m.platform_selectable===true){
           const adminLabel=node('label','','provider-platform-choice');
           const platformCheck=node('input');platformCheck.type='checkbox';
-          platformCheck.checked=m.platform_locked===true;
+          platformCheck.defaultChecked=m.platform_locked===true;
+          platformCheck.dataset.platformModel=m.id;
+          if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
           adminLabel.append(platformCheck,node('span',tr('Platform','للمنصة')));
           row.append(adminLabel);platformChoices.set(m.id,platformCheck);
         }
@@ -731,6 +857,20 @@
       }
       filter.oninput=repaint;priceFilter.onchange=repaint;
       bar.append(shown,selectAll,clearAll,priceLabel);
+      if(platform&&admin()&&!isCustomerAdmin&&platformChoices.size){
+        const platformBulk=node('div','','provider-platform-bulk');
+        platformBulk.setAttribute('role','group');
+        platformBulk.setAttribute('aria-label',tr('Platform model selection','اختيار نماذج المنصة'));
+        const selectPlatform=button(tr('Select all for platform','تحديد الكل للمنصة'),()=>{
+          for(const check of platformChoices.values())check.checked=true;
+        });
+        selectPlatform.classList.add('provider-platform-select-all');
+        const clearPlatform=button(tr('Deselect all for platform','إلغاء تحديد الكل للمنصة'),()=>{
+          for(const check of platformChoices.values())check.checked=false;
+        });
+        platformBulk.append(selectPlatform,clearPlatform);
+        bar.append(platformBulk);
+      }
       models.append(panelTitle,filter,bar,list);
       updateCounter();
       if(platform&&admin()&&!isCustomerAdmin){
@@ -811,6 +951,32 @@
         }
         content.append(actions);
         const models=node('div','','provider-connected-models');
+        if(p.personal_connected||(p.platform&&platform&&admin())){
+          const status=node('small','','provider-picker-help');
+          status.setAttribute('role','status');
+          const refreshModels=button(tr('Refresh models','تحديث النماذج'),async()=>{
+            if(details.dataset.modelsLoaded==='loading')return;
+            refreshModels.disabled=true;
+            status.textContent=tr('Refreshing this provider from Pi…','جارٍ تحديث هذا المزوّد من Pi…');
+            const pendingPlatform=new Map([...models.querySelectorAll('[data-platform-model]')]
+              .filter(check=>check.checked!==check.defaultChecked)
+              .map(check=>[check.dataset.platformModel,check.checked]));
+            try{
+              const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});
+              window.nativeDirectTest?.forget({keepSession:true});
+              invalidateOwnedWorkspaceProviders();
+              if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
+              if(!alive()||!details.isConnected)return;
+              await renderModelPanel(p,models,countLabel,'',pendingPlatform);
+              if(!p.personal_connected)countLabel.textContent=result.count+' '+tr('catalog models','نموذج في الفهرس');
+              details.dataset.modelsLoaded='yes';
+              status.textContent=tr('Pi catalog refreshed: ','تم تحديث فهرس Pi: ')+result.count;
+            }catch(error){
+              status.textContent=tr('Could not refresh models. ','تعذّر تحديث النماذج. ')+(error.message||String(error));
+            }finally{refreshModels.disabled=false;}
+          });
+          actions.append(refreshModels,status);
+        }
         content.append(models);
         details.append(summary,content);connectedBox.append(details);
         const updateExpandLabel=()=>{

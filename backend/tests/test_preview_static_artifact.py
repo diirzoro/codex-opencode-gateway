@@ -190,3 +190,34 @@ def test_gateway_reloads_static_snapshot_instead_of_reusing_stale_output(monkeyp
     assert result['mode']=='prebuilt_static' and result['execution_enabled'] is False
     assert [item[0] for item in calls]==['status','stop','prepare','start']
     assert calls[2][1]['prebuilt_static'] is True and calls[2][1]['entrypoint'] is None
+
+
+def test_sandbox_api_rebase_is_opt_in():
+    raw=b'fetch("/api/users?limit=2");fetch("https://external.example/api/users")'
+    prefix='/preview/ticket/'
+    assert static.rewrite_references(raw,'application/javascript',prefix)==raw
+    result=static.rewrite_references(raw,'application/javascript',prefix,sandbox=True)
+    assert b'"/preview/ticket/api/users?limit=2"' in result
+    assert b'https://external.example/api/users' in result
+
+
+def test_sandbox_mock_bootstrap_is_fixed_and_network_free():
+    script=static.sandbox_browser_bootstrap()
+    assert script.startswith('<script>') and script.endswith('</script>')
+    assert 'api.openai.com' in script and 'api.deepseek.com' in script
+    assert 'preview_integration_unavailable' in script
+    assert 'credentials:"omit"' in script
+
+
+def test_static_api_is_not_spa_fallback(built):
+    result=static.fetch(str(built),'/api/auth/me')
+    assert result['status']==503 and result['type']=='application/json'
+    assert static.fetch(str(built),'/settings')['entry_document'] is True
+    assert static.fetch(str(built),'/assets/app.js')['entry_document'] is False
+
+
+def test_compatibility_bootstrap_is_local_and_bounded():
+    script=static.sandbox_compatibility_bootstrap()
+    assert 'localStorage' in script and 'sessionStorage' in script
+    assert 'QuotaExceededError' in script and 'XMLHttpRequest.prototype.open' in script
+    assert 'serviceWorker' in script and 'Preview: application' in script

@@ -89,7 +89,7 @@ class WorkerServer(ThreadingHTTPServer):
         """Before any new launch, stop only labelled sandboxes left by a restart."""
         if self.reconciled:
             return
-        known = {job.get('container_id') for job in self.jobs.values()}
+        known = {job.get(key) for job in self.jobs.values() for key in ('container_id','database_id')}
         for job_id, cid in self.provisioner.managed_containers():
             if cid not in known:
                 self.provisioner.stop(cid, job_id)
@@ -117,7 +117,10 @@ class WorkerServer(ThreadingHTTPServer):
         if cid:
             # Keep the allocation occupied until Docker confirms cleanup.
             self.provisioner.stop(cid, job_id)
-        if job.get('artifact_root') or job.get('family')=='react_build':
+        if job.get('database_id'):
+            self.provisioner.stop(job['database_id'], job_id)
+            job['database_id'] = None
+        if job.get('artifact_root') or job.get('family')=='react_build' or job.get('sandbox'):
             self.cleanup_static_snapshot(job_id)
         job.update(state='stopped', container_id=None, stop_reason=reason)
 
@@ -157,7 +160,7 @@ class WorkerServer(ThreadingHTTPServer):
         with LOCK:
             now = self.clock()
             for job_id, job in self.jobs.items():
-                if not job.get('container_id'):
+                if not job.get('container_id') and not job.get('database_id'):
                     if job.get('artifact_root') and job.get('state') in {'running','stopping'}:
                         started=job.get('started_monotonic')
                         if job.get('state')=='stopping' or started is None or now-started>=STATIC_CACHE_TTL_SECONDS:
@@ -189,7 +192,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.reaper.join(timeout=20)
         with LOCK:
             for job_id, job in self.jobs.items():
-                if job.get('container_id'):
+                if job.get('container_id') or job.get('database_id'):
                     try:
                         self.stop_job(job_id, job, 'worker_shutdown')
                     except PreviewProvisioningError:
@@ -255,7 +258,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if operation == "prepare":
                 if job_id in self.server.jobs:
                     previous = self.server.jobs[job_id]
-                    if previous.get("container_id"):
+                    if previous.get("container_id") or previous.get("database_id"):
                         self.reply(409, {"error": "job_already_running"})
                         return
                     self.server.jobs.pop(job_id, None)
@@ -268,6 +271,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     profile = None
                 if not build_static and request.get('prebuilt_static') is True and framework in {'vite','react'}:
                     profile=LaunchProfile('static',())
+                sandbox = request.get("sandbox") is True
+                if sandbox and (os.environ.get("PREVIEW_FULLSTACK_SANDBOX") != "1" or profile is None or profile.family != "static"):
+                    self.reply(400, {"error":"unsupported_framework"})
+                    return
                 selected = request.get("entrypoint")
                 if framework == "python" and selected in ("main.py", "app.py"):
                     profile = LaunchProfile("python", ("python", "-m", "uvicorn", selected[:-3] + ":app", "--host", "0.0.0.0", "--port", "8080"))
@@ -321,11 +328,28 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             elif path.is_file():
                                 path.chmod(0o644)
                         source.chmod(0o755)
-                        if profile.family=='static':
+                        if sandbox:
+                            backend = source/'backend'/'server.py'
+                            requirements = source/'backend'/'requirements.txt'
+                            if not backend.is_file() or not requirements.is_file() or requirements.stat().st_size>65536:
+                                raise ValueError('Unsupported sandbox backend')
+                            deps = requirements.read_text(encoding='utf-8').lower()
+                            database = 'mongo' if re.search(r'(?m)^\s*(?:motor|pymongo)\b', deps) else 'sqlite' if 'aiosqlite' in deps else ''
+                            if not database:
+                                raise ValueError('Unsupported sandbox database')
+                            image = os.environ.get('PREVIEW_IMAGE_SANDBOX','')
+                            spec = ContainerSpec(image, ('python','-m','uvicorn','server:app','--app-dir','/workspace/backend','--host','127.0.0.1','--port','8080'), str(source), database=database, sandbox=True)
+                            from .preview_container_spec import argv_for
+                            argv_for(spec)
+                            (root/STATIC_MARKER).write_text('sandbox-v1\n')
+                            self.server.jobs[job_id]={'spec':spec,'container_id':None,'database_id':None,'state':'ready',
+                                'family':'python','sandbox':True,'artifact_root':preview_static_artifact.artifact_root(source),
+                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
+                        elif profile.family=='static':
                             (root/STATIC_MARKER).write_text('prebuilt-static-v1\n')
                             self.server.jobs[job_id]={'spec':None,'container_id':None,'state':'ready',
                                 'family':'static','artifact_root':preview_static_artifact.artifact_root(source),
-                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex}
+                                'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
                         else:
                             if profile.family=='react_build':
                                 preview_npm_cache.stage(request.get('packages'),root/'packages')
@@ -352,7 +376,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     if job["state"] != "ready":
                         self.reply(409, {"error": "job_already_started"})
                         return
-                    if job.get('artifact_root'):
+                    if job.get('artifact_root') and not job.get('sandbox'):
                         job['state']='running'
                         job['started_monotonic']=self.server.clock()
                         self.reply(200,{'state':'running','job_id':job_id,'url':None,
@@ -367,7 +391,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     self.server.reconcile_orphans()
                     self.server.reap_expired()
-                    if any(item.get('container_id') for item in self.server.jobs.values()):
+                    if any(item.get('container_id') or item.get('database_id') for item in self.server.jobs.values()):
                         self.reply(409, {'error': 'preview_capacity_reached'})
                         return
                     if not self.server.admission():
@@ -375,9 +399,24 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     job["state"] = "launching"
                     try:
-                        cid = self.server.provisioner.launch_smoke(job_id, job["spec"])
+                        if job.get('sandbox') and job['spec'].database == 'mongo':
+                            job['database_id'] = self.server.provisioner.launch_database(job_id, os.environ.get('PREVIEW_IMAGE_MONGO',''))
+                            job['started_monotonic'] = job['activity_monotonic'] = self.server.clock()
+                            deadline = time.monotonic()+20
+                            while True:
+                                try:
+                                    if self.server.provisioner.database_ready(job['database_id'],job_id):
+                                        break
+                                except PreviewProvisioningError:
+                                    if time.monotonic()>=deadline:raise
+                                    time.sleep(1)
+                            cid = self.server.provisioner.launch_smoke(job_id, job["spec"], database_id=job['database_id'])
+                        else:
+                            cid = self.server.provisioner.launch_smoke(job_id, job["spec"])
                     except Exception:
                         job["state"] = "failed"
+                        if job.get('database_id'):
+                            self.server.stop_job(job_id,job,'sandbox_start_failed')
                         raise
                     job["started_monotonic"] = self.server.clock()
                     job["activity_monotonic"] = self.server.clock()
@@ -390,7 +429,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     job["state"] = "running"
                     # Docker accepted the container; that is not proof the HTTP
                     # app has started. Gate the iframe URL on a real response.
-                    import time
                     ready = False
                     relay_failure = None
                     readiness_deadline = time.monotonic() + (30 if job['family']=='java' else 10)
@@ -402,8 +440,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 job['failure_code'] = 'application_exited_early'
                                 break
                             response = self.server.provisioner.fetch(
-                                cid, job_id, job["family"], "/")
-                            ready = 200 <= response["status"] < 500
+                                cid, job_id, job["family"], "/api/health" if job.get('sandbox') else "/")
+                            ready = 200 <= response["status"] < (300 if job.get('sandbox') else 500)
                             if ready:
                                 break
                         except (PreviewProvisioningError, OSError, ValueError) as exc:
@@ -423,7 +461,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             pass
                         self.reply(503, {"error": job.get('failure_code', 'application_not_ready')})
                         return
-                    result = {"state": "running", "job_id": job_id, "container_id": cid, "url": None}
+                    result = {"state": "running", "job_id": job_id, "container_id": cid, "url": None, "mode":"sandbox" if job.get("sandbox") else "dynamic"}
                 elif operation == "status":
                     self.server.reap_expired()
                     if request.get('user_activity') is True and job.get('state') == 'running':
@@ -431,7 +469,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     cid = job["container_id"]
                     state = (job['state'] if job['state']!='running' else self.server.provisioner.status(cid, job_id)) if cid else job["state"]
                     result = {"state": state, "job_id": job_id, "url": None, "stop_reason": job.get("stop_reason"),
-                              "mode": 'built_static' if job.get('built_static') else 'prebuilt_static' if job.get('artifact_root') else 'offline_build' if job.get('family')=='react_build' else 'dynamic',
+                              "mode": 'sandbox' if job.get('sandbox') else 'built_static' if job.get('built_static') else 'prebuilt_static' if job.get('artifact_root') else 'offline_build' if job.get('family')=='react_build' else 'dynamic',
                               "failure_code":job.get('failure_code'),
                               "source_digest":job.get('source_digest'),
                               "browser_lease": (job.get('artifact_lease') if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest() if cid else None) if state=='running' else None}
@@ -448,9 +486,28 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         not hmac.compare_digest(expected,job['artifact_lease'] if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest())):
                         self.reply(409, {'error':'stale_preview_lease'})
                         return
-                    result = (preview_static_artifact.fetch(job['artifact_root'],request.get('path','/'))
-                              if job.get('artifact_root') else self.server.provisioner.fetch(
-                                  cid, job_id, job["family"], request.get("path", "/")))
+                    if job.get('sandbox'):
+                        job['activity_monotonic']=self.server.clock()
+                    method=request.get('method','GET')
+                    api_path=request.get('path','/').split('?',1)[0]
+                    sandbox_api=job.get('sandbox') and (api_path=='/api' or api_path.startswith('/api/'))
+                    if method not in {'GET','HEAD'} and (not sandbox_api or expected is None):
+                        self.reply(403,{'error':'unsupported_framework'})
+                        return
+                    if sandbox_api:
+                        if method=='OPTIONS':
+                            result={'status':204,'type':'text/plain','body':''}
+                        else:
+                            result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,
+                                encoded=request.get('request_body',''),content_type=request.get('content_type',''),
+                                authorization=request.get('authorization',''))
+                    elif method=='HEAD' and not job.get('artifact_root'):
+                        result=self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/'))
+                    else:
+                        result = (preview_static_artifact.fetch(job['artifact_root'],request.get('path','/'))
+                                  if job.get('artifact_root') else self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/')))
+                    if job.get('sandbox'):
+                        result['sandbox'] = True
                 elif operation == "logs":
                     cid = job["container_id"]
                     result = {"logs": self.server.provisioner.logs(cid, job_id) if cid else job.get("failure_logs", "")}

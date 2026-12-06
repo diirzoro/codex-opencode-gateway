@@ -70,7 +70,7 @@ const CATALOG_DIRECTORY="/home/tahir/pi-test";
 const CATALOG_TTL_MS=60_000;
 const modelsSnapshots=new Map();
 const commandsSnapshots=new Map();
-let nativeDiscoveryPending=null;
+const nativeDiscoveryPending=new Map();
 let nativeCommandsPending=null;
 
 const json = (res, status, value) => {
@@ -848,8 +848,9 @@ class SdkAgent {
        !sdk.SessionManager?.create||!sdk.SessionManager?.list||!sdk.DefaultResourceLoader||!ai.InMemoryCredentialStore)
       throw Object.assign(new Error("Installed Pi SDK lacks isolated runtime/session APIs"),{status:503});
     // Credentials and settings are not read from the shared Pi auth.json.
+    const credentialStore=new ai.InMemoryCredentialStore();
     const runtime=await sdk.ModelRuntime.create({
-      credentials:new ai.InMemoryCredentialStore(),modelsPath:null,allowModelNetwork:false
+      credentials:credentialStore,modelsPath:null,allowModelNetwork:false
     });
     const sessionDir=path.join(ROOT,"projects",scope.userId,scope.workspaceId);
     mkdirSync(sessionDir,{recursive:true,mode:0o700});
@@ -879,18 +880,20 @@ class SdkAgent {
     settingsManager.setProjectTrusted(false);
     // Reuse installed todo extensions where present. Otherwise load the
     // replacement-friendly Pi extension with native session tool results.
-    let todoFallback=[];
+    let todoFallback=[],previewParameters;
     try{
       const {Type}=await import("typebox");
       if(Type?.Object&&Type?.Literal)
         todoFallback=[piTodoExtension(Type)];
+      if(Type?.Object&&Type?.Literal)
+        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status")])});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
       if(agent?.budgetStage==="analysis"&&event.toolName!=="read")
         return {block:true,reason:"Analysis can only read indexed files in this project."};
-      if(agent?.budgetWritePaths&&!["read","write","edit"].includes(event.toolName))
-        return {block:true,reason:"Approved plan execution permits only reading and scoped file editing."};
+      if(agent?.budgetWritePaths&&!["read","write","edit","project_preview"].includes(event.toolName))
+        return {block:true,reason:"Approved plan execution permits reading, scoped file editing, and isolated project preview."};
     });
     const resourceLoader=new sdk.DefaultResourceLoader({
       extensionFactories:[...todoFallback,budgetGuard],
@@ -908,6 +911,9 @@ class SdkAgent {
         "tool calls with the same arguments indefinitely. "+
         "Never simulate tool execution or claim files were created without "+
         "a successful tool result. Report relative paths within this project. "+
+        "When the user requests a preview, use project_preview if available. "+
+        "Start it once, then check status if it is building. Report the actual state and HTTP check. "+
+        "Never present a frontend-only result as a working API or database. "+
         "For multi-step work, use the installed Pi todo tool when available. "+
         "Write professionally and concisely in the user's language. For "+
         "routine findings, provide outcomes and paths instead of printing "+
@@ -983,6 +989,34 @@ class SdkAgent {
       sdk.createReadToolDefinition(scope.directory),sdk.createWriteToolDefinition(scope.directory),
       sdk.createEditToolDefinition(scope.directory)
     ];
+    if(previewParameters&&scope.origin==="https://opencode-gateway.codes"){
+      customTools.push({
+        name:"project_preview",
+        label:"Project Preview",
+        description:"Start the isolated live preview for the current project or read its status and HTTP readiness. Use when the user requests a preview. No shell, browser automation, database setup, or file edits.",
+        parameters:previewParameters,
+        execute:async(_id,{operation},signal)=>{
+          if(agent?.budgetStage==="analysis"||!["start","status"].includes(operation))
+            throw new Error("Project preview is unavailable in this mode.");
+          const account=assertProjectAuthority(scope);
+          const secret=process.env.PI_GATEWAY_LIVE_TOKEN||process.env.PI_GATEWAY_INTERNAL_TOKEN;
+          if(!secret||secret.length<32)throw new Error("Preview service is not configured.");
+          const expires=Math.floor(Date.now()/1000)+45;
+          const message=`preview-v1:${scope.workspaceId}:${account.auth_session_id}:${operation}:${expires}`;
+          const signature=createHmac("sha256",secret).update(message).digest("hex");
+          const timeout=AbortSignal.timeout(110000);
+          const response=await fetch(account.origin+"/api/pi/workspaces/"+scope.workspaceId+"/preview",{
+            method:"POST",redirect:"error",
+            headers:{"content-type":"application/json","x-pi-preview-signature":signature},
+            body:JSON.stringify({login_id:account.auth_session_id,operation,expires}),
+            signal:signal?AbortSignal.any([signal,timeout]):timeout
+          });
+          if(!response.ok)throw new Error("Preview request failed (HTTP "+response.status+").");
+          const result=await response.json();
+          return {content:[{type:"text",text:JSON.stringify(result)}],details:{...result,operation}};
+        }
+      });
+    }
     for(const guarded of guardedTools){
       const tool=customTools.find(candidate=>candidate.name===guarded.name);
       const ordinaryExecute=tool.execute;
@@ -1001,7 +1035,7 @@ class SdkAgent {
     if(typeof session.getAllTools==="function"&&
        typeof session.setActiveToolsByName==="function")
       session.setActiveToolsByName(session.getAllTools().map(tool=>tool.name));
-    agent=new SdkAgent(scope,session,runtime);
+    agent=new SdkAgent(scope,session,runtime,credentialStore);
     agent.budgetExternalExtensions=external;
     agent.projectSandbox=projectSandbox;
     // Bind the SDK's existing extension UI channel to the same Pi session.
@@ -1012,10 +1046,10 @@ class SdkAgent {
     }catch(e){agent.close();throw e;}
     return agent;
   }
-  constructor(scope,session,runtime){
+  constructor(scope,session,runtime,credentialStore){
     this.scope=scope;this.id=projectIdFor(scope);
     this.title=scope.projectName||scope.projectId;
-    this.session=session;this.runtime=runtime;
+    this.session=session;this.runtime=runtime;this.credentialStore=credentialStore;
     this.events=new Set();this.busy=false;this.active=false;this.closed=false;
     this.last=Date.now();this.running=null;this.runningModel=null;
     this.credentialProvider=null;this.settledObserved=false;
@@ -1124,7 +1158,7 @@ class SdkAgent {
     this.last=Date.now();
     const completedBudget=event.type==="agent_settled"?this.budgetStage:null;
     if(event.type==="agent_start"){
-      this.active=true;this.runSawAssistantText=false;
+      this.active=true;this.runSawAssistantText=false;this.lastProviderFailure=null;
       console.info("[Pi TEST] model run started",this.id.slice(0,15));
     }
     if(event.type==="message_end"&&event.message?.role==="assistant"&&
@@ -1158,11 +1192,17 @@ class SdkAgent {
         "aborted",Boolean(event.aborted),
         "queued",Number(this.session.pendingMessageCount)||0);
     }
-    const serialized=JSON.stringify({type:"pi."+event.type,properties:publicPiStreamEvent(event)});
-    for(const res of this.events)try{res.write("data: "+serialized+"\n\n");}catch{this.events.delete(res);}
+    if(this.events.size){
+      const properties=publicPiStreamEvent(event);
+      if(properties){
+        const line="data: "+JSON.stringify({type:"pi."+event.type,properties})+"\n\n";
+        for(const res of this.events)try{res.write(line);}catch{this.events.delete(res);}
+      }
+    }
     if((event.type==="message_end"||event.type==="turn_end")&&event.message?.role==="assistant"&&
        (event.message.stopReason==="error"||event.message.errorMessage)){
       const category=piProviderFailure(event.message);
+      this.lastProviderFailure=category;
       console.warn("[Pi TEST] provider error",this.id.slice(0,15),category);
       const issue=JSON.stringify({type:"pi.provider_error",
         properties:{kind:category}});
@@ -1221,7 +1261,12 @@ class SdkAgent {
           const hasText=assistants.some(message=>Array.isArray(message.content)&&
             message.content.some(part=>part?.type==="text"&&String(part.text||"").trim()));
           const failed=assistants.some(message=>message.stopReason==="error"||message.errorMessage);
-          if(!this.runSawAssistantText&&!hasText&&!failed)this.emitUI("run_outcome",{
+          if(failed){
+            const failure=assistants.findLast(message=>message.stopReason==="error"||message.errorMessage);
+            this.lastProviderFailure=piProviderFailure(failure);
+            this.emitUI("provider_error",{kind:this.lastProviderFailure});
+          }
+          if(!this.runSawAssistantText&&!hasText&&!failed&&!this.lastProviderFailure)this.emitUI("run_outcome",{
             kind:"no_text",pending:Number(this.session.pendingMessageCount)||0
           });
         }
@@ -1236,17 +1281,17 @@ class SdkAgent {
       }catch{}
     }
   }
-  async setCredential(provider,key){
+  async setCredential(provider,credential){
     if(this.closed)throw Object.assign(new Error("Pi session ended"),{status:503});
     if(this.credentialProvider && this.credentialProvider!==provider)
-      await this.runtime.removeRuntimeApiKey(this.credentialProvider);
-    await this.runtime.setRuntimeApiKey(provider,key);
+      await this.clearCredential();
     this.credentialProvider=provider;
+    await installProviderCredential(this.runtime,this.credentialStore,provider,credential);
   }
   async clearCredential(){
     const provider=this.credentialProvider;
     this.credentialProvider=null;
-    if(provider)await this.runtime.removeRuntimeApiKey(provider);
+    if(provider)await removeProviderCredential(this.runtime,provider);
   }
   async command(type,fields={}){
     if(this.closed)throw Object.assign(new Error("Pi session ended"),{status:503});
@@ -1351,7 +1396,7 @@ class SdkAgent {
     // Pi SDK prompt() resolves when the full run finishes. Its documented
     // preflightResult("started"|"queued"|"handled") runs before completion.
     const images=Array.isArray(fields.images)?fields.images:[];
-    this.settledObserved=false;
+    this.settledObserved=false;this.lastProviderFailure=null;
     let admissionResolve,admissionReject,admitted=false,startedDisposition=null;
     const admission=new Promise((resolve,reject)=>{
       admissionResolve=resolve;admissionReject=reject;
@@ -1376,9 +1421,10 @@ class SdkAgent {
     }));
     this.running=run;
     run.then(()=>completeAdmission("missing_preflight")).catch(e=>{
+      this.lastProviderFailure=piProviderFailure(e);
       completeAdmission("rejected");
       for(const res of this.events)try{res.write("data: "+JSON.stringify({
-        type:"pi.provider_error",properties:{kind:piProviderFailure(e)}
+        type:"pi.provider_error",properties:{kind:this.lastProviderFailure}
       })+"\n\n");}catch{this.events.delete(res);}
     }).finally(async()=>{
       // A rejected/handled SDK preflight may finish without agent_settled.
@@ -1426,9 +1472,9 @@ class SdkAgent {
 }
 function piProviderFailure(value){
   const raw=[value?.errorMessage,value?.message,value?.data?.message,value?.code,
-    value?.status,value?.statusCode,value?.error?.message].filter(x=>x!=null)
+    value?.status,value?.statusCode,value?.error?.message,value?.error?.code,value?.error?.type,value?.data?.error?.message,value?.data?.error?.code,value?.cause?.message,value?.cause?.code,value?.response?.status,value?.response?.data?.error?.message].filter(x=>x!=null)
     .map(String).join(" ").slice(0,3000).toLowerCase();
-  if(/insufficient[\s_-]*(?:balance|credits?|funds?)|not enough.{0,25}(?:balance|credits?)|balance.{0,30}(?:insufficient|too low)|recharge|top[\s-]?up|no (?:remaining )?credits|credit balance|402|billing[\s_-]*hard[\s_-]*limit/i.test(raw))return "insufficient_balance";
+  if(/insufficient[\s_-]*(?:balance|credits?|funds?)|not enough.{0,25}(?:balance|credits?)|balance.{0,30}(?:insufficient|too low)|recharge|top[\s-]?up|no (?:remaining )?credits|credit balance|(?:balance|credits?).{0,30}(?:exhausted|depleted|zero)|(?:out of|run out of) credits|payment required|credit[\s_-]*limit[\s_-]*(?:reached|exceeded)|402|billing[\s_-]*hard[\s_-]*limit/i.test(raw))return "insufficient_balance";
   if(/insufficient[\s_-]*quota|quota[\s_-]*(?:exceeded|exhausted)|free usage exceeded/i.test(raw))return "quota_exhausted";
   if(/429|rate[\s_-]*limit|too many requests|requests per minute/i.test(raw))return "rate_limited";
   if(/401|unauthori[sz]ed|invalid.{0,20}(?:api[\s_-]*)?key|invalid credentials|authentication failed/i.test(raw))return "invalid_key";
@@ -1446,7 +1492,7 @@ function budgetApprovalSignature(scope, sessionId, request){
     scope.workspaceId,scope.projectId,sessionId,
     model?.providerID,model?.modelID,budget?.mode,budget?.approvalId,
     budget?.approvedAt,budget?.estimatedInput,budget?.estimatedOutput,
-    budget?.planId??null,budget?.inventoryFingerprint??null,digest
+    budget?.planId??null,budget?.inventoryFingerprint??null,budget?.reusePlanScope===true,digest
   ])).digest("hex");
 }
 function budgetProjectInventory(scope){
@@ -1546,10 +1592,10 @@ function nativeCredential(scope,provider,modelId){
   if(!account)throw Object.assign(new Error("Pi account grant unavailable"),{status:401});
   const shared=account.shared?.[provider];
   if(shared&&shared.models?.includes(modelId)&&typeof shared.key==="string"&&shared.key)
-    return shared.key;
+    return shared;
   const personal=account.personal?.[provider];
   if(personal&&personal.models?.includes(modelId)&&typeof personal.key==="string"&&personal.key)
-    return personal.key;
+    return personal;
   throw Object.assign(new Error("Model is not enabled for the connected Pi account"),{status:403});
 }
 async function agent(s) {
@@ -1985,6 +2031,16 @@ function visiblePiMessageText(text){
   return index<0?"":text.slice(index+boundary.length);
 }
 function publicPiStreamEvent(event){
+  if(event.type==="message_update"){
+    // The SDK includes the growing message in every update. The browser
+    // only needs new text until message_end delivers the complete answer.
+    const part=event.assistantMessageEvent;
+    if(part?.type==="text_delta"&&typeof part.delta==="string")
+      return {assistantMessageEvent:{type:part.type,delta:part.delta}};
+    if(part?.type==="text_end"&&typeof part.content==="string")
+      return {assistantMessageEvent:{type:part.type,content:part.content}};
+    return null;
+  }
   const message=event.message;
   if(!message||!["user","assistant"].includes(message.role))return event;
   const {errorMessage,...safe}=message;
@@ -2077,14 +2133,40 @@ function providerCatalog(models,providerDefinitions=[],mode="full",selectedProvi
     return {...row,auth_methods:row.auth_methods||[],
       model_count:count,models:show?row.models:free};
   });
-  return {all,connected:[],default:{},api_key_probe_revision:2};
+  return {all,connected:[],default:{},api_key_probe_revision:3};
+}
+const CLOUDFLARE_PROVIDERS=new Set(["cloudflare-workers-ai","cloudflare-ai-gateway"]);
+function cloudflareCredentialEnv(provider,{account_id,gateway_id}){
+  const isGateway=provider==="cloudflare-ai-gateway";
+  if(typeof account_id!=="string"||!/^[0-9a-fA-F]{32}$/.test(account_id)||
+     (isGateway?typeof gateway_id!=="string"||!/^[a-z0-9_-]{1,64}$/.test(gateway_id):gateway_id!==undefined))
+    throw Object.assign(new Error("Cloudflare account or gateway ID is invalid or missing"),{status:422});
+  return {
+    CLOUDFLARE_ACCOUNT_ID:account_id,
+    ...(isGateway?{CLOUDFLARE_GATEWAY_ID:gateway_id}:{})
+  };
+}
+async function installProviderCredential(runtime,store,provider,credential){
+  if(!CLOUDFLARE_PROVIDERS.has(provider)){
+    await runtime.setRuntimeApiKey(provider,credential.key);
+    return;
+  }
+  const env=cloudflareCredentialEnv(provider,credential);
+  await store.modify(provider,()=>({type:"api_key",key:credential.key,env}));
+  const result=await runtime.refresh({providers:[provider],allowNetwork:false});
+  if(result.aborted||result.errors.size)
+    throw Object.assign(new Error("Could not configure Cloudflare credential"),{status:503});
+}
+async function removeProviderCredential(runtime,provider){
+  if(CLOUDFLARE_PROVIDERS.has(provider))await runtime.logout(provider);
+  else await runtime.removeRuntimeApiKey(provider);
 }
 async function providerProbeRuntime(){
   const {ModelRuntime}=await import("@earendil-works/pi-coding-agent");
   const {InMemoryCredentialStore}=await import("@earendil-works/pi-ai");
-  return ModelRuntime.create({
-    credentials:new InMemoryCredentialStore(),modelsPath:null,allowModelNetwork:false
-  });
+  const store=new InMemoryCredentialStore();
+  const runtime=await ModelRuntime.create({credentials:store,modelsPath:null,allowModelNetwork:false});
+  return {runtime,store};
 }
 function providerProbeModels(runtime,providerId){
   const provider=runtime.getProviders().find(item=>item.id===providerId);
@@ -2092,6 +2174,7 @@ function providerProbeModels(runtime,providerId){
   return runtime.getModels().filter(model=>{
     const bedrock=model.api==="bedrock-converse-stream";
     if(model.provider!==providerId||!model.input?.includes("text")||
+       (providerId==="cloudflare-ai-gateway"&&!model.id.startsWith("workers-ai/@cf/"))||
        (model.reasoning&&!(model.api==="openai-completions"&&model.compat?.thinkingFormat==="qwen"))||
        !["openai-completions","openai-responses","anthropic-messages","google-generative-ai",
           "bedrock-converse-stream"].includes(model.api)||
@@ -2104,6 +2187,8 @@ function providerProbeModels(runtime,providerId){
       if(bedrock&&(!/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/i.test(url.hostname)||
          !/^amazon\.nova-(micro|lite)-v[0-9]+:[0-9]+$/i.test(model.id)||process.env.AWS_BEDROCK_SKIP_AUTH==="1"||
          process.env.AWS_ENDPOINT_URL||process.env.AWS_ENDPOINT_URL_BEDROCK_RUNTIME))return false;
+      if(providerId==="cloudflare-workers-ai"&&url.hostname!=="api.cloudflare.com")return false;
+      if(providerId==="cloudflare-ai-gateway"&&url.hostname!=="gateway.ai.cloudflare.com")return false;
       return url.protocol==="https:"&&!url.username&&!url.password&&!url.port&&
         !url.hash&&!url.search&&/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(url.hostname)&&
         net.isIP(url.hostname)===0&&!/\.(local|internal|localhost|test)$/i.test(url.hostname);
@@ -2112,16 +2197,16 @@ function providerProbeModels(runtime,providerId){
     Number(Boolean(a.reasoning))-Number(Boolean(b.reasoning))||a.id.localeCompare(b.id));
 }
 let providerProbeActive=false;
-async function verifyNativeProviderKey(providerId,key){
+async function verifyNativeProviderKey(providerId,credential){
   if(providerProbeActive)throw Object.assign(new Error("Provider verification is busy. Try again shortly."),{status:429});
   providerProbeActive=true;
   try{
-    const runtime=await providerProbeRuntime();
+    const {runtime,store}=await providerProbeRuntime();
     const [model]=providerProbeModels(runtime,providerId);
     if(!model)throw Object.assign(new Error("No supported verification model is available for this provider."),{status:422});
     // Keep this key in a fresh private runtime; never install a shared override.
     try{
-      await runtime.setRuntimeApiKey(providerId,key);
+      await installProviderCredential(runtime,store,providerId,credential);
       const response=await runtime.completeSimple(model,{messages:[
         {role:"user",content:"Reply with OK.",timestamp:Date.now()}
       ]},{maxTokens:16,reasoning:"off",signal:AbortSignal.timeout(12000)});
@@ -2133,20 +2218,31 @@ async function verifyNativeProviderKey(providerId,key){
       }
       return {model_id:model.id,verified:true};
     }finally{
-      await runtime.removeRuntimeApiKey(providerId);
+      await removeProviderCredential(runtime,providerId);
     }
   }finally{providerProbeActive=false;}
 }
-async function nativeDiscovery(userId) {
+async function nativeDiscovery(userId,{refresh=false,providerId=""}={}) {
   const cached=modelsSnapshots.get(userId);
-  if(cached&&Date.now()-cached.time<CATALOG_TTL_MS)return cached;
-  if(nativeDiscoveryPending)return nativeDiscoveryPending;
+  if(!refresh&&cached&&Date.now()-cached.time<CATALOG_TTL_MS)return cached;
+  const pendingKey=refresh?"online:"+providerId:"local";
+  if(nativeDiscoveryPending.has(pendingKey))return nativeDiscoveryPending.get(pendingKey);
   // Provider and credential lookup is native Pi SDK ONLY. It never waits for
   // session, agent, extension, or prompt-template discovery.
   const pending=(async()=>{
     const runtime=await piModels();
+    if(refresh){
+      if(process.env.PI_OFFLINE!==undefined||typeof runtime.refresh!=="function")
+        throw Object.assign(new Error("Online Pi catalog refresh is unavailable"),{status:503});
+      const signal=AbortSignal.timeout(providerId?20_000:45_000);
+      const result=await runtime.refresh({
+        allowNetwork:true,signal,...(providerId?{providers:[providerId]}:{})
+      });
+      if(signal.aborted||result?.aborted||!(result?.errors instanceof Map)||result.errors.size)
+        throw Object.assign(new Error("Online Pi catalog refresh did not complete"),{status:503});
+    }
     const models=runtime.getModels();
-    const trustedRuntime=await providerProbeRuntime();
+    const {runtime:trustedRuntime}=await providerProbeRuntime();
     const providers=runtime.getProviders().map(provider=>({
       id:provider.id,name:provider.name||provider.id,
       api_key_probe:providerProbeModels(trustedRuntime,provider.id).length>0,
@@ -2163,8 +2259,8 @@ async function nativeDiscovery(userId) {
     modelsSnapshots.set(userId,value);
     return value;
   })();
-  nativeDiscoveryPending=pending;
-  try{return await pending;}finally{if(nativeDiscoveryPending===pending)nativeDiscoveryPending=null;}
+  nativeDiscoveryPending.set(pendingKey,pending);
+  try{return await pending;}finally{nativeDiscoveryPending.delete(pendingKey);}
 }
 async function nativeCommandDiscovery(userId){
   const cached=commandsSnapshots.get(userId);
@@ -2223,7 +2319,8 @@ const server=http.createServer(async(req,res)=>{
          typeof data.api_key!=="string"||data.api_key.length<8||data.api_key.length>8192||
          /[\x00-\x1f\x7f]/.test(data.api_key))
         return error(res,422,"Invalid provider or credential");
-      try{return json(res,200,await verifyNativeProviderKey(data.provider_id,data.api_key));}
+      try{return json(res,200,await verifyNativeProviderKey(data.provider_id,{key:data.api_key,
+        account_id:data.account_id,gateway_id:data.gateway_id}));}
       catch(e){return error(res,[401,402,403,422,429].includes(e?.status)?e.status:503,
         "Provider model verification failed; key was not saved");}
     }
@@ -2297,13 +2394,16 @@ const server=http.createServer(async(req,res)=>{
     }
     if(s.catalog){
       if(pathname==="/provider"&&req.method==="GET") {
-        const native=await nativeDiscovery(s.userId);
         // The same /provider endpoint supports compact catalog reads.
         // No extra HTTP route or additional model-registry service.
         const mode=query.get("models");
         const view=["connected","provider","free"].includes(mode)?mode:"full";
         const selected=["provider","free"].includes(view)?(query.get("providerID")||""):"";
-        return json(res,200,providerCatalog(native.models,native.providers,view,selected));
+        const refresh=query.get("refresh")==="1";
+        const native=await nativeDiscovery(s.userId,{refresh,providerId:selected});
+        const catalog=providerCatalog(native.models,native.providers,view,selected);
+        if(refresh)catalog.catalog_source="pi-online";
+        return json(res,200,catalog);
       }
       // Discover installed Pi extensions, skills and prompts for all signed-in
       // accounts through Pi itself; no second registry or Python proxy.
@@ -2396,7 +2496,7 @@ const server=http.createServer(async(req,res)=>{
         cleanPiFinishedFiles(s,a.id);
       }
       return json(res,200,{[a.id]:{type:a.active||a.running||executing.has(a)?"busy":"idle",
-        pending,model:a.runningModel||null}});
+        pending,model:a.runningModel||null,provider_error:a.lastProviderFailure||null}});
     }
     if(pathname==="/event") {
       res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache, no-store",
@@ -2555,7 +2655,7 @@ const server=http.createServer(async(req,res)=>{
         return error(res,422,"Select a verified provider and model from Gateway","not_submitted");
       // One-time Gateway handoff already authorized this account's Pi session.
       // Prompts never fetch a credential or model policy from Python.
-      const authorizedKey=nativeCredential({...s,account:assertProjectAuthority(s)},b.model.providerID,b.model.modelID);
+      const authorizedCredential=nativeCredential({...s,account:assertProjectAuthority(s)},b.model.providerID,b.model.modelID);
       // Budget consent must be checked against the authenticated server-side
       // grant, never only against a browser toggle or a client-supplied flag.
       const budget=b.budget;
@@ -2599,8 +2699,11 @@ const server=http.createServer(async(req,res)=>{
         return error(res,409,"Run analysis again to review an explicit list of files for the plan","not_submitted");
       if(earlierBudgetPlan&&a.budgetExternalExtensions)
         return error(res,503,"Scoped execution requires a Pi session without external extensions","not_submitted");
+      const reusePlanScope=budgetMode==="execution"&&budget.reusePlanScope===true;
+      if(reusePlanScope&&(!earlierBudgetPlan||!budget.inventoryFingerprint))
+        return error(res,409,"Approve the current project version and its explicit file list","not_submitted");
       if(budgetMode==="execution"&&((budget.planId??null)!==(earlierBudgetPlan?.id??null)||
-         (earlierBudgetPlan&&earlierBudgetPlan.fingerprint!==budgetProjectInventory(s).fingerprint)))
+         (earlierBudgetPlan&&!reusePlanScope&&earlierBudgetPlan.fingerprint!==budgetProjectInventory(s).fingerprint)))
         return error(res,409,"Project files changed after analysis; review a new plan and estimate","not_submitted");
       const parsed=piPromptParts(b.parts,s,a.id);
       const {message,images}=parsed;
@@ -2637,17 +2740,21 @@ const server=http.createServer(async(req,res)=>{
       }
       reserveExecution(a);
       try {
-        try{await a.setCredential(b.model.providerID,authorizedKey);}
+        try{await a.setCredential(b.model.providerID,authorizedCredential);}
         catch{throw Object.assign(new Error("Pi credential injection failed"),{status:502});}
         await a.command("set_model",{provider:b.model.providerID,modelId:b.model.modelID});
         const currentAuthority=assertProjectAuthority(s);
-        if(nativeCredential({...s,account:currentAuthority},b.model.providerID,b.model.modelID)!==authorizedKey)
+        const currentCredential=nativeCredential({...s,account:currentAuthority},b.model.providerID,b.model.modelID);
+        if(currentCredential.key!==authorizedCredential.key||
+           currentCredential.account_id!==authorizedCredential.account_id||
+           currentCredential.gateway_id!==authorizedCredential.gateway_id)
           throw Object.assign(new Error("Provider authorization changed; submit again"),{status:409});
         if(a.admissionCancelled)throw Object.assign(new Error("Pi submission stopped"),{status:409});
         if(budgetMode&&!canUseBudgetMode())
           throw Object.assign(new Error("This budget mode is disabled by the administrator"),{status:403});
         const inventory=budgetMode?budgetProjectInventory(s):null;
-        const reviewedFingerprint=earlierBudgetPlan?.fingerprint??budget?.inventoryFingerprint;
+        const reviewedFingerprint=reusePlanScope?budget.inventoryFingerprint:
+          earlierBudgetPlan?.fingerprint??budget?.inventoryFingerprint;
         if(reviewedFingerprint&&reviewedFingerprint!==inventory.fingerprint)
           throw Object.assign(new Error("Project files changed; review a new plan and estimate"),{status:409});
         if(images.length&&Array.isArray(a.session.model?.input)&&
@@ -2671,6 +2778,15 @@ const server=http.createServer(async(req,res)=>{
               (a.budgetInventory?.files||[]).join("\n")+"\n\n"+
               "READ-ONLY PROJECT ANALYSIS. Do not alter any file, run commands, or disclose secrets. "+
               "Inspect only the files needed with available read-only tools. "+
+              "For application and preview tasks, inspect relevant dependency manifests and lockfiles when available. "+
+              "If the evidence shows heavy, redundant, overlapping, or apparently unused direct dependencies, "+
+              "include a short dependency review with package names, the evidence, and practical alternatives. "+
+              "Suggest built-in APIs, lighter libraries, or plain HTML/CSS/JavaScript for simple sites where appropriate. "+
+              "Distinguish direct from transitive dependencies and development-only from runtime use. "+
+              "Do not assume a package is unused because no import was observed; flag configuration, build, plugin, and dynamic usage to verify. "+
+              "Explain which functionality and tests must be preserved before removing or replacing anything. "+
+              "Mention any verified preview dependency limits separately from storage and avoid claiming exact usage or savings without evidence. "+
+              "Keep dependency recommendations advisory unless the user explicitly asks to include them in the edit plan. "+
               "Provide a structured plan: scope, relevant files examined, proposed edits, "+
               "risks, and tests. Enclose only a completed plan between <pi-budget-plan> and "+
               "</pi-budget-plan> on separate lines, as JSON with a summary string and a files array. "+
@@ -2685,11 +2801,16 @@ const server=http.createServer(async(req,res)=>{
               a.budgetInventory=inventory;
               a.budgetTools=a.session.getActiveToolNames();
               a.budgetWritePaths=new Set(earlierBudgetPlan.files);
-              a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit"].includes(name)));
+              a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit","project_preview"].includes(name)));
             }
-            prompt=(plan?"Previously approved analysis for this same project (review for freshness):\n"+
-              plan+"\n\nApproved write paths:\n"+earlierBudgetPlan.files.join("\n")+
-              "\nShell and extension commands are unavailable for this scoped run.\n\n":"No preceding analysis is available. Ask for clarification if needed.\n\n")+
+            const approvedScope=earlierBudgetPlan?"Approved write paths:\n"+
+              earlierBudgetPlan.files.join("\n")+
+              "\nShell and extension commands are unavailable for this scoped run. Use project_preview for user-requested isolated preview.\n\n":"";
+            const planContext=reusePlanScope?
+              "Read the current files and follow the current user goal. Disregard superseded analysis.\n\n":
+              plan?"Previously approved analysis for this same project (review for freshness):\n"+plan+"\n\n":
+              "No preceding analysis is available. Ask for clarification if needed.\n\n";
+            prompt=planContext+approvedScope+
               "Execute only the user's requested scope, report changed files and actual test results. "+
               "Do not claim unrun tests passed.\n\nUser goal:\n"+message;
           }

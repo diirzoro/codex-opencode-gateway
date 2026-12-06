@@ -29,6 +29,9 @@ def archive_deadline(user, subscription):
         subscription.current_period_end and subscription.status in
         {"active", "expired", "cancelled", "pending_payment"})
     ends = [aware(subscription.current_period_end)] if paid_period else [aware(user.trial_ends_at)]
+    grant_end = aware(getattr(user, "admin_plan_ends_at", None))
+    if grant_end:
+        ends.append(grant_end)
     if _policy_started:
         ends.append(_policy_started)  # Existing customers receive a full grace period.
     return max(ends) + timedelta(days=ACCOUNT_RETENTION_DAYS)

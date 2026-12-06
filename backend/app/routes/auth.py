@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
-from ..models import AuthSession, City, Country, Region, User, EmailVerification
+from ..models import AccountAudit, AuthSession, City, Country, Region, User, EmailVerification
 from ..schemas import LoginRequest, RegisterRequest, UserOut
 from ..security.passwords import hash_password, verify_password
 from ..security.sessions import (hash_session_token, new_session_token, idle_expires_at,
@@ -30,7 +30,6 @@ def set_session(response: Response, db: Session, user: User):
     session = AuthSession(user_id=user.id, token_hash=hashed, last_seen_at=now,
                           expires_at=now+timedelta(days=settings.session_days))
     db.add(session)
-    from ..models import AccountAudit
     db.add(AccountAudit(subject_id=user.id,action='session.login'))
     db.commit()
     # A browser-session cookie, with authoritative server-side idle expiry.
@@ -44,18 +43,37 @@ class RegistrationOut(UserOut):
 
 @router.post("/register", status_code=201)
 def register(data: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    # Google social signup already has a trusted verified mailbox. Password
-    # signup is NEVER a User row until the six-digit email proof succeeds.
-    # Password signup always starts email OTP. A leftover Google signup cookie
-    # must never silently switch a customer to a different authorization flow.
-    pending=request.cookies.get(social_login.SIGNUP_COOKIE) if data.social_signup else None
+    # Existing staged requests can still finish through their original endpoints.
+    pending = request.cookies.get(social_login.SIGNUP_COOKIE) if data.social_signup else None
     if not data.social_signup:
-        payload,ticket=registration_drafts.start(db,data)
-        response.delete_cookie(social_login.SIGNUP_COOKIE,path='/api/auth',
-                               secure=settings.cookie_secure,httponly=True,samesite='strict')
-        response.set_cookie(registration_drafts.COOKIE,ticket,httponly=True,
-            secure=settings.cookie_secure,samesite='strict',path='/api/auth',max_age=3600)
-        return payload
+        details = registration_drafts.normalized(data, db)
+        now = datetime.now(timezone.utc)
+        user = User(**details, status='pending_email', trial_started_at=now, trial_ends_at=now)
+        try:
+            db.add(user)
+            db.flush()
+            db.add(AccountAudit(subject_id=user.id, action='account.registered_pending'))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, 'Username, email or phone number is already registered') from None
+        response.delete_cookie(social_login.SIGNUP_COOKIE, path='/api/auth',
+                               secure=settings.cookie_secure, httponly=True, samesite='strict')
+        response.delete_cookie(registration_drafts.COOKIE, path='/api/auth',
+                               secure=settings.cookie_secure, httponly=True, samesite='strict')
+        # Registration is durable independently of the delivery transaction.
+        result = {'status': 'pending_email', 'email': details['email']}
+        user = db.scalar(select(User).where(User.id == user.id).with_for_update()
+                         .execution_options(populate_existing=True))
+        if user is None or user.status != 'pending_email':
+            return {**result, 'sent': False}
+        try:
+            return {**result, **resend_code_for_user(db, user)}
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code != 503:
+                raise
+            return {**result, 'sent': False}
     if not pending:
         raise HTTPException(400,'Google signup authorization is missing; start Google sign-in again')
     identity=social_login.unseal(pending,'signup')
@@ -67,7 +85,6 @@ def register(data: RegisterRequest, request: Request, response: Response, db: Se
     user=User(**details,status='active',trial_started_at=now,
               trial_ends_at=now+timedelta(days=CORE_TRIAL_DAYS),last_login_at=now)
     setattr(user,identity['provider']+'_subject',identity['subject'])
-    from ..models import AccountAudit
     try:
         db.add(user);db.flush()
         db.add(AccountAudit(subject_id=user.id,action='account.registered_active'))
@@ -171,7 +188,6 @@ def verify_email(token: str, db: Session = Depends(get_db)):
     user.trial_started_at = now
     user.trial_ends_at = now + timedelta(days=CORE_TRIAL_DAYS)
     verification.used_at = now
-    from ..models import AccountAudit
     db.add(AccountAudit(subject_id=user.id,action='account.email_verified'))
     db.commit()
     return RedirectResponse("/#email=verified", status_code=303)
@@ -210,20 +226,9 @@ def resend_code_for_user(db,user):
     return {'sent':True,'email':user.email,'verification_challenge':str(challenge),'verification_expires_in':60}
 
 
-class PendingEmailResend(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    email: EmailStr
-
 @router.post('/pending/resend-code')
-def pending_resend_code(data:PendingEmailResend,db:Session=Depends(get_db)):
-    """Resend the verification code for an email that is registered but not yet
-    verified, so a returning applicant can complete verification instead of a
-    bare warning. The code is mailed only to the matching pending address."""
-    email=str(data.email).strip().casefold()
-    user=db.scalar(select(User).where(func.lower(User.email)==email))
-    if user is None or user.status!='pending_email':
-        raise HTTPException(404,'No pending verification for this email')
-    return resend_code_for_user(db,user)
+def pending_resend_code(data: ResendEmailVerification, db: Session = Depends(get_db)):
+    return resend_verification(data, db)
 
 
 class VerifyEmailCode(BaseModel):
@@ -249,7 +254,6 @@ def verify_email_code(data:VerifyEmailCode,response:Response,db:Session=Depends(
     user=pending_code_user(db,data.challenge_id)
     verification,now=email_verification.verify_code(db,data.challenge_id,data.code)
     user.status='active';user.trial_started_at=now;user.trial_ends_at=now+timedelta(days=CORE_TRIAL_DAYS);user.last_login_at=now;verification.used_at=now
-    from ..models import AccountAudit
     db.add(AccountAudit(subject_id=user.id,action='account.email_verified'));db.commit();set_session(response,db,user)
     return user_payload(user)
 
@@ -264,7 +268,6 @@ def login(data: LoginRequest, response: Response, db: Session = Depends(get_db))
     user = db.scalar(select(User).where(or_(func.lower(User.email) == identity, func.lower(User.username) == identity)))
     if not user or not verify_password(data.password, user.password_hash):
         if user:
-            from ..models import AccountAudit
             db.add(AccountAudit(subject_id=user.id,action='security.failed_login'));db.commit()
         raise HTTPException(401, 'Invalid credentials')
     if user.status == "pending_email":raise HTTPException(403,"Confirm your email using the verification code; use Resend verification if needed")

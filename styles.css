@@ -832,7 +832,7 @@ body:has(#workspacePage.active) #app-sidebar{display:none!important}
 /* Owner-approved reference Workspace. Other dashboards retain their navigation. */
 body:has(#workspacePage.active) .app-header{display:none!important}
 :root #workspacePage.active{height:100dvh!important}
-:root #workspacePage .reference-workspace{--dashboard-rail-width:clamp(210px,19vw,290px);direction:inherit;display:grid!important;grid-template-areas:'dashboard chat project';grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) var(--panel-w,var(--dashboard-rail-width));height:100%;min-width:0}
+:root #workspacePage .reference-workspace{--dashboard-rail-width:clamp(210px,19vw,290px);--project-rail-width:clamp(270px,23vw,360px);direction:inherit;display:grid!important;grid-template-areas:'dashboard chat project';grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) var(--panel-w,var(--project-rail-width));height:100%;min-width:0}
 :root #workspacePage .reference-workspace.sessions-collapsed{grid-template-columns:var(--dashboard-rail-width) minmax(0,1fr) 0!important}
 :root #workspacePage .reference-workspace .agent-column{grid-area:chat;height:100%;background:var(--panel)}
 :root #workspacePage .reference-workspace #sessionSidebar{grid-area:project;min-width:0;border-inline-start:1px solid var(--line);padding:20px 16px;background:var(--panel);overflow:auto}
@@ -868,6 +868,12 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 :root #workspacePage .reference-workspace .prompt-box{margin-bottom:20px!important;border-radius:10px}
 :root #workspacePage .reference-workspace .prompt-box textarea{height:44px}
 :root #workspacePage .reference-workspace .composer-utilities #composerNewTask{display:none}
+@media(min-width:1101px){
+ :root #workspacePage .reference-workspace{--chat-width:100%;--chat-gutter:clamp(18px,2vw,32px)}
+ :root #workspacePage .reference-workspace #agentFeed{padding-inline:var(--chat-gutter);scrollbar-gutter:auto}
+ :root #workspacePage .reference-workspace :is(.prompt-box,.workspace-todo-panel){width:calc(100% - 2 * var(--chat-gutter))}
+ :root #workspacePage .reference-workspace .project-bar{padding-inline:var(--chat-gutter)}
+}
 @media(max-width:1100px){
  :root #workspacePage .reference-workspace{grid-template-columns:minmax(0,1fr)!important;grid-template-areas:'chat'}
  :root #workspacePage .reference-workspace.sessions-collapsed{grid-template-columns:minmax(0,1fr)!important}
@@ -1495,6 +1501,14 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-model-toolbar button:disabled,.provider-platform-controls button:disabled{
   opacity:.55;cursor:not-allowed;
 }
+.provider-platform-bulk{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding-inline-start:12px;border-inline-start:1px solid var(--line);
+}
+.provider-platform-bulk .provider-platform-select-all{
+  background:var(--soft);border-color:color-mix(in srgb,var(--primary) 40%,var(--line));
+  color:var(--primary2);font-weight:600;
+}
 .provider-free-filter,.provider-platform-choice{
   display:inline-flex;align-items:center;gap:7px;white-space:nowrap;
   font-size:12px;cursor:pointer;
@@ -1508,6 +1522,9 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-admin-customer .provider-summary-info strong{font-size:15px}
 @media(max-width:650px){
   .provider-model-toolbar>small{flex-basis:100%}
+  .provider-platform-bulk{
+    flex-basis:100%;padding:8px 0 0;border-inline-start:0;border-block-start:1px solid var(--line);
+  }
   .provider-real-option{flex-direction:row;align-items:center}
 }
 
@@ -1961,3 +1978,106 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   inset-block-start: 12px;
   inset-inline-end: 12px;
 }
+
+
+.budget-scope-approval {
+  margin-block: .75rem;
+  padding: .75rem;
+  border: 2px solid currentColor;
+  border-radius: .65rem;
+}
+.budget-scope-approval[hidden] { display: none; }
+.budget-scope-label {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  align-items: center;
+  gap: .65rem;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+.budget-scope-label strong {
+  color: #09653b;
+  font-size: 1rem;
+  font-weight: 800;
+}
+:root.dark .budget-scope-label strong { color: #82e4ac; }
+.budget-scope-label input[type="checkbox"] {
+  appearance: auto;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  margin: 0;
+}
+.budget-scope-approval:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.budget-scope-approval p { margin-block: .3rem .6rem; }
+.budget-scope-files summary { cursor: pointer; }
+.budget-scope-files ul { direction: ltr; text-align: left; overflow-wrap: anywhere; }
+
+.budget-continue-reminder {
+  color: #9f2424;
+  font-weight: 700;
+  margin-block: .5rem;
+}
+.budget-continue-reminder:empty { margin: 0; }
+:root.dark .budget-continue-reminder { color: #ffaaa6; }
+
+/* Compact preview repository register; uses the existing dialog and grid system. */
+:root .preview-settings-card{background:var(--panel);box-shadow:none;padding:20px;border-radius:16px}
+.preview-settings-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+:root .preview-settings-head h2{margin:0!important;font-size:17px;font-weight:700}
+.preview-settings-head .button{width:auto;min-height:40px;white-space:nowrap;border-radius:9px}
+.preview-settings-card .manage-grid-wrap{border:0;border-radius:0}
+.preview-settings-card .manage-grid{min-width:360px}
+.preview-settings-card .manage-grid thead th{background:transparent;font-weight:500}
+.preview-settings-card .manage-grid td,.preview-settings-card .manage-grid th{padding:10px 12px!important}
+.preview-settings-card .manage-grid td{color:var(--text)}
+.preview-settings-card .manage-actions{gap:4px;justify-content:flex-start}
+.preview-settings-action{color:var(--text);width:30px;height:30px}
+.preview-settings-action.is-danger{color:var(--danger,#dc2626)}
+.preview-settings-action svg{width:16px;height:16px}
+.preview-connected{color:#15803d}.dark .preview-connected{color:#4ade80}.preview-pending{color:#b45309}
+.preview-settings-notice:empty{display:none}
+.preview-settings-details>div{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+@media(max-width:600px){:root .preview-settings-card{padding:14px}.preview-settings-head{gap:8px}.preview-settings-head h2{font-size:15px!important}}
+
+/* Responsive GitHub preview consent, inside the current project pane. */
+:root #workspacePage .reference-workspace{--project-rail-width:clamp(270px,19vw,400px)}
+:root #workspacePage #sessionSidebar .preview-external-consent{width:calc(100% - 24px);max-width:760px;min-width:0;align-self:center;margin:16px 12px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:none;text-align:start;overflow-wrap:anywhere}
+:root #workspacePage #sessionSidebar .preview-consent-heading{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:0 0 14px;padding:0;font-size:17px;font-weight:650;line-height:1.5}
+:root #workspacePage #sessionSidebar .preview-consent-heading svg{width:21px;height:21px;flex:none}
+:root #workspacePage #sessionSidebar .preview-external-consent p{font-size:14px;line-height:1.8;margin:0 0 12px;color:var(--text);text-align:start}
+:root #workspacePage #sessionSidebar .preview-consent-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px}
+:root #workspacePage #sessionSidebar .preview-consent-actions .button{width:100%;min-width:0;min-height:46px;padding:10px 12px!important;border-radius:8px;font-size:14px;font-weight:550;white-space:normal;line-height:1.5}
+:root #workspacePage #sessionSidebar .preview-consent-continue{background:#2563eb;color:white;border:1px solid #2563eb}
+:root #workspacePage #sessionSidebar .preview-consent-continue:hover{background:#1d4ed8}
+:root #workspacePage #sessionSidebar .preview-consent-cancel{background:var(--panel);color:var(--text);border:1px solid var(--line)}
+@media(max-width:480px){:root #workspacePage #sessionSidebar .preview-external-consent{width:calc(100% - 12px);margin:10px 6px;padding:12px}:root #workspacePage #sessionSidebar .preview-consent-actions{gap:8px}}
+
+/* Indeterminate build activity: never show invented progress percentages. */
+:root #workspacePage #sessionSidebar .preview-build-progress{width:calc(100% - 24px);max-width:760px;align-self:center;margin:16px 12px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);text-align:start;overflow-wrap:anywhere}
+.preview-build-heading{display:flex;align-items:center;gap:10px;font-size:15px}.preview-build-spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:#2563eb;border-radius:50%;flex:none;animation:gateway-build-spin .9s linear infinite}
+.preview-build-progress p{font-size:13px;line-height:1.8;margin:12px 0}.preview-build-progress small{display:block;font-size:12px;color:var(--muted);line-height:1.7;margin-top:12px}.preview-build-track{height:5px;overflow:hidden;border-radius:99px;background:var(--line)}.preview-build-track span{display:block;width:36%;height:100%;border-radius:99px;background:#2563eb;animation:gateway-build-track 1.8s ease-in-out infinite alternate}
+@keyframes gateway-build-spin{to{transform:rotate(360deg)}}@keyframes gateway-build-track{from{transform:translateX(0)}to{transform:translateX(175%)}}[dir=rtl] .preview-build-track span{animation-direction:alternate-reverse;transform-origin:right;position:relative;left:-64%}@media(prefers-reduced-motion:reduce){.preview-build-spinner,.preview-build-track span{animation:none}}
+
+/* Message controls must remain reachable on touch screens without hover. */
+@media (hover:none),(pointer:coarse),(max-width:768px){
+:root #workspacePage #agentFeed .feed-actions{opacity:1;pointer-events:auto;gap:6px}
+:root #workspacePage #agentFeed .feed-actions .icon-btn{width:40px;min-width:40px;height:40px}
+}
+:root #workspacePage #agentFeed .message-content{-webkit-user-select:text;user-select:text}
+
+/* Compact price comparison; retain the existing dialog dimensions. */
+.budget-mode-dialog .budget-compact-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;table-layout:fixed}
+.budget-mode-dialog .budget-compact-table th,.budget-mode-dialog .budget-compact-table td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:start;vertical-align:middle;overflow-wrap:anywhere}
+.budget-mode-dialog .budget-compact-table th{font-size:11px;color:var(--muted);font-weight:600;background:var(--panel2)}
+.budget-mode-dialog .budget-compact-table th:first-child{width:51%}
+.budget-mode-dialog .budget-compact-table th:last-child,.budget-mode-dialog .budget-compact-table td:last-child{width:54px;text-align:center}
+.budget-mode-dialog .budget-compact-table strong{font-size:12px;font-weight:650}
+.budget-mode-dialog .budget-compact-table small{display:block;font-size:10px;color:var(--muted);line-height:1.4}
+.budget-mode-dialog .budget-compact-table tr.selected td{background:color-mix(in srgb,var(--primary) 6%,var(--panel))}
+.budget-mode-dialog .budget-square-choice{appearance:none;-webkit-appearance:none;display:inline-grid;place-items:center;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;border:1px solid var(--muted);border-radius:3px;background:var(--panel);cursor:pointer}
+.budget-mode-dialog .budget-square-choice:checked{background:#15803d;border-color:#15803d}
+.budget-mode-dialog .budget-square-choice:checked::after{content:"";width:8px;height:4px;border-left:2px solid white;border-bottom:2px solid white;transform:rotate(-45deg) translateY(-1px)}
+.budget-mode-dialog .budget-square-choice:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.budget-mode-dialog [hidden]{display:none!important}
+
+.budget-feature-toggle{font-size:11px;white-space:nowrap;flex:none;padding:5px 8px!important;min-height:28px!important;border-radius:7px!important}.budget-feature-toggle[aria-pressed=true]{color:#15803d;border-color:#15803d}.budget-first-use{width:min(420px,calc(100vw - 28px));max-width:calc(100vw - 28px);padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text)}.budget-first-use h2{font-size:17px;margin:0 0 10px}.budget-first-use p{font-size:13px;line-height:1.6}.budget-first-use .budget-dialog-footer{display:flex;gap:8px;flex-wrap:wrap}

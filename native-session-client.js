@@ -431,12 +431,27 @@
     const live=await coalesce('status:'+row.workspace_id,()=>native(row.workspace_id,'session/status'));
     if(!live||typeof live!=='object'||Array.isArray(live))throw Error('Invalid native session status');
     if(epoch!==generation||owner()!==user||statusReads.get(id)!==sequence||(statusEvents.get(id)||0)!==seen||!valid())return;
-    const state=live[row.runtime_id]?.type&&live[row.runtime_id].type!=='idle'?'submitted':'idle';
+    const entry=live[row.runtime_id];
+    if(entry?.provider_error&&entry.type==='idle'){presentProviderFailure(id,entry.provider_error);return;}
+    const state=entry?.type&&entry.type!=='idle'?'submitted':statuses.get(id)==='failed'?'failed':'idle';
     statuses.set(id,state);
     if(current(id,user))activeSession.execution_status=state;
     window.dispatchEvent(new CustomEvent('workspace-native-execution-changed',{
       detail:{sessionId:id,state}
     }));
+  }
+  function presentProviderFailure(id,kind){
+    const readable=window.nativeDirectTest?.classifyError({kind})?.message||label("Provider request failed.","فشل الطلب لدى المزوّد.");
+    statuses.set(id,"failed");statusEvents.set(id,(statusEvents.get(id)||0)+1);
+    if(current(id,owner())){
+      const status=document.getElementById("submissionStatus");
+      const changed=status?.dataset.piProviderError!==kind;
+      if(status){status.dataset.piProviderError=kind;status.textContent=readable;}
+      const line=document.getElementById("runtimeStatus");if(line)line.textContent=readable;
+      activeSession.execution_status="failed";
+      if(changed)toast(readable);
+      window.dispatchEvent(new CustomEvent("workspace-native-execution-changed",{detail:{sessionId:id,state:"failed"}}));
+    }
   }
   function piReply(id,fragment,final=false){
     if(!current(id,owner())||typeof fragment!=="string")return;
@@ -446,7 +461,9 @@
       const node=document.createElement("article");node.className="agent-response pi-native-stream";node.dir="auto";
       const avatar=document.createElement("span");avatar.className="message-avatar";avatar.textContent="Pi";
       const content=document.createElement("div");content.className="message-content";content.style.whiteSpace="pre-wrap";
-      node.append(avatar,content);view={node,content,text:"",frame:0};piLive.set(id,view);
+      const actions=document.createElement("div");actions.className="feed-actions";
+      const copy=feedAction("copy","");copy.onclick=async()=>{const value=visiblePiStreamText(view.text);try{await navigator.clipboard.writeText(value);toast(label("Copied","تم النسخ"));}catch{const area=document.createElement("textarea");area.value=value;document.body.append(area);area.select();let ok=false;try{ok=document.execCommand("copy");}finally{area.remove();}toast(ok?label("Copied","تم النسخ"):label("Could not copy","تعذر النسخ"));}};
+      actions.append(copy);node.append(avatar,content,actions);view={node,content,text:"",frame:0};piLive.set(id,view);
     }
     view.text=final?fragment:view.text+fragment;
     if(!view.node.isConnected)feed.append(view.node);
@@ -516,7 +533,11 @@
       }
       if(e.type==="pi.message_update"){
         const part=p.assistantMessageEvent;
-        if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta)piReply(id,part.delta);
+        if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta){
+          const status=document.getElementById("submissionStatus");
+          if(status&&!status.dataset.piProviderError)status.textContent=label("Receiving model reply…","جارٍ استلام رد النموذج…");
+          piReply(id,part.delta);
+        }
         else if(part?.type==="text_end"&&typeof part.content==="string")piReply(id,part.content,true);
         return;
       }
@@ -543,23 +564,13 @@
             'Pi finished without an assistant text reply. Check Pi tool activity, the selected model, and provider credits. You can send a new message in this same conversation; nothing was resent automatically.',
             'أنهى Pi التشغيل دون رد نصي. راجع نشاط أدوات Pi والنموذج المختار ورصيد المزوّد. يمكنك إرسال رسالة جديدة في نفس المحادثة؛ لم تُعَد أي رسالة تلقائيًا.');
           const status=document.getElementById("submissionStatus");
-          if(status&&!status.dataset.piProviderError)status.textContent=message;
+          if(status&&!status.dataset.piProviderError){status.dataset.piProviderError="no_text";status.textContent=message;}
           const runtime=document.getElementById("runtimeStatus");
           if(runtime)runtime.textContent=message;
         }
         return;
       }
-      if(e.type==="pi.provider_error"){
-        const status=document.getElementById("submissionStatus");
-        if(status?.dataset.piProviderError===(p.kind||"provider_error"))return;
-        const failure=window.nativeDirectTest?.classifyError({kind:p.kind||"provider_error"});
-        const readable=failure?.message||label("Provider request failed.","فشل الطلب لدى المزوّد.");
-        if(status){status.dataset.piProviderError=p.kind||"provider_error";status.textContent=readable;}
-        const line=document.getElementById("runtimeStatus");if(line)line.textContent=readable;
-        statuses.set(id,"failed");statusEvents.set(id,(statusEvents.get(id)||0)+1);
-        if(activeSession?.id===id)activeSession.execution_status="failed";
-        toast(readable);return;
-      }
+      if(e.type==="pi.provider_error"){presentProviderFailure(id,p.kind||"provider_error");return;}
       if(/^pi\.tool_execution_(start|update|end)$/.test(e.type)){
         // Pi SDK is the authority. Do not infer tool usage from model prose.
         const tool=String(p.toolName||""),callId=String(p.toolCallId||"");
@@ -574,6 +585,10 @@
             stage:"tool_activity",files:file?[{path:file,operation}]:[]
           });
         }
+        const preview=p.result?.details;
+        if(finished&&!p.isError&&tool==="project_preview"&&preview?.operation==="start"&&
+           (["running","building","static_available"].includes(preview.state)||preview.reason==="external_preview_consent_required")&&activeSession?.id===id)
+          void window.openAgentProjectPreview?.(row.workspace_id,id,preview.reason==="external_preview_consent_required");
         if(finished&&tool==="todo")
           void window.refreshWorkspaceTodos?.(true);
         if(finished&&!p.isError&&["write","edit","bash","apply_patch"].includes(tool))
@@ -615,15 +630,16 @@
           if(submission&&!submission.dataset.piProviderError)submission.textContent=p.aborted?
             label("Request stopped.","تم إيقاف الطلب."):"";
         }
+        window.dispatchEvent(new CustomEvent("workspace-native-execution-changed",{detail:{sessionId:id,state:finalState}}));
         void history(id,true).then(async()=>{
           if(stream!==source||!current(id,user))return;
           await refreshMessages();
-          await window.refreshWorkspaceTodos?.(true);
+          clearPiReply(id);
+          void Promise.resolve().then(()=>window.refreshWorkspaceTodos?.(true)).catch(()=>{});
           // LIVE's project files may have been written while the browser's
           // SSE connection was briefly unavailable. Re-read the owned Pi
           // filesystem after completion, not just after tool events.
           if(location.hostname==='opencode-gateway.codes')filesChanged();
-          clearPiReply(id);
         }).catch(err=>{if(stream===source&&current(id,user))
           document.getElementById("runtimeStatus").textContent=err.message;});
         return;
@@ -692,7 +708,7 @@
       needsSnapshot=opened||!histories.has(id);
       opened=true;dirty={messages:true,status:true,controls:true,todos:true};schedule();
     };
-    source.onerror=()=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent='Reconnecting to native Pi';};
+    source.onerror=()=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent=label('Pi reply stream disconnected; reconnecting…','انقطع بث رد Pi؛ جارٍ إعادة الاتصال…');};
     const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);close();};
   }
   function stop(){stream?.close();stream=null;streamId='';}
@@ -823,6 +839,17 @@
     const user=owner(),sendEpoch=epoch,sendGeneration=sendGenerations.get(id)||0,seenStatus=statusEvents.get(id)||0;
     if(!budget)select(id,{providerID,modelID,agent,variant});
     if(streamId!==id)await start();
+    const liveSource=stream;
+    if(!liveSource||streamId!==id)throw Error(label('Pi event stream unavailable. Request not sent.','اتصال الرد المباشر غير متاح. لم يُرسل الطلب.'));
+    if(liveSource.readyState!==EventSource.OPEN){
+      await new Promise((resolve,reject)=>{
+        let timer;const cleanup=()=>{clearTimeout(timer);liveSource.removeEventListener('open',opened);};
+        const opened=()=>{cleanup();resolve();};
+        timer=setTimeout(()=>{cleanup();reject(Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.')));},12000);
+        liveSource.addEventListener('open',opened,{once:true});if(liveSource.readyState===EventSource.OPEN)opened();
+      });
+    }
+    if(!current(id,user)||epoch!==sendEpoch||stream!==liveSource||(sendGenerations.get(id)||0)!==sendGeneration)throw Error(label('Conversation changed. Request not sent.','تغيّرت المحادثة. لم يُرسل الطلب.'));
     const bytes=new Uint8Array(14);crypto.getRandomValues(bytes);const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const messageID='msg_'+((BigInt(Date.now())*4096n)&0xffffffffffffn).toString(16).padStart(12,'0')+Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');
     const parts=[{type:'text',text},...files.map(f=>({
@@ -1051,7 +1078,8 @@
       version:configuration.version,status:'ready',errors:{},
       agents:agents.filter(a=>a?.name&&!a.hidden&&['primary','all'].includes(a.mode)),
       default_agent:null,generation:'pi-native',revision:'pi-catalog',
-      policy_revision:'pi-native',budget_modes:providers.budget_modes||{analysis:false,execution:false},
+      policy_revision:'pi-native',free_default_provider:providers.free_default_provider||null,
+      budget_modes:providers.budget_modes||{analysis:false,execution:false},
       providers:first.map(p=>({
         ...p,connected:connected.has(p.id),allowed:p.allowed!==false,visible:true,
         default_model:providers.default?.[p.id],
