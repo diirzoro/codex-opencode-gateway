@@ -122,6 +122,33 @@ def create_workspace(data: CreateProject,user: User=Depends(require_user),db: Se
 def projects(user: User=Depends(require_user),db: Session=Depends(get_db)):
     return [manager.project_payload(p) for p in db.scalars(select(Project).where(Project.user_id==user.id,Project.archived_at.is_(None),manager.visible_project_predicate(user.id)).order_by(Project.created_at.desc()))]
 
+@router.get("/projects/archived")
+def archived_projects(user: User=Depends(require_user),db: Session=Depends(get_db)):
+    """List existing archived projects, including those without usable files."""
+    rows=list(db.scalars(select(Project).where(
+        Project.user_id==user.id,Project.archived_at.is_not(None),
+        manager.visible_project_predicate(user.id)).order_by(Project.archived_at.desc())))
+    ids=[p.id for p in rows]
+    grouped={}
+    if ids:
+        for w in db.scalars(select(Workspace).where(
+            Workspace.user_id==user.id,Workspace.project_id.in_(ids))):
+            grouped.setdefault(w.project_id,[]).append(manager.workspace_payload(w))
+    return [{**manager.project_payload(p),"archived_at":p.archived_at,
+             "workspaces":grouped.get(p.id,[])} for p in rows]
+
+@router.post("/projects/{project_id}/restore")
+def restore_project(project_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
+    row=db.scalar(select(Project).where(
+        Project.id==project_id,Project.user_id==user.id,
+        manager.visible_project_predicate(user.id)).with_for_update())
+    if row is None:raise HTTPException(404,"Project not found")
+    row.archived_at=None
+    db.commit()
+    from .management import _ai_pi_invalidate
+    _ai_pi_invalidate(user.id)
+    return manager.project_payload(row)
+
 @router.get("/projects/{project_id}")
 def project(project_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
     return manager.project_payload(manager.owned(db,Project,project_id,user.id))

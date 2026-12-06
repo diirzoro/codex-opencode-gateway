@@ -947,6 +947,88 @@
       q('adminServiceNotice').textContent=tr('Provider selection is not active until saved. Previously saved provider credentials are preserved.','لا يتفعّل اختيار المزوّد إلا بعد الحفظ. تُحفظ بيانات المزوّد السابق للعودة إليه.');
     };
   }
+  let archiveLoadRevision=0;
+  async function showArchivedProjects(){
+    const owner=currentUser?.id, revision=++archiveLoadRevision;
+    if(!owner)return;
+    const dialog=document.createElement('dialog');
+    dialog.className='workspace-project-chooser workspace-archives-dialog';
+    const heading=textElement('h2',tr('Archived projects','المشاريع المؤرشفة'));
+    const search=document.createElement('input');search.type='search';
+    search.placeholder=tr('Search projects…','البحث عن مشروع...');
+    search.setAttribute('aria-label',search.placeholder);
+    const status=textElement('p',tr('Loading…','جارٍ التحميل…'));status.setAttribute('role','status');
+    const list=document.createElement('div');list.style.overflowX='auto';
+    const close=btn('closeProjectArchives','Close','إغلاق',()=>dialog.close());
+    dialog.append(heading,search,status,list,close);document.body.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    const valid=()=>dialog.open&&currentUser?.id===owner&&revision===archiveLoadRevision;
+    let rows=[],busy=false;
+    function render(){
+      if(!valid())return;
+      const table=document.createElement('table');table.className='data-table';
+      const head=document.createElement('thead'),hr=document.createElement('tr');
+      for(const title of [tr('Project','المشروع'),tr('Archived at','تاريخ الأرشفة'),tr('Actions','التحكم')]){
+        hr.append(textElement('th',title));
+      }
+      head.append(hr);table.append(head);
+      const body=document.createElement('tbody');
+      for(const project of rows.filter(p=>p.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()))){
+        const row=document.createElement('tr'),name=document.createElement('td'),date=document.createElement('td'),actions=document.createElement('td');
+        name.append(textElement('strong',project.name),textElement('small',project.source_type==='github'?'GitHub':tr('Local / ZIP','محلي / ZIP')));
+        date.textContent=new Date(project.archived_at).toLocaleDateString(lang==='ar'?'ar':'en');
+        const workspace=project.workspaces.find(w=>w.files_available)||project.workspaces[0];
+        function action(suffix,icon,en,ar,fn){
+          const button=btn('archive-'+suffix+'-'+project.id,en,ar,async()=>{
+            if(busy||!valid())return;busy=true;
+            try{await fn();if(valid())await refresh();}
+            finally{busy=false;}
+          },'button ghost small');
+          button.textContent=icon;button.title=tr(en,ar);button.setAttribute('aria-label',button.title);
+          actions.append(button);return button;
+        }
+        action('rename','✎','Rename','تعديل الاسم',async()=>{
+          const value=await window.requestInput(tr('New project name','اسم المشروع الجديد'));
+          if(!valid()||!value?.trim())return;
+          await api('/api/projects/'+encodeURIComponent(project.id),{method:'PATCH',body:JSON.stringify({name:value.trim()})});
+        });
+        action('restore','↶','Restore','استرجاع المشروع',async()=>{
+          await api('/api/projects/'+encodeURIComponent(project.id)+'/restore',{method:'POST'});
+          if(valid())await loadHome();
+        });
+        const download=action('download','↓','Download ZIP','تنزيل ZIP',async()=>downloadProjectSource(workspace,project));
+        download.disabled=!workspace?.files_available;
+        const remove=action('delete','×','Delete permanently','حذف نهائي',async()=>{
+          const exact=await window.requestInput(tr('Type the exact project name: ','اكتب اسم المشروع حرفياً: ')+project.name);
+          if(!valid()||exact!==project.name)return;
+          if(!await window.confirmAction(tr('Permanently delete local files and conversation? GitHub repository stays intact.','حذف الملفات المحلية والمحادثة نهائياً؟ يبقى مستودع GitHub الأصلي.')))return;
+          if(!valid())return;
+          const result=await deleteOwnedProject(project,workspace);
+          if(result.deleted!==true)throw Error(tr('Deletion not confirmed','لم يؤكد الخادم الحذف'));
+          if(valid())await loadHome();
+        });remove.classList.add('danger');
+        row.append(name,date,actions);body.append(row);
+      }
+      table.append(body);list.replaceChildren(table);
+      if(!body.children.length)list.append(textElement('p',tr('No matching archived projects.','لا توجد مشاريع مؤرشفة مطابقة.')));
+    }
+    async function refresh(){
+      try{
+        const result=await api('/api/projects/archived');
+        if(!valid())return;
+        rows=result;status.textContent=String(rows.length)+' '+tr('archived projects','مشاريع مؤرشفة');render();
+      }catch(error){if(valid())status.textContent=error.message;}
+    }
+    search.oninput=render;
+    dialog.showModal();await refresh();
+  }
+  home.querySelector('.home-actions').append(btn('homeArchivedProjects','Archived projects','المشاريع المؤرشفة',showArchivedProjects));
+  window.addEventListener('authentication-cleared',()=>{
+    archiveLoadRevision++;
+    for(const dialog of document.querySelectorAll('dialog.workspace-archives-dialog')){
+      if(dialog.querySelector('#closeProjectArchives'))dialog.close();
+    }
+  });
   async function loadHome(){
     const data=await api('/api/dashboard');const projects=q('homeProjects');projects.replaceChildren();
     for(const project of data.projects){for(const workspace of project.workspaces){const row=textElement('div','','home-project-row');row.append(textElement('strong',project.name),textElement('small',(project.repository||tr('Local project','مشروع محلي'))+' · '+workspace.status));if(workspace.cache?.warning||workspace.cache?.expired)row.append(textElement('small',window.workspaceRetentionNotice(workspace.cache),'project-retention-warning'));row.append(btn('home-open-'+workspace.id,'Open workspace','فتح مساحة العمل',()=>openWorkspace(project,workspace)));projects.append(row);}}
