@@ -150,3 +150,37 @@ def detect(workspace):
         "message": "Dynamic project previews need a secure isolated runner; no project code was executed."
                    if kind != "html" else "Static HTML preview available.",
     }
+
+
+def compatibility(workspace):
+    """Advisory only: bounded source checks, never execute code or resolve URLs."""
+    import re
+    candidates = ("index.html", "frontend/index.html", "src/main.js", "src/main.jsx",
+                  "src/main.ts", "src/main.tsx", "src/App.jsx", "src/App.tsx",
+                  "src/App.js", "src/App.vue", "src/index.css", "src/api.js",
+                  "frontend/src/main.jsx", "frontend/src/main.tsx",
+                  "frontend/src/App.jsx", "frontend/src/App.tsx",
+                  "frontend/src/index.css", "frontend/src/api.js",
+                  "app.js", "script.js", "style.css", "styles.css", "server.js",
+                  "main.py", "backend/main.py", "backend/server.py")
+    checks = {
+        "remote_asset": r"""(?:<(?:script|img|iframe|link|source)\b[^>]*?\b(?:src|href)\s*=\s*['"](?:https?:)?//|url\(\s*['"]?(?:https?:)?//|@import\s*['"](?:https?:)?//)""",
+        "remote_api": r"""(?:\b(?:fetch|axios(?:\.(?:get|post|put|delete|patch))?|requests\.(?:get|post)|httpx\.(?:get|post)|WebSocket)\s*\(\s*['"](?:https?:|wss?:)?//|(?:API_URL|API_BASE_URL|baseURL|VITE_API_URL)\s*[:=]\s*['"]https?://)""",
+    }
+    findings = []
+    scanned = 0
+    for filename in candidates:
+        try:
+            source = workspaces.file_bytes(workspace, filename, 128000).decode("utf-8", errors="replace")
+        except HTTPException as error:
+            if error.status_code in {403, 404, 413}:
+                continue
+            raise
+        scanned += 1
+        for kind, pattern in checks.items():
+            if re.search(pattern, source, re.IGNORECASE):
+                findings.append({"kind": kind, "path": filename})
+    return {"policy": "local_only", "external_runtime_network": False,
+            "assessment": "partial" if findings else "no_known_external_reference",
+            "files_checked": scanned, "findings": findings,
+            "exhaustive": False}

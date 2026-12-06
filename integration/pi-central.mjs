@@ -911,6 +911,12 @@ class SdkAgent {
         "tool calls with the same arguments indefinitely. "+
         "Never simulate tool execution or claim files were created without "+
         "a successful tool result. Report relative paths within this project. "+
+        "Temporary Gateway preview policy: project runtime must be self-contained and offline. "+
+        "Never fetch external URLs, install dependencies from the internet, open tunnels, or bypass network isolation using project tools. "+
+        "Use preinstalled local packages and local images, fonts, scripts and styles. "+
+        "Do not generate new CDN dependencies or live external API/database calls for preview. "+
+        "For required production integrations, isolate them behind a separate production configuration and provide local mock data/services for preview; do not remove existing production integrations without consent. "+
+        "If a dependency is unavailable locally, report it and request administrator preparation; do not claim the preview works. "+
         "When the user requests a preview, use project_preview if available. "+
         "Start it once, then check status if it is building. Report the actual state and HTTP check. "+
         "Never present a frontend-only result as a working API or database. "+

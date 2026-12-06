@@ -2055,7 +2055,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     previewStatus.hidden=true;previewCanvas.prepend(card);previewBuildCard=card;
   }
   function hidePreviewBuilding(){previewBuildCard?.remove();previewBuildCard=null;previewStatus.hidden=false;}
-  function clearPreview(){hidePreviewBuilding();if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
+  function clearPreview(){previewCompatibilityResult.replaceChildren();hidePreviewBuilding();if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
   async function previewBrowserURL(id){
     const access=await api('/api/workspaces/'+id+'/preview/access',{method:'POST'});
     const url=new URL(access.url),gateway=new URL(location.href);
@@ -2070,6 +2070,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(stopControl)stopControl.disabled=true;
     previewStatus.textContent=tr('Detecting project…','جارٍ اكتشاف نوع المشروع…');
     try{
+      const compatibility=await api('/api/workspaces/'+id+'/preview/compatibility');
+      if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+      previewCompatibilityResult.replaceChildren();
+      const findings=compatibility.findings||[];
+      previewCompatibilityResult.textContent=findings.length?tr('Possible external runtime dependencies detected. These connections are blocked; use local assets or mock services.','تم رصد اعتمادات خارجية محتملة أثناء التشغيل. هذه الاتصالات محظورة؛ استخدم ملفات محلية أو خدمات تجريبية.')+' '+findings.map(item=>item.path).join(', '):tr('No external references detected in checked entry files. This is not a complete security scan.','لم تُرصد روابط تشغيل خارجية في ملفات الدخول المفحوصة. هذا ليس فحصاً أمنياً شاملاً.');
       const state=await api('/api/workspaces/'+id+'/preview/status');
       if(activeWorkspace?.id!==id||previewRevision!==revision)return;
       previewPath.hidden=state.mode!=='static';
@@ -2295,7 +2300,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const previewToolbar=textElement('div','','preview-toolbar');previewToolbar.style.cssText='min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap;overflow:hidden';previewToolbar.append(previewPath,previewActions);
   const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,capacityNotice,frame);
   previewPanel.style.minWidth='0';previewPanel.style.overflowX='hidden';
-  previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewIdentity,previewToolbar,previewCanvas);
+  const previewPolicy=textElement('section','','preview-compatibility-policy');
+  previewPolicy.style.cssText='padding:10px;border:1px solid var(--line);border-radius:8px;margin-block:8px;font-size:12px;line-height:1.6';
+  previewPolicy.append(textElement('strong',tr('Safe preview · Local dependencies only','معاينة آمنة · الاعتماد على الموارد المحلية فقط')),textElement('p',tr('External APIs, databases, CDN scripts, fonts and assets are blocked during preview. Use local supported packages or mock services. Production integrations may remain in your project but will not be connected here.','تُحظر اتصالات المعاينة بخدمات API وقواعد البيانات والمكتبات والخطوط والملفات الخارجية. استخدم المكتبات المحلية المدعومة أو الخدمات التجريبية. يمكن إبقاء تكاملات الإنتاج في مشروعك لكنها لن تتصل هنا.')));
+  const previewCompatibilityResult=textElement('p','');previewCompatibilityResult.setAttribute('role','status');previewPolicy.append(previewCompatibilityResult);
+  previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewIdentity,previewPolicy,previewToolbar,previewCanvas);
   setPreviewState('idle');
   const projectRoot=document.createElement('details');projectRoot.className='sidebar-project-root';projectRoot.open=true;
   const projectSummary=document.createElement('summary'),projectName=textElement('strong'),projectKind=textElement('small'),projectBranch=textElement('span','','sidebar-project-branch');

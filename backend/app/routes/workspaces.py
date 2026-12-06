@@ -394,6 +394,11 @@ def workspace_preview_capabilities(workspace_id: uuid.UUID,user: User=Depends(re
     return preview.detect(workspace)
 
 
+@router.get("/workspaces/{workspace_id}/preview/compatibility")
+def workspace_preview_compatibility(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
+    return preview.compatibility(manager.owned(db,Workspace,workspace_id,user.id))
+
+
 @router.get("/workspaces/{workspace_id}/preview/plan")
 def workspace_preview_plan(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):
     from ..services.preview_runner import plan
