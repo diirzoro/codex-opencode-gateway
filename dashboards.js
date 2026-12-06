@@ -983,14 +983,24 @@
         date.title=tr('File retention, not automatic project deletion','مدة حفظ الملفات وليست موعد حذف المشروع نهائياً');
         date.style.color=days===null?'':days<=1?'#dc2626':days<=3?'#b45309':'#16803d';
         const workspace=project.workspaces.find(w=>w.files_available)||project.workspaces[0];
+        const glyphs={
+          rename:'<path d="m16 3 5 5M4 20l4.5-1 12-12a2.1 2.1 0 0 0-3-3l-12 12L4 20Z"/>',
+          restore:'<path d="M3 10a9 9 0 1 1 2.6 8.4M3 4v6h6"/><path d="M12 7v5l3 2"/>',
+          download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+          delete:'<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>'
+        };
+        const controls=document.createElement('div');controls.className='archive-project-actions';actions.append(controls);
         function action(suffix,icon,en,ar,fn){
           const button=btn('archive-'+suffix+'-'+project.id,en,ar,async()=>{
             if(busy||!valid())return;busy=true;
             try{await fn();if(valid())await refresh();}
             finally{busy=false;}
           },'button ghost small');
-          button.textContent=icon;button.title=tr(en,ar);button.setAttribute('aria-label',button.title);
-          actions.append(button);return button;
+          button.removeAttribute('data-i18n');button.removeAttribute('data-en');button.removeAttribute('data-ar');
+          button.className='archive-project-icon archive-project-icon-'+suffix;
+          button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyphs[suffix]+'</svg>';
+          button.title=tr(en,ar);button.setAttribute('aria-label',button.title);
+          controls.append(button);return button;
         }
         action('rename','✎','Rename','تعديل الاسم',async()=>{
           const value=await window.requestInput(tr('New project name','اسم المشروع الجديد'));

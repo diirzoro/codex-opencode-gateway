@@ -2106,3 +2106,10 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .client-owned-project-archives th,.client-owned-project-archives td,.workspace-archives-dialog th,.workspace-archives-dialog td{padding:9px;border-bottom:1px solid var(--line);text-align:start}
 .client-owned-project-archives td small,.workspace-archives-dialog td small{display:block;color:var(--muted)}
 .client-owned-project-archives td button,.workspace-archives-dialog td button{min-width:32px;margin:2px;font-size:16px}
+
+/* Compact, consistent archive controls; independent of language text. */
+.archive-project-actions{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;justify-content:flex-start}
+.client-owned-project-archives .archive-project-icon,.workspace-archives-dialog .archive-project-icon{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-width:34px;flex:0 0 34px;padding:0;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;transition:background .15s,border-color .15s;box-sizing:border-box}
+.archive-project-icon svg{width:18px;height:18px;pointer-events:none}
+.archive-project-icon-rename{color:#548ad7}.archive-project-icon-restore{color:#249b68}.archive-project-icon-download{color:#548ad7}.archive-project-icon-delete{color:#e05252}
+.archive-project-icon:hover:not(:disabled){background:var(--panel2);border-color:currentColor}.archive-project-icon:focus-visible{outline:2px solid currentColor;outline-offset:2px}.archive-project-icon:disabled{opacity:.4;cursor:not-allowed}
