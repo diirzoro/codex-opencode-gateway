@@ -322,7 +322,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 raise HTTPException(502, "Invalid HTML encoding") from exc
             # A nested document must retain its own URL as the resolution base;
             # always using the project root breaks relative links/assets in it.
-            base = '<base href="' + escape(prefix + path.lstrip("/"), quote=True) + '">'
+            document_path = '' if result.get('entry_document') else path.lstrip('/')
+            base = '<base href="' + escape(prefix + document_path, quote=True) + '">'
             # Rewrite customer root-relative references before adding our base.
             # Otherwise the injected href is prefixed again and relative assets
             # and nested-page links resolve to a duplicated Gateway API path.
@@ -336,8 +337,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
             bootstrap = ''
             if result.get('sandbox') is True and relay_prefix and relay_prefix.startswith('/preview/'):
-                from .preview_static_artifact import sandbox_browser_bootstrap
-                bootstrap = sandbox_browser_bootstrap()
+                from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
+                bootstrap = sandbox_compatibility_bootstrap()+sandbox_browser_bootstrap()
             page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')

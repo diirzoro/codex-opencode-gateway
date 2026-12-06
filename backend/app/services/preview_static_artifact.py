@@ -60,6 +60,8 @@ def fetch(root,path):
         try:body=_read(root,parts)
         except (FileNotFoundError,NotADirectoryError,IsADirectoryError):
             if extension:raise
+            if relative.startswith('api/') or relative=='api':
+                return {'status':503,'type':'application/json','body':base64.b64encode(b'{"detail":"No isolated API available"}').decode(),'mode':'prebuilt_static'}
             parts=['index.html'];body=_read(root,parts)
         kind=mimetypes.guess_type(parts[-1])[0] or 'application/octet-stream'
     except OverflowError:
@@ -69,7 +71,7 @@ def fetch(root,path):
     except OSError:
         status=404;body=b'Not found'
     return {'status':status,'type':kind,'body':base64.b64encode(body).decode(),
-            'mode':'prebuilt_static'}
+            'mode':'prebuilt_static','entry_document':parts==['index.html'] if status==200 else False}
 
 def rewrite_references(body,media_type,prefix,*,sandbox=False):
     """Rebase built root asset URLs under the existing short-lived ticket path."""
@@ -100,3 +102,11 @@ SANDBOX_BROWSER_MOCK = "(()=>{\"use strict\";\nconst base=new URL(document.baseU
 
 def sandbox_browser_bootstrap():
     return '<script>'+SANDBOX_BROWSER_MOCK+'</script>'
+
+
+SANDBOX_COMPATIBILITY = "(()=>{\"use strict\";\nfunction memoryStorage(){const data=new Map();return {get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(String(k))??null,setItem:(k,v)=>{k=String(k);v=String(v);if(k.length>1024||v.length>65536||(!data.has(k)&&data.size>=128))throw new DOMException(\"Preview storage limit\",\"QuotaExceededError\");data.set(k,v)},removeItem:k=>data.delete(String(k)),clear:()=>data.clear()};}\nfor(const name of [\"localStorage\",\"sessionStorage\"]){try{window[name].getItem(\"__preview_probe__\")}catch{try{Object.defineProperty(window,name,{configurable:true,value:memoryStorage()})}catch{}}}\ntry{if(\"serviceWorker\" in navigator){const sw=navigator.serviceWorker; if(sw)Object.defineProperty(sw,\"register\",{configurable:true,value:()=>Promise.reject(new DOMException(\"Service workers disabled in isolated preview\",\"NotSupportedError\"))});}}catch{}\nlet issue=false;\nfunction diagnostic(message){if(issue)return;issue=true;const show=()=>{const root=document.getElementById(\"root\")||document.getElementById(\"app\");if(root&&root.childElementCount>0)return;const panel=document.createElement(\"div\");panel.setAttribute(\"role\",\"alert\");panel.style.cssText=\"position:fixed;inset:12px auto auto 12px;max-width:calc(100% - 24px);z-index:2147483647;background:#20242c;color:white;padding:14px;border:1px solid #717985;border-radius:8px;font:14px system-ui\";panel.textContent=message;document.body.append(panel);};if(document.body)show();else document.addEventListener(\"DOMContentLoaded\",show,{once:true});}\nwindow.addEventListener(\"error\",e=>{if(e.target instanceof HTMLScriptElement||e instanceof ErrorEvent)diagnostic(\"Preview: application script failed to load or execute. Check the application console.\");},true);\nwindow.addEventListener(\"unhandledrejection\",()=>diagnostic(\"Preview: application initialization failed. Check the application console.\"));\nsetTimeout(()=>{const root=document.getElementById(\"root\")||document.getElementById(\"app\");if(root&&!root.childElementCount&&!root.textContent.trim())diagnostic(\"Preview: application has not rendered. Check API and JavaScript initialization.\");},15000);\n})();"
+
+def sandbox_compatibility_bootstrap():
+    return '<script>'+SANDBOX_COMPATIBILITY+'</script><script>'+SANDBOX_XHR+'</script>'
+
+SANDBOX_XHR = "(()=>{const base=new URL(document.baseURI),prefix=base.pathname.match(/^\\/preview\\/[A-Za-z0-9_=-]+\\//)?.[0];if(!prefix)return;const open=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url,...args){const target=new URL(String(url),base);if(target.origin===base.origin&&(target.pathname===\"/api\"||target.pathname.startsWith(\"/api/\")))url=base.origin+prefix+target.pathname.slice(1)+target.search;return open.call(this,method,url,...args)};})();"

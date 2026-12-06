@@ -207,3 +207,17 @@ def test_sandbox_mock_bootstrap_is_fixed_and_network_free():
     assert 'api.openai.com' in script and 'api.deepseek.com' in script
     assert 'preview_integration_unavailable' in script
     assert 'credentials:"omit"' in script
+
+
+def test_static_api_is_not_spa_fallback(built):
+    result=static.fetch(str(built),'/api/auth/me')
+    assert result['status']==503 and result['type']=='application/json'
+    assert static.fetch(str(built),'/settings')['entry_document'] is True
+    assert static.fetch(str(built),'/assets/app.js')['entry_document'] is False
+
+
+def test_compatibility_bootstrap_is_local_and_bounded():
+    script=static.sandbox_compatibility_bootstrap()
+    assert 'localStorage' in script and 'sessionStorage' in script
+    assert 'QuotaExceededError' in script and 'XMLHttpRequest.prototype.open' in script
+    assert 'serviceWorker' in script and 'Preview: application' in script

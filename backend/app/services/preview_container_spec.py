@@ -46,8 +46,8 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if spec.build_only else ()),
         "--mount", f"type=bind,src={spec.project_mount},dst=/workspace,readonly",
         *(("--mount",f"type=bind,src={spec.project_mount[:-4]}/packages,dst=/preview-packages,readonly") if spec.build_only else ()),
-        "--workdir", "/workspace", "--env", "PORT=8080",
+        "--workdir", "/workspace/backend" if spec.sandbox else "/workspace", "--env", "PORT=8080",
         "--env", "HOST=0.0.0.0",
-        *(( "--env", "PREVIEW_SANDBOX=1", "--env", "DB_NAME=preview_demo", "--env", "MONGO_URL=mongodb://127.0.0.1:27017", "--env", "DATABASE_URL=sqlite:////tmp/preview.db", "--env", "PYTHONDONTWRITEBYTECODE=1") if spec.sandbox else ()),
+        *(( "--env", "PREVIEW_SANDBOX=1", "--env", "SANDBOX_MODE=1", "--env", "ORION_OWNER_EMAIL=preview-owner@example.invalid", "--env", "CORS_ORIGINS=null", "--env", "DB_NAME=preview_demo", "--env", "MONGO_URL=mongodb://127.0.0.1:27017", "--env", "DATABASE_URL=sqlite:////tmp/preview.db", "--env", "PYTHONDONTWRITEBYTECODE=1") if spec.sandbox else ()),
         spec.image, *spec.argv,
     )
