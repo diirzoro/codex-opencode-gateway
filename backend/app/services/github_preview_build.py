@@ -149,19 +149,52 @@ def download_artifact(connection, *, repository, artifact_id, token=None):
     return artifact_snapshot(data)
 
 
-def verify_template_repository(db, repository):
+def preview_app_token(repository, app, *, write):
+    from datetime import datetime, timezone, timedelta
+    import jwt
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+    try:
+        key = load_pem_private_key(app["private_key"].encode(), password=None)
+        if not isinstance(key, RSAPrivateKey) or key.key_size < 2048:
+            raise ValueError()
+        now = datetime.now(timezone.utc)
+        signed = jwt.encode({"iat": int((now-timedelta(seconds=60)).timestamp()),
+                             "exp": int((now+timedelta(minutes=9)).timestamp()),
+                             "iss": str(app["app_id"])}, key, algorithm="RS256")
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(422, "Invalid preview App RSA private key") from None
+    installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=signed)
+    if int(installation["id"]) != app["installation_id"]:
+        raise HTTPException(403, "Preview App installation does not match repository")
+    permissions = {"actions": "write" if write else "read", "contents": "read"}
+    result = github._api("POST", f"/app/installations/{app['installation_id']}/access_tokens",
+                         jwt_token=signed, json={"repositories": [repository.split("/", 1)[1]],
+                                                 "permissions": permissions})
+    if any(result.get("permissions", {}).get(k) != v for k, v in permissions.items()):
+        raise HTTPException(403, "Preview App permissions are insufficient")
+    return result["token"]
+
+
+def verify_template_repository(db, repository, preview_app=None):
     """Read the approved template using repository-scoped App credentials."""
     from ..config import settings
     from . import github_app_config
 
-    config = github_app_config.effective(settings, db)
-    jwt_token = github._jwt(config)
-    installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
-    token = github._api("POST", f"/app/installations/{int(installation['id'])}/access_tokens",
-                        jwt_token=jwt_token, json={
-                            "repositories": [repository.split("/", 1)[1]],
-                            "permissions": {"contents": "read"},
-                        })["token"]
+    if preview_app:
+        token = preview_app_token(repository, preview_app, write=True)
+        workflow = github._api("GET", f"/repos/{repository}/actions/workflows/{ZIP_WORKFLOW}", token=token)
+        if workflow.get("state") != "active":
+            raise HTTPException(422, "ZIP preview workflow must be active")
+    else:
+        config = github_app_config.effective(settings, db)
+        jwt_token = github._jwt(config)
+        installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
+        token = github._api("POST", f"/app/installations/{int(installation['id'])}/access_tokens",
+                            jwt_token=jwt_token, json={
+                                "repositories": [repository.split("/", 1)[1]],
+                                "permissions": {"contents": "read"},
+                            })["token"]
     info = github._api("GET", f"/repos/{repository}", token=token)
     if not info.get("private"):
         raise HTTPException(422, "The preview template repository must be private")
@@ -197,6 +230,9 @@ def zip_runner_credentials(db, *, write=False):
     if not approved:
         raise HTTPException(503, "The preview build repository has not been configured")
     repository = approved["full_name"]
+    preview_app = (github_app_config.read(db) or {}).get("preview_app")
+    if preview_app:
+        return repository, preview_app_token(repository, preview_app, write=write)
     config = github_app_config.effective(settings, db)
     jwt_token = github._jwt(config)
     installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)

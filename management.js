@@ -120,25 +120,29 @@
   }
   async function previewRepositorySettings(body){
     const box=section(body,tr('Preview workflow repository','مستودع إجراءات المعاينة'));
-    const name=node('input');
+    const name=input(box,tr('Private repository','المستودع الخاص'),'repository');
     name.placeholder='owner/repository';
-    const label=node('label',tr('Private repository','المستودع الخاص'));
-    label.append(name);
+    const app=input(box,'App ID','app_id','number');
+    const installation=input(box,'Installation ID','installation_id','number');
+    const key=input(box,tr('Private key (.pem) — leave empty to keep saved key','المفتاح الخاص (.pem) — اتركه فارغًا للاحتفاظ بالمفتاح المحفوظ'),'private_key','file');
+    key.accept='.pem';
     const status=node('p');
-    const render=(repository)=>{name.value=repository?.full_name||'';status.textContent=repository
-      ?tr('Template verified during last save','تم التحقق من القالب عند آخر حفظ')
-      :tr('Repository not linked','المستودع غير مربوط');};
-    const save=button(tr('Verify and link','تحقق واربط'),async()=>{
+    const render=(data)=>{name.value=data.repository?.full_name||'';app.value=data.app_id||'';installation.value=data.installation_id||'';key.value='';
+      status.textContent=data.repository?(data.key_configured?tr('Independent App and workflow verified','تم التحقق من التطبيق المستقل وإجراء البناء'):tr('Template linked; independent App not configured','القالب مربوط؛ التطبيق المستقل غير مهيأ')):tr('Repository not linked','المستودع غير مربوط');};
+    const save=button(tr('Verify and update','تحقق وحدّث الربط'),async()=>{
       if(!name.value.trim())return;
-      const result=await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:name.value.trim()})});
-      render(result.repository);
+      const file=key.files[0];
+      if(file&&file.size>32768)throw new Error(tr('Key file too large','ملف المفتاح كبير جدًا'));
+      const payload={repository:name.value.trim(),app_id:app.value?Number(app.value):null,installation_id:installation.value?Number(installation.value):null,private_key:file?await file.text():null};
+      try{render(await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify(payload)}));}
+      finally{key.value='';payload.private_key=null;}
     });
     const unlink=button(tr('Unlink','إلغاء ربط المستودع'),async()=>{
-      const result=await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:null})});
-      render(result.repository);
+      if(!await window.confirmAction(tr('Unlink preview repository and remove its saved App key?','إلغاء ربط مستودع المعاينة وحذف مفتاح تطبيقه المحفوظ؟')))return;
+      render(await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:null})}));
     });
-    box.append(label,save,unlink,status);
-    try{render((await api('/api/admin/github-preview-repository')).repository);}
+    box.append(save,unlink,status);
+    try{render(await api('/api/admin/github-preview-repository'));}
     catch(error){status.textContent=error.message;}
   }
 

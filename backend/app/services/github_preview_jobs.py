@@ -37,6 +37,11 @@ def pending():
             "browser_access_required": bool(os.environ.get("PREVIEW_PUBLIC_ORIGIN"))}
 
 
+def external_fallback(error):
+    return error.status_code == 402 or (error.status_code == 422 and
+        isinstance(error.detail, dict) and error.detail.get('code') == 'preview_packages_not_cached')
+
+
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
     if prebuilt:
         return preview_runner.start(workspace, fresh=fresh, limits=limits, prebuilt=True)
@@ -53,7 +58,7 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         try:
             return preview_runner.start(workspace, fresh=fresh, limits=limits)
         except HTTPException as error:
-            if error.status_code != 402:
+            if not external_fallback(error):
                 raise
         info = preview_runner.launch_options(workspace)
         if not info.get("build_static") or info["framework"] not in {"vite", "react"}:

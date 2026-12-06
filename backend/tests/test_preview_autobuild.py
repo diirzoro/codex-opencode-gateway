@@ -443,3 +443,23 @@ def test_customer_preview_reuses_only_verified_local_archives(tmp_path, monkeypa
     path.write_bytes(b'corrupted')
     with pytest.raises(cache.PreviewPackagesNotCached):
         cache.prepare(snapshot, cache_root=tmp_path)
+
+
+@pytest.mark.parametrize("status,detail,expected", [
+    (402, "package limit", True),
+    (422, {"code": "preview_packages_not_cached"}, True),
+    (422, {"code": "invalid_source"}, False),
+    (422, "invalid source", False),
+    (403, "forbidden", False),
+    (503, "worker unavailable", False),
+])
+def test_external_fallback_is_narrow(status, detail, expected):
+    from fastapi import HTTPException
+    from app.services.github_preview_jobs import external_fallback
+    assert external_fallback(HTTPException(status, detail)) is expected
+
+
+def test_preview_settings_hide_private_key():
+    from app.routes.admin import public_preview_settings
+    data = public_preview_settings({"preview_app": {"app_id": 123, "installation_id": 456, "private_key": "secret"}})
+    assert data == {"repository": None, "app_id": 123, "installation_id": 456, "key_configured": True}

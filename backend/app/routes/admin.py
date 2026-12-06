@@ -1660,18 +1660,38 @@ class PreviewRepositoryIn(BaseModel):
     repository: str | None = Field(default=None, max_length=141,
                                    pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
 
+    app_id: int | None = Field(default=None, gt=0)
+    installation_id: int | None = Field(default=None, gt=0)
+    private_key: str | None = Field(default=None, max_length=32768)
+
+
+def public_preview_settings(values):
+    app = values.get("preview_app") or {}
+    return {"repository": values.get("preview_repository"),
+            "app_id": app.get("app_id"), "installation_id": app.get("installation_id"),
+            "key_configured": bool(app.get("private_key"))}
+
 
 @router.get("/github-preview-repository")
 def github_preview_repository(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import github_app_config
-    return {"repository": (github_app_config.read(db) or {}).get("preview_repository")}
+    return public_preview_settings(github_app_config.read(db) or {})
 
 
 @router.put("/github-preview-repository")
 def set_github_preview_repository(data: PreviewRepositoryIn, actor: User = Depends(require_admin),
                                   db: Session = Depends(get_db)):
     from ..services import github_app_config, github_preview_build
-    verified = (github_preview_build.verify_template_repository(db, data.repository)
+    prior = (github_app_config.read(db) or {}).get("preview_app") or {}
+    app = None
+    if data.repository and (data.app_id or data.installation_id or data.private_key or prior):
+        app_id = data.app_id or prior.get("app_id")
+        installation_id = data.installation_id or prior.get("installation_id")
+        key = data.private_key or (prior.get("private_key") if app_id == prior.get("app_id") else None)
+        if not app_id or not installation_id or not key:
+            raise HTTPException(422, "Preview App ID, installation ID and private key are required")
+        app = {"app_id": app_id, "installation_id": installation_id, "private_key": key}
+    verified = (github_preview_build.verify_template_repository(db, data.repository, app)
                 if data.repository else None)
-    github_app_config.save_preview_repository(db, actor.id, settings, verified)
-    return {"repository": verified}
+    github_app_config.save_preview_repository(db, actor.id, settings, verified, app)
+    return public_preview_settings(github_app_config.read(db) or {})

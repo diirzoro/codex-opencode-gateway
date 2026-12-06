@@ -57,22 +57,29 @@ def save(db,actor_id,base,data):
         raise HTTPException(422,'A valid unencrypted RSA private key of at least 2048 bits is required') from None
     if not identity_changed and 'preview_repository' in prior:
         values['preview_repository'] = prior['preview_repository']
+    if 'preview_app' in prior:
+        values['preview_app'] = prior['preview_app']
+        if 'preview_repository' in prior:
+            values['preview_repository'] = prior['preview_repository']
     token=credentials.encrypt(json.dumps(values))
     db.execute(text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP'),{'data':token,'actor':actor_id.hex if db.bind.dialect.name=='sqlite' else actor_id})
     db.commit()
 
 
-def save_preview_repository(db, actor_id, base, repository):
+def save_preview_repository(db, actor_id, base, repository, preview_app=None):
     if not schema_ready(db) or not credentials.available():
         raise HTTPException(503, "Encrypted GitHub settings are unavailable")
-    db.execute(text('SELECT id FROM github_app_settings WHERE id=1 FOR UPDATE'))
+    if db.bind.dialect.name == 'postgresql':
+        db.execute(text('SELECT id FROM github_app_settings WHERE id=1 FOR UPDATE'))
     previous = read(db)
     values = previous if previous is not None else {key: getattr(base, key) for key in FIELDS}
     values["preview_repository"] = repository
+    if preview_app is not None or repository is None:
+        values["preview_app"] = preview_app
     db.execute(
         text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) '
              'ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,'
              'updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP'),
-        {"data": credentials.encrypt(json.dumps(values)), "actor": actor_id},
+        {"data": credentials.encrypt(json.dumps(values)), "actor": actor_id.hex if db.bind.dialect.name == "sqlite" else actor_id},
     )
     db.commit()
