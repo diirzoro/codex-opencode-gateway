@@ -120,29 +120,54 @@
   }
   async function previewRepositorySettings(body){
     const box=section(body,tr('Preview workflow repository','مستودع إجراءات المعاينة'));
-    const name=input(box,tr('Private repository','المستودع الخاص'),'repository');
+    const summary=node('div'),editor=node('div','','manage-form'),status=node('p');
+    status.setAttribute('role','status');
+    const name=input(editor,tr('Private repository','المستودع الخاص'),'repository');
     name.placeholder='owner/repository';
-    const app=input(box,'App ID','app_id','number');
-    const installation=input(box,'Installation ID','installation_id','number');
-    const key=input(box,tr('Private key (.pem) — leave empty to keep saved key','المفتاح الخاص (.pem) — اتركه فارغًا للاحتفاظ بالمفتاح المحفوظ'),'private_key','file');
+    const app=input(editor,'App ID','app_id','number');
+    const installation=input(editor,'Installation ID','installation_id','number');
+    const key=input(editor,tr('Private key (.pem) — leave empty to keep saved key','المفتاح الخاص (.pem) — اتركه فارغًا للاحتفاظ بالمفتاح المحفوظ'),'private_key','file');
     key.accept='.pem';
-    const status=node('p');
-    const render=(data)=>{name.value=data.repository?.full_name||'';app.value=data.app_id||'';installation.value=data.installation_id||'';key.value='';
-      status.textContent=data.repository?(data.key_configured?tr('Independent App and workflow verified','تم التحقق من التطبيق المستقل وإجراء البناء'):tr('Template linked; independent App not configured','القالب مربوط؛ التطبيق المستقل غير مهيأ')):tr('Repository not linked','المستودع غير مربوط');};
-    const save=button(tr('Verify and update','تحقق وحدّث الربط'),async()=>{
-      if(!name.value.trim())return;
+    const endpoint='/api/admin/github-preview-repository';
+    let saved=null,busy=false;
+    const fill=()=>{name.value=saved?.repository?.full_name||'';app.value=saved?.app_id||'';installation.value=saved?.installation_id||'';key.value='';};
+    const edit=()=>{fill();editor.hidden=false;name.focus();};
+    const exclusive=async(run)=>{if(busy)return;busy=true;try{await run();}finally{busy=false;}};
+    const render=(data)=>{
+      saved=data;fill();editor.hidden=true;summary.replaceChildren();
+      const table=node('table','','manage-grid'),wrap=node('div','','manage-grid-wrap'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
+      for(const label of [tr('Repository','المستودع'), 'App ID','Installation ID',tr('Private key','المفتاح الخاص'),tr('Status','الحالة'),tr('Actions','الإجراءات')])hr.append(node('th',label));
+      head.append(hr);table.append(head,tbody);wrap.append(table);summary.append(wrap);
+      if(data.repository){
+        const r=node('tr'),actions=node('td'),controls=node('div','','manage-actions');
+        for(const value of [data.repository.full_name,String(data.app_id||'—'),String(data.installation_id||'—'),data.key_configured?tr('Saved securely','محفوظ بشكل آمن'):tr('Not configured','غير مهيأ'),data.key_configured?tr('Verified at last save','تم التحقق عند آخر حفظ'):tr('Template linked','القالب مربوط')])r.append(node('td',value));
+        controls.append(button(tr('Edit','تعديل'),()=>{if(!busy)edit();}),button(tr('Update / verify','تحديث / تحقق'),()=>exclusive(async()=>{
+          const result=await api(endpoint,{method:'PUT',body:JSON.stringify({repository:saved.repository.full_name,app_id:saved.app_id,installation_id:saved.installation_id})});
+          render(result);status.textContent=tr('Settings verified and saved','تم التحقق وحفظ المعلومات');
+        })),button(tr('Unlink','إلغاء الربط'),()=>exclusive(async()=>{
+          if(!await window.confirmAction(tr('Unlink preview repository and remove its saved App key?','إلغاء ربط مستودع المعاينة وحذف مفتاح تطبيقه المحفوظ؟')))return;
+          render(await api(endpoint,{method:'PUT',body:JSON.stringify({repository:null})}));
+          status.textContent=tr('Repository unlinked','تم إلغاء الربط');
+        })));
+        actions.append(controls);r.append(actions);tbody.append(r);
+      }else{
+        const r=node('tr'),cell=node('td',tr('No repository linked','لا يوجد مستودع مرتبط'));cell.colSpan=6;r.append(cell);tbody.append(r);
+        summary.append(button(tr('Add repository','إضافة مستودع'),()=>{if(!busy)edit();}));
+      }
+    };
+    const save=button(tr('Save information','حفظ المعلومات'),()=>exclusive(async()=>{
+      if(!name.value.trim())throw new Error(tr('Enter the private repository','أدخل المستودع الخاص'));
       const file=key.files[0];
       if(file&&file.size>32768)throw new Error(tr('Key file too large','ملف المفتاح كبير جدًا'));
       const payload={repository:name.value.trim(),app_id:app.value?Number(app.value):null,installation_id:installation.value?Number(installation.value):null,private_key:file?await file.text():null};
-      try{render(await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify(payload)}));}
+      try{render(await api(endpoint,{method:'PUT',body:JSON.stringify(payload)}));status.textContent=tr('Settings verified and saved','تم التحقق وحفظ المعلومات بنجاح');}
       finally{key.value='';payload.private_key=null;}
-    });
-    const unlink=button(tr('Unlink','إلغاء ربط المستودع'),async()=>{
-      if(!await window.confirmAction(tr('Unlink preview repository and remove its saved App key?','إلغاء ربط مستودع المعاينة وحذف مفتاح تطبيقه المحفوظ؟')))return;
-      render(await api('/api/admin/github-preview-repository',{method:'PUT',body:JSON.stringify({repository:null})}));
-    });
-    box.append(save,unlink,status);
-    try{render(await api('/api/admin/github-preview-repository'));}
+    }));
+    save.className='button';
+    editor.append(save,button(tr('Cancel','إلغاء التعديل'),()=>{if(!busy){fill();editor.hidden=true;}}));
+    editor.hidden=true;
+    box.append(summary,editor,status);
+    try{render(await api(endpoint));}
     catch(error){status.textContent=error.message;}
   }
 
