@@ -2019,3 +2019,22 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 }
 .budget-continue-reminder:empty { margin: 0; }
 :root.dark .budget-continue-reminder { color: #ffaaa6; }
+
+/* Compact preview repository register; uses the existing dialog and grid system. */
+:root .preview-settings-card{background:var(--panel);box-shadow:none;padding:20px;border-radius:16px}
+.preview-settings-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+:root .preview-settings-head h2{margin:0!important;font-size:17px;font-weight:700}
+.preview-settings-head .button{width:auto;min-height:40px;white-space:nowrap;border-radius:9px}
+.preview-settings-card .manage-grid-wrap{border:0;border-radius:0}
+.preview-settings-card .manage-grid{min-width:360px}
+.preview-settings-card .manage-grid thead th{background:transparent;font-weight:500}
+.preview-settings-card .manage-grid td,.preview-settings-card .manage-grid th{padding:10px 12px!important}
+.preview-settings-card .manage-grid td{color:var(--text)}
+.preview-settings-card .manage-actions{gap:4px;justify-content:flex-start}
+.preview-settings-action{color:var(--text);width:30px;height:30px}
+.preview-settings-action.is-danger{color:var(--danger,#dc2626)}
+.preview-settings-action svg{width:16px;height:16px}
+.preview-connected{color:#15803d}.dark .preview-connected{color:#4ade80}.preview-pending{color:#b45309}
+.preview-settings-notice:empty{display:none}
+.preview-settings-details>div{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+@media(max-width:600px){:root .preview-settings-card{padding:14px}.preview-settings-head{gap:8px}.preview-settings-head h2{font-size:15px!important}}
