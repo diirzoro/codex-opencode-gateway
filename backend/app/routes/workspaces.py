@@ -126,8 +126,7 @@ def projects(user: User=Depends(require_user),db: Session=Depends(get_db)):
 def archived_projects(user: User=Depends(require_user),db: Session=Depends(get_db)):
     """List existing archived projects, including those without usable files."""
     rows=list(db.scalars(select(Project).where(
-        Project.user_id==user.id,Project.archived_at.is_not(None),
-        manager.visible_project_predicate(user.id)).order_by(Project.archived_at.desc())))
+        Project.user_id==user.id,Project.archived_at.is_not(None)).order_by(Project.archived_at.desc())))
     ids=[p.id for p in rows]
     grouped={}
     if ids:

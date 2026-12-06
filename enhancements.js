@@ -1268,8 +1268,16 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var summaryEl = document.getElementById('clientSummary'); if (summaryEl && summaryEl.parentNode) summaryEl.parentNode.insertBefore(qa, summaryEl);
     }
     renderClientProjectsUI(data); renderProjectArchivedConversations(data); renderClientSessionsUI(data);
+    const panel=document.querySelector('[data-client-panel="projects"]');
+    if(panel&&window.renderOwnedArchivedProjects){
+      let archive=document.getElementById('clientOwnedArchivedProjects');
+      if(!archive){archive=textElement('section','','client-owned-project-archives');archive.id='clientOwnedArchivedProjects';panel.insertBefore(archive,document.getElementById('clientPiArchivedConversations'));}
+      await window.renderOwnedArchivedProjects(archive);
+    }
   };
 
+  window.refreshClientProjectArchiveView=async()=>{const data=await api('/api/dashboard');renderClientProjectsUI(data);renderProjectArchivedConversations(data);};
+  window.addEventListener('authentication-cleared',()=>document.getElementById('clientOwnedArchivedProjects')?.replaceChildren());
   function renderClientProjectsUI(data) {
     var box = document.getElementById('clientRecentProjects'); var full = document.getElementById('clientProjectsList');
     if (box) box.replaceChildren(); if (full) full.replaceChildren();

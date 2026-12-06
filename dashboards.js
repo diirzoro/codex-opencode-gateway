@@ -948,11 +948,12 @@
     };
   }
   let archiveLoadRevision=0;
-  async function showArchivedProjects(){
+  async function showArchivedProjects(host=null){
     const owner=currentUser?.id, revision=++archiveLoadRevision;
     if(!owner)return;
-    const dialog=document.createElement('dialog');
-    dialog.className='workspace-project-chooser workspace-archives-dialog';
+    const dialog=host||document.createElement('dialog');
+    if(!host)dialog.className='workspace-project-chooser workspace-archives-dialog';
+    else dialog.replaceChildren();
     const heading=textElement('h2',tr('Archived projects','المشاريع المؤرشفة'));
     const search=document.createElement('input');search.type='search';
     search.placeholder=tr('Search projects…','البحث عن مشروع...');
@@ -960,15 +961,15 @@
     const status=textElement('p',tr('Loading…','جارٍ التحميل…'));status.setAttribute('role','status');
     const list=document.createElement('div');list.style.overflowX='auto';
     const close=btn('closeProjectArchives','Close','إغلاق',()=>dialog.close());
-    dialog.append(heading,search,status,list,close);document.body.append(dialog);
-    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-    const valid=()=>dialog.open&&currentUser?.id===owner&&revision===archiveLoadRevision;
+    dialog.append(heading,search,status,list);
+    if(!host){dialog.append(close);document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});}
+    const valid=()=> (host?host.isConnected:dialog.open)&&currentUser?.id===owner&&revision===archiveLoadRevision;
     let rows=[],busy=false;
     function render(){
       if(!valid())return;
       const table=document.createElement('table');table.className='data-table';
       const head=document.createElement('thead'),hr=document.createElement('tr');
-      for(const title of [tr('Project','المشروع'),tr('Archived at','تاريخ الأرشفة'),tr('Actions','التحكم')]){
+      for(const title of [tr('Project','المشروع'),tr('File retention remaining','مدة حفظ الملفات المتبقية'),tr('Actions','التحكم')]){
         hr.append(textElement('th',title));
       }
       head.append(hr);table.append(head);
@@ -976,7 +977,11 @@
       for(const project of rows.filter(p=>p.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()))){
         const row=document.createElement('tr'),name=document.createElement('td'),date=document.createElement('td'),actions=document.createElement('td');
         name.append(textElement('strong',project.name),textElement('small',project.source_type==='github'?'GitHub':tr('Local / ZIP','محلي / ZIP')));
-        date.textContent=new Date(project.archived_at).toLocaleDateString(lang==='ar'?'ar':'en');
+        const deadlines=project.workspaces.map(w=>Date.parse(w.cache?.expires_at)).filter(Number.isFinite);
+        const days=deadlines.length?Math.max(0,Math.ceil((Math.min(...deadlines)-Date.now())/86400000)):null;
+        date.textContent=days===null?'—':days+' '+tr('days','يوم');
+        date.title=tr('File retention, not automatic project deletion','مدة حفظ الملفات وليست موعد حذف المشروع نهائياً');
+        date.style.color=days===null?'':days<=1?'#dc2626':days<=3?'#b45309':'#16803d';
         const workspace=project.workspaces.find(w=>w.files_available)||project.workspaces[0];
         function action(suffix,icon,en,ar,fn){
           const button=btn('archive-'+suffix+'-'+project.id,en,ar,async()=>{
@@ -994,7 +999,7 @@
         });
         action('restore','↶','Restore','استرجاع المشروع',async()=>{
           await api('/api/projects/'+encodeURIComponent(project.id)+'/restore',{method:'POST'});
-          if(valid())await loadHome();
+          if(valid()){await loadHome();if(host&&window.refreshClientProjectArchiveView)await window.refreshClientProjectArchiveView();}
         });
         const download=action('download','↓','Download ZIP','تنزيل ZIP',async()=>downloadProjectSource(workspace,project));
         download.disabled=!workspace?.files_available;
@@ -1005,7 +1010,7 @@
           if(!valid())return;
           const result=await deleteOwnedProject(project,workspace);
           if(result.deleted!==true)throw Error(tr('Deletion not confirmed','لم يؤكد الخادم الحذف'));
-          if(valid())await loadHome();
+          if(valid()){await loadHome();if(host&&window.refreshClientProjectArchiveView)await window.refreshClientProjectArchiveView();}
         });remove.classList.add('danger');
         row.append(name,date,actions);body.append(row);
       }
@@ -1020,8 +1025,9 @@
       }catch(error){if(valid())status.textContent=error.message;}
     }
     search.oninput=render;
-    dialog.showModal();await refresh();
+    if(!host)dialog.showModal();await refresh();
   }
+  window.renderOwnedArchivedProjects=showArchivedProjects;
   home.querySelector('.home-actions').append(btn('homeArchivedProjects','Archived projects','المشاريع المؤرشفة',showArchivedProjects));
   window.addEventListener('authentication-cleared',()=>{
     archiveLoadRevision++;
@@ -2542,7 +2548,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     }catch(error){if(activeWorkspace?.id===id&&revision===projectListRevision)placeCurrentProject();}
   }
   const projectPanelBrand=textElement('div','','workspace-project-brand');projectPanelBrand.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-github"/></svg>';projectPanelBrand.append(text('span','Projects & Preview','المشاريع والمعاينة'));
-  placeCurrentProject();pane.replaceChildren(projectPanelBrand,modes,projectGroups,previewPanel);
+  const projectArchiveShortcut=btn('sidebarArchivedProjects','Archived projects','المشاريع المؤرشفة',()=>showArchivedProjects());
+  placeCurrentProject();pane.replaceChildren(projectPanelBrand,modes,projectArchiveShortcut,projectGroups,previewPanel);
   projectGroups.hidden=false;
   pane.append(paneResizer);
   // Reuse the actual Dashboard navigation and its handlers, never duplicate it.
