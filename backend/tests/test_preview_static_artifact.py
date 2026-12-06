@@ -241,3 +241,14 @@ def test_sandbox_cookie_relay_never_exposes_cookie_headers():
     assert calls[1]['cookie']=='demo_session=isolated'
     adapter.fetch_sandbox_api('a'*64,'job','/api/auth/me',cookie_jar=CookieJar())
     assert calls[2]['cookie']==''
+
+
+def test_module_mime_is_explicit(built):
+    result=static.fetch(str(built),'/assets/app.js')
+    assert result['type']=='application/javascript'
+
+
+def test_preview_diagnostic_reports_asset_and_csp():
+    script=static.sandbox_compatibility_bootstrap()
+    assert 'script load failed:' in script and 'securitypolicyviolation' in script
+    assert 'HTTP ' in script and 'safeAsset' in script

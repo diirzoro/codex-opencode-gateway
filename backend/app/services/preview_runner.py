@@ -333,7 +333,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 references+=1
                 if references>512:raise ValueError('Preview reference limit exceeded')
                 return match.group(1)+prefix
-            page = re.sub(r"""((?:src|href)\s*=\s*["'])/(?!/)""", rebase_attribute, page)
+            page = re.sub(r"""(\b(?:src|href)\s*=\s*["']?)/(?!/)""", rebase_attribute, page, flags=re.IGNORECASE)
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
             bootstrap = ''
             if relay_prefix and relay_prefix.startswith('/preview/') and (result.get('sandbox') is True or result.get('mode')=='prebuilt_static'):
