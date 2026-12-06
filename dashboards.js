@@ -1517,7 +1517,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     chosenProvider=values.provider;chosenModel=values.model;await refreshChoices(chosenProvider,true);saveNativeSelection();
   });controls.append(manualModel);
   function savedBudgetModel(){try{const id=currentUser?.id;if(!id)return null;const v=JSON.parse(localStorage.getItem('og-model-preference:'+id)||'null');return typeof v?.providerID==='string'&&typeof v?.modelID==='string'&&v.providerID&&v.modelID?v:null;}catch{return null;}}
-  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));}catch{}}
+  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));localStorage.setItem('og-model-by-provider:'+currentUser.id+':'+providerID,modelID);}catch{}}
+  function rememberedProviderModel(providerID){try{return localStorage.getItem('og-model-by-provider:'+currentUser?.id+':'+providerID)||'';}catch{return '';}}
   function saveNativeSelection(){if(window.nativeSession?.active()&&activeSession)window.nativeSession.select(activeSession.id,{providerID:q('providerSelect').value,modelID:q('modelSelect').value,agent:agent.value,variant:nativeVariant.value||undefined});}
   function renderNativeVariants(){
     if(!window.nativeSession?.active()){nativeVariant.hidden=true;return;}
@@ -2655,6 +2656,13 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   // Budget planning is an opt-in stage in this SAME Pi conversation. Merely
   // opening the chooser does not call a model or create a new Pi session.
   let budgetModes={analysis:false,execution:false},budgetApproval=null,budgetChoice=null;
+  const budgetPreferences=new Map();
+  function budgetPreference(){const id=currentUser?.id;if(!id)return null;if(budgetPreferences.has(id))return budgetPreferences.get(id);try{const v=localStorage.getItem('og-budget-mode:'+id);return v==='on'?true:v==='off'?false:null;}catch{return null;}}
+  function setBudgetPreference(enabled){const id=currentUser?.id;if(!id)return;budgetPreferences.set(id,enabled);try{localStorage.setItem('og-budget-mode:'+id,enabled?'on':'off');}catch{}if(!enabled){budgetApproval=null;clearBudgetChoice();}renderBudgetToggle();}
+  const budgetToggle=btn('budgetFeatureToggle','Task mode','وضع المهام',()=>{setBudgetPreference(budgetPreference()!==true);},'button ghost small');
+  budgetToggle.type='button';budgetToggle.classList.add('budget-feature-toggle');
+  function renderBudgetToggle(){const enabled=budgetPreference()===true;budgetToggle.hidden=!currentUser?.id||!window.nativeSession?.active();budgetToggle.setAttribute('aria-pressed',String(enabled));budgetToggle.textContent=enabled?tr('Task mode: On','وضع المهام: مفعّل'):tr('Task mode: Off','وضع المهام: متوقف');budgetToggle.title=tr('Enable or disable task selection and budget estimates before sending','تشغيل أو إيقاف اختيار نوع المهمة وتقدير الميزانية قبل الإرسال');}
+  function offerBudgetPreference(){const owner=currentUser?.id,workspace=activeWorkspace?.id,session=activeSession?.id,draft=q('promptInput').value;if(document.getElementById('budgetFirstUse'))return;const dialog=document.createElement('dialog');dialog.id='budgetFirstUse';dialog.className='budget-first-use';const title=textElement('h2',tr('Enable task mode?','هل تريد تفعيل وضع المهام؟'));const note=textElement('p',tr('Choose analysis, implementation or ordinary chat before sending, with a cost estimate for budget stages. You can switch this off or on in the composer controls at any time.','اختر التحليل أو التنفيذ أو المحادثة العادية قبل الإرسال، مع تقدير التكلفة لمراحل الميزانية. يمكنك إيقاف الميزة أو تشغيلها في أدوات المحادثة في أي وقت.'));const buttons=textElement('div','','budget-dialog-footer');const finish=enabled=>{if(currentUser?.id!==owner||activeWorkspace?.id!==workspace||activeSession?.id!==session||q('promptInput').value!==draft){dialog.close();return;}setBudgetPreference(enabled);dialog.close();void q('promptForm').onsubmit({preventDefault(){}});};buttons.append(btn('budgetEnableFirst','Enable','تفعيل',()=>finish(true)),btn('budgetDisableFirst','Normal chat','متابعة بمحادثة عادية',()=>finish(false),'button ghost small'));dialog.append(title,note,buttons);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();}
   const budgetButtons=textElement('div','','composer-budget-actions');
   budgetButtons.style.display='flex';budgetButtons.style.flexWrap='wrap';budgetButtons.style.gap='6px';
   const budgetAnalysis=btn('budgetAnalysis','Analyze project','تحليل المشروع',()=>{if(keepBudgetChoice())void chooseBudget('analysis');});
@@ -2662,12 +2670,12 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   budgetAnalysis.type=budgetExecution.type='button';
   budgetButtons.append(budgetAnalysis,budgetExecution);
   function showBudgetModes(value){
-    budgetModes={analysis:value?.analysis!==false,execution:value?.execution!==false};
-    if(!budgetModes.analysis&&!budgetModes.execution)budgetModes={analysis:true,execution:true};
+    budgetModes={analysis:value?.analysis===true,execution:value?.execution===true};
+    renderBudgetToggle();
     const native=window.nativeSession?.active();
     budgetAnalysis.hidden=budgetAnalysis.disabled=!native||!budgetModes.analysis;
     budgetExecution.hidden=budgetExecution.disabled=!native||!budgetModes.execution;
-    if(budgetChoice)budgetChoice.notice.hidden=Boolean(native);
+    if(budgetChoice)budgetChoice.notice.hidden=!budgetAnalysis.disabled||!budgetExecution.disabled;
   }
   showBudgetModes(null);
   const budgetNumber=n=>new Intl.NumberFormat(lang==='ar'?'ar':'en',{maximumFractionDigits:6}).format(n);
@@ -2692,7 +2700,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       toast(tr('Choose a provider in the chat box first.','اختر مزوّدًا في مربع المحادثة أولًا.'));
       return;
     }
-    const modeAllowed=mode==='analysis'||mode==='execution';
+    const modeAllowed=budgetPreference()===true&&((mode==='analysis'&&budgetModes.analysis)||(mode==='execution'&&budgetModes.execution));
     if(!modeAllowed)return;
     const dialog=document.createElement('dialog');
     dialog.className='budget-mode-dialog';
@@ -2909,6 +2917,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           // The native budget signature and prompt admission both validate current policy.
           // Do not repeat the Gateway catalog request after the user approves.
           if(!current())return;
+          if(q('providerSelect').value!==providerId||selected.provider.id!==providerId||budgetPreference()!==true)return;
           chosenProvider=selected.provider.id;chosenModel=selected.model.id;
           q('modelSelect').value=chosenModel;
           persistBudgetModel(chosenProvider,chosenModel);
@@ -2987,6 +2996,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   projectPanelBrand.append(q('chatGithub'),q('openTools'));actions.append(q('stopAgent'),q('sendMessage'));
   const choices=textElement('button','','icon-btn composer-choice-toggle');choices.type='button';choices.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';choices.setAttribute('aria-label',tr('Agent, provider and model','الوكيل والمزوّد والنموذج'));choices.setAttribute('aria-expanded','false');
   choices.onclick=()=>{const open=picks.classList.toggle('open');choices.setAttribute('aria-expanded',String(open));};
+  picks.append(budgetToggle);
   controls.replaceChildren(utilities,choices,picks,actions,retryModels);
   document.addEventListener('click',event=>{if(!picks.contains(event.target)&&!choices.contains(event.target)){picks.classList.remove('open');choices.setAttribute('aria-expanded','false');}});
   controls.addEventListener('keydown',event=>{if(event.key==='Escape'){picks.classList.remove('open');choices.setAttribute('aria-expanded','false');choices.focus();}});
@@ -2998,6 +3008,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     updateSend();
   });
   updateSend=function(){
+    renderBudgetToggle();
+    budgetToggle.disabled=sending||Boolean(pendingSubmission)||Boolean(budgetApproval);
     if(pendingSubmission&&pendingSubmission.owner!==currentUser?.id){pendingSubmission=null;retrySubmission.hidden=true;submissionStatus.textContent='';}
     const selected=providers.find(p=>p.id===q('providerSelect').value);
     agent.disabled=!workAccess||!agentsReady;
@@ -3124,7 +3136,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);
     }
     if(providers.some(p=>p.id===chosenProvider))q('providerSelect').value=chosenProvider;
-    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel='';models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;persistBudgetModel(q('providerSelect').value,chosenModel);renderNativeVariants();saveNativeSelection();updateSend();};models();
+    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel=rememberedProviderModel(chosenProvider);models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;persistBudgetModel(q('providerSelect').value,chosenModel);renderNativeVariants();saveNativeSelection();updateSend();};models();
   }
   refreshChoices=async function(preferredProvider='',force=false){
     if(!activeWorkspace)return;
@@ -3526,8 +3538,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const stageConsent=budgetApproval;budgetApproval=null;
     const typedPrompt=q('promptInput').value.trim(),prompt=typedPrompt|| (attachments.some(a=>a.path&&!a.cancelled&&!a.error)?tr('Inspect the attached files with your actual Pi tools. Describe what you can verify, or explain clearly when the selected model or tools cannot read them. Do not guess file contents.','افحص المرفقات باستخدام أدوات Pi الفعلية، واشرح ما تأكدت منه أو وضح صراحةً إذا لم يستطع النموذج أو الأدوات قراءة الملفات. لا تخمن محتواها.'):'');const provider=stageConsent?.providerID??q('providerSelect').value,model=stageConsent?.modelID??q('modelSelect').value,selectedAgent=(stageConsent||choiceContinuation)?'':agent.value,workspaceId=activeWorkspace.id,owner=currentUser?.id;
     if(!prompt)return;
-    if(!stageConsent&&!event.budgetChoiceConfirmed&&!choiceContinuation&&typedPrompt){
-      showBudgetChoice(prompt);return;
+    if(!stageConsent&&!event.budgetChoiceConfirmed&&!choiceContinuation&&typedPrompt&&window.nativeSession?.active()){
+      const preference=budgetPreference();
+      if(preference===null&&(budgetModes.analysis||budgetModes.execution)){offerBudgetPreference();return;}
+      if(preference===true&&(budgetModes.analysis||budgetModes.execution)){showBudgetChoice(prompt);return;}
     }
     if(!runtimeReady||(!stageConsent&&!modelsReady)||!provider||!model){toast(tr('Connect a provider and select a model before sending.','اربط مزوّدًا واختر نموذجًا قبل الإرسال.'));return;}
     if(stageConsent&&(!window.nativeSession?.active()||stageConsent.owner!==owner||
