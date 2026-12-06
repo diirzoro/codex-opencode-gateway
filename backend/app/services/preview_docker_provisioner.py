@@ -50,7 +50,7 @@ class DockerProvisioner:
             raise PreviewProvisioningError(MESSAGES[code], code=code, operation=args[0]) from exc
         return (completed.stdout + ((completed.stderr or '') if include_stderr else '')).strip()
 
-    def launch_smoke(self, job_id: str, spec: ContainerSpec) -> str:
+    def launch_smoke(self, job_id: str, spec: ContainerSpec, *, database_id=None) -> str:
         """Run a pinned, network-disconnected smoke container.
 
         Not available to the Gateway; provisioner must verify authorization,
@@ -66,6 +66,15 @@ class DockerProvisioner:
         except UnsafeContainerSpec as exc:
             raise PreviewProvisioningError(MESSAGES['invalid_container_spec'],
                 code='invalid_container_spec', operation='run') from exc
+        if database_id is not None:
+            if not spec.sandbox or spec.database != "mongo":
+                raise PreviewProvisioningError("Invalid database attachment")
+            self._require_owned(database_id, job_id)
+            if self._call(("inspect", "--format", "{{.HostConfig.NetworkMode}}", database_id)) != "none":
+                raise PreviewProvisioningError("Database network is not isolated")
+            base = base[:3] + ("container:" + database_id,) + base[4:]
+        elif spec.database == "mongo":
+            raise PreviewProvisioningError("Isolated database required")
         # docker run --detach returns a container id and does not publish ports.
         args = ("run", "--detach", "--pull", "never", "--name", f"preview-{job_id}",
                 "--label", "opencode.preview.managed=true",
@@ -76,6 +85,24 @@ class DockerProvisioner:
         if CONTAINER_ID.fullmatch(container_id) is None:
             raise PreviewProvisioningError("Docker returned an invalid container identifier")
         return container_id
+
+    def launch_database(self, job_id, image):
+        """Only an operator-pinned Mongo image, no client options or mounts."""
+        if JOB_ID.fullmatch(job_id) is None or re.fullmatch(r"sha256:[0-9a-f]{64}", image or "") is None:
+            raise PreviewProvisioningError("Pinned database image required")
+        cid = self._call(("run", "--detach", "--pull", "never", "--name", "preview-db-"+job_id,
+            "--label", "opencode.preview.managed=true", "--label", "opencode.preview.job="+job_id,
+            "--network", "none", "--memory", "512m", "--memory-swap", "512m", "--cpus", "0.25",
+            "--pids-limit", "128", "--security-opt", "no-new-privileges",
+            "--tmpfs", "/data/db:rw,nosuid,nodev,size=256m", "--tmpfs", "/data/configdb:rw,nosuid,nodev,size=32m",
+            image, "--bind_ip", "127.0.0.1", "--wiredTigerCacheSizeGB", "0.25"), timeout=30)
+        self._require_owned(cid, job_id)
+        return cid
+
+    def database_ready(self, cid, job_id):
+        self._require_owned(cid, job_id)
+        self._call(("exec", cid, "mongosh", "--quiet", "--eval", "if (!db.adminCommand({ping:1}).ok) quit(1)"), timeout=8)
+        return True
 
     def fetch(self, container_id: str, job_id: str, family: str, path: str) -> dict:
         """Fetch a bounded HTTP resource from inside a network-none container.
@@ -103,7 +130,7 @@ class DockerProvisioner:
         ) if family == "node" else (
             "import sys,urllib.request,urllib.error,base64,json;"
             "u='http://127.0.0.1:8080'+sys.argv[1];"
-            "r=urllib.request.urlopen(u,timeout=5);"
+            "exec(\"try:\\n r=urllib.request.build_opener(type(\'NoRedirect\', (urllib.request.HTTPRedirectHandler,), {\'redirect_request\': lambda *a, **k: None})()).open(u,timeout=5)\\nexcept urllib.error.HTTPError as e:\\n r=e\");"
             "b=r.read(262145);"
             "assert len(b)<=262144;"
             "print(json.dumps({'status':r.status,'type':r.headers.get('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))"
@@ -201,7 +228,7 @@ class DockerProvisioner:
             raise PreviewProvisioningError('Ambiguous sandbox identity')
         self._require_owned(container_id, job_id)
         self._call(("stop", "--time", "2", container_id), timeout=15)
-        self._call(("rm", container_id), timeout=15)
+        self._call(("rm", "-v", container_id), timeout=15)
 
     def logs(self, container_id: str, job_id: str) -> str:
         """Bound logs and verify job identity before reading."""

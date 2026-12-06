@@ -34,7 +34,7 @@ def export(workspace, output, *, source_subdir=None):
     """
     if os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW'):
         raise HTTPException(503, 'Secure preview snapshot export is unavailable')
-    if source_subdir not in {None, 'frontend'}:
+    if source_subdir not in {None, 'frontend', 'backend'}:
         raise ValueError('Unsupported preview source directory')
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     count = total = entries = 0

@@ -71,7 +71,7 @@ def fetch(root,path):
     return {'status':status,'type':kind,'body':base64.b64encode(body).decode(),
             'mode':'prebuilt_static'}
 
-def rewrite_references(body,media_type,prefix):
+def rewrite_references(body,media_type,prefix,*,sandbox=False):
     """Rebase built root asset URLs under the existing short-lived ticket path."""
     if not re.fullmatch(r'/(?:preview/[A-Za-z0-9_=-]+|api/workspaces/[0-9a-f-]{36}/preview/live)/',prefix):
         raise ValueError('Invalid preview relay prefix')
@@ -86,6 +86,8 @@ def rewrite_references(body,media_type,prefix):
         return 'url('+prefix+match.group(1)+')' if css else match.group(1)+prefix+match.group(2)+match.group(1)
     asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
     text=re.sub(r'(["\'])/('+asset+r')\1',rebase,text)
+    if sandbox and media_type in {'application/javascript','text/javascript'}:
+        text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?)\1',rebase,text)
     if media_type=='text/css':
         text=re.sub(r'url\(\s*/('+asset+r')\s*\)',lambda m:rebase(m,css=True),text)
     result=text.encode('utf-8')

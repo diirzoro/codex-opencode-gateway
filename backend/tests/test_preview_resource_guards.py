@@ -229,3 +229,23 @@ def test_cleanup_refuses_foreign_container_labels():
     with pytest.raises(PreviewProvisioningError):
         DockerProvisioner(run=run).stop('a'*64,'owned')
     assert calls==['ps','inspect']
+
+
+def test_sandbox_spec_has_smaller_resource_limits():
+    from app.services.preview_container_spec import ContainerSpec, argv_for
+    args=argv_for(ContainerSpec('sha256:'+'a'*64,('python','-m','uvicorn','server:app'),'/var/lib/preview-worker/jobs/demo/src',database='mongo',sandbox=True))
+    assert args[args.index('--network')+1]=='none'
+    assert args[args.index('--memory')+1]=='256m'
+    assert args[args.index('--cpus')+1]=='0.25'
+    assert 'PREVIEW_SANDBOX=1' in args
+
+
+def test_sandbox_cleanup_stops_app_before_database(monkeypatch):
+    jobs={'first':dict(job(),database_id='b'*64,sandbox=True)}
+    server,docker=worker(jobs)
+    monkeypatch.setattr(server,'cleanup_static_snapshot',lambda job_id:None)
+    try:
+        server.reap_expired()
+        assert docker.stopped==[('first','a'*64),('first','b'*64)]
+        assert jobs['first']['database_id'] is None
+    finally:server.server_close()

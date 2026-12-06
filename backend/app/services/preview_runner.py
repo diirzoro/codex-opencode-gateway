@@ -241,13 +241,31 @@ def start_external_artifact(workspace, framework, snapshot):
         except PreviewWorkerUnavailable as error:
             if "unregistered_job" not in str(error):
                 raise
+        import os, io, tarfile
+        sandbox = False
+        if os.environ.get('PREVIEW_FULLSTACK_SANDBOX') == '1' and workspaces.safe_path(workspace,'backend/server.py').is_file() and workspaces.safe_path(workspace,'backend/requirements.txt').is_file():
+            from .preview_snapshot import export, MAX_BYTES
+            backend = io.BytesIO()
+            export(workspace,backend,source_subdir='backend')
+            combined = io.BytesIO()
+            with tarfile.open(fileobj=combined,mode='w') as output:
+                for data,prefix in ((snapshot,''),(backend.getvalue(),'backend/')):
+                    with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as source:
+                        for member in source:
+                            if not member.isfile():raise ValueError('Invalid sandbox archive')
+                            content=source.extractfile(member)
+                            member.name=prefix+member.name
+                            output.addfile(member,content)
+            if combined.tell()>MAX_BYTES:raise HTTPException(413,'Combined sandbox snapshot exceeds 50 MiB')
+            snapshot=combined.getvalue()
+            sandbox=True
         client.request("prepare", {**job, "framework": framework, "build_static": False,
-                                  "prebuilt_static": True, "packages": [],
+                                  "prebuilt_static": True, "packages": [], "sandbox":sandbox,
                                   "archive": base64.b64encode(snapshot).decode("ascii")})
         result = client.request("start", job)
         if result.get("state") != "running":
             raise HTTPException(503, "Compiled preview could not be started")
-        return {**result, "mode": "external_static", "execution_enabled": False,
+        return {**result, "mode": "sandbox" if result.get("mode")=="sandbox" else "external_static", "execution_enabled": result.get("mode")=="sandbox",
                 "url": "/api/workspaces/" + job["job_id"] + "/preview/live/"}
     except PreviewWorkerUnavailable as error:
         raise HTTPException(503, str(error)) from error
@@ -289,7 +307,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
         if result.get('mode')=='prebuilt_static' and status_code<400:
             from .preview_static_artifact import rewrite_references
             prefix=relay_prefix or "/api/workspaces/"+_job_id(workspace)+"/preview/live/"
-            body=rewrite_references(body,media_type,prefix)
+            body=rewrite_references(body,media_type,prefix,sandbox=result.get('sandbox') is True)
         if media_type == "text/html" and status_code < 400:
             from html import escape
             import re
