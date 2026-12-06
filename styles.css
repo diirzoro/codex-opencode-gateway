@@ -2081,3 +2081,6 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .budget-mode-dialog [hidden]{display:none!important}
 
 .budget-feature-toggle{font-size:11px;white-space:nowrap;flex:none;padding:5px 8px!important;min-height:28px!important;border-radius:7px!important}.budget-feature-toggle[aria-pressed=true]{color:#15803d;border-color:#15803d}.budget-first-use{width:min(420px,calc(100vw - 28px));max-width:calc(100vw - 28px);padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text)}.budget-first-use h2{font-size:17px;margin:0 0 10px}.budget-first-use p{font-size:13px;line-height:1.6}.budget-first-use .budget-dialog-footer{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Keep the default Pi coding agent internal to the composer. */
+#workspacePage .composer-default-agent{display:none!important}
