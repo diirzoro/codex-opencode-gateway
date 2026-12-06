@@ -1952,7 +1952,19 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       previewStatus.hidden=true;previewCanvas.prepend(card);proceed.focus({preventScroll:true});
     });
   }
-  function clearPreview(){if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
+  let previewBuildCard=null;
+  function showPreviewBuilding(external=false){
+    previewBuildCard?.remove();
+    const card=textElement('section','','preview-build-progress');card.setAttribute('role','status');card.setAttribute('aria-live','polite');
+    const heading=textElement('div','','preview-build-heading'),spinner=textElement('span','','preview-build-spinner');spinner.setAttribute('aria-hidden','true');
+    heading.append(spinner,textElement('strong',tr('Building your project…','جارٍ بناء مشروعك…')));
+    const description=textElement('p',external?tr('GitHub Actions is preparing your preview. This may take a few minutes depending on the project and its dependencies.','يجري تجهيز معاينتك عبر GitHub Actions. قد تستغرق العملية بضع دقائق حسب حجم المشروع والمكتبات المطلوبة.'):tr('The preview service is preparing your project. This may take a short while.','تعمل خدمة المعاينة على تجهيز مشروعك. قد تستغرق العملية بعض الوقت.'));
+    const progress=textElement('div','','preview-build-track');progress.setAttribute('aria-hidden','true');progress.append(textElement('span'));
+    card.append(heading,description,progress,textElement('small',tr('Work is in progress. The preview will appear automatically when the build is complete.','العمل جارٍ الآن، وستظهر المعاينة تلقائيًا عند اكتمال البناء.')));
+    previewStatus.hidden=true;previewCanvas.prepend(card);previewBuildCard=card;
+  }
+  function hidePreviewBuilding(){previewBuildCard?.remove();previewBuildCard=null;previewStatus.hidden=false;}
+  function clearPreview(){hidePreviewBuilding();if(pendingPreviewConsent)pendingPreviewConsent(false);previewStatus.hidden=false;previewRevision++;previewResourceMode=null;capacityNotice.hidden=true;capacityNotice.replaceChildren();frame.hidden=true;frame.removeAttribute('srcdoc');frame.removeAttribute('src');setPreviewState('idle');}
   async function previewBrowserURL(id){
     const access=await api('/api/workspaces/'+id+'/preview/access',{method:'POST'});
     const url=new URL(access.url),gateway=new URL(location.href);
@@ -2003,6 +2015,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
                 return;
               }
               query.set('external_approved','true');
+              showPreviewBuilding(true);
               launched=await launch();
             }
           }
@@ -2014,6 +2027,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             if(stopControl)stopControl.disabled=false;
             previewStatus.textContent=tr('Preparing your project preview…','جارٍ تجهيز معاينة مشروعك…');
             const externalBuild=launched.mode==='external_static';
+            showPreviewBuilding(externalBuild);
             const deadline=Date.now()+(externalBuild?600000:180000);
             while(Date.now()<deadline){
               await new Promise(resolve=>setTimeout(resolve,externalBuild?5000:1200));
@@ -2033,10 +2047,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           if(launched.url){
             const browserURL=state.browser_access_required?await previewBrowserURL(id):launched.url;
             if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+            hidePreviewBuilding();
             previewResourceMode=launched.mode||null;
             frame.src=browserURL;frame.hidden=false;setPreviewState('ready');
             if(state.launch?.source_subdir==='frontend'){
-              previewStatus.textContent=tr('Frontend preview. The API and database are unavailable in this preview.','معاينة الواجهة الأمامية. خادم API وقاعدة البيانات غير متاحين في هذه المعاينة.');
+              previewStatus.textContent=tr('Frontend build complete. Backend, database and external integrations are not connected in this preview; some pages may remain blank or unavailable.','اكتمل بناء الواجهة الأمامية. خادم API وقاعدة البيانات والتكاملات الخارجية غير متصلة في هذه المعاينة؛ قد لا تظهر بعض الصفحات أو الوظائف.');
               return;
             }
             previewStatus.textContent=previewResourceMode==='built_static'?tr('Preview built from your current files. Refresh to rebuild after changes.','تم تجهيز المعاينة من ملفات المشروع الحالية. حدّثها لإظهار التغييرات الجديدة.'):previewResourceMode==='prebuilt_static'?tr('Existing React build · No app server is running. Rebuild the project to include source changes. Refresh reloads dist.','نتيجة بناء React موجودة · دون خادم تطبيق. يلزم إعادة البناء لإظهار تغييرات المصدر؛ التحديث يعيد تحميل dist.'):state.browser_access_required?tr('Running application preview · Read link lasts up to 5 minutes; Refresh renews access.','معاينة التطبيق تعمل · رابط القراءة صالح حتى 5 دقائق؛ زر التحديث يجدّد الوصول.'):tr('Running application preview','معاينة التطبيق تعمل');
@@ -2044,6 +2059,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           }
           throw new Error(tr('Container started, but no preview URL was returned.','بدأت الحاوية دون رابط معاينة صالح.'));
         } catch(launchError) {
+          hidePreviewBuilding();
           if(state.launch?.build_static)throw launchError;
           if(activeWorkspace?.id!==id||previewRevision!==revision)return;
           dynamicError=launchError;
