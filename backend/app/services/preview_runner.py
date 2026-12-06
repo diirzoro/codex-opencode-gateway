@@ -334,7 +334,11 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 return match.group(1)+prefix
             page = re.sub(r"""((?:src|href)\s*=\s*["'])/(?!/)""", rebase_attribute, page)
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
-            page = page[:head.end()] + base + page[head.end():] if head else base + page
+            bootstrap = ''
+            if result.get('sandbox') is True and relay_prefix and relay_prefix.startswith('/preview/'):
+                from .preview_static_artifact import sandbox_browser_bootstrap
+                bootstrap = sandbox_browser_bootstrap()
+            page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')
         headers={"Cache-Control":"no-store","Content-Security-Policy":"sandbox allow-scripts"}

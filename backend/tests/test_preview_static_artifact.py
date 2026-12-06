@@ -199,3 +199,11 @@ def test_sandbox_api_rebase_is_opt_in():
     result=static.rewrite_references(raw,'application/javascript',prefix,sandbox=True)
     assert b'"/preview/ticket/api/users?limit=2"' in result
     assert b'https://external.example/api/users' in result
+
+
+def test_sandbox_mock_bootstrap_is_fixed_and_network_free():
+    script=static.sandbox_browser_bootstrap()
+    assert script.startswith('<script>') and script.endswith('</script>')
+    assert 'api.openai.com' in script and 'api.deepseek.com' in script
+    assert 'preview_integration_unavailable' in script
+    assert 'credentials:"omit"' in script

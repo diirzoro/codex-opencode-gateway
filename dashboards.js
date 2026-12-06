@@ -2051,7 +2051,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             previewResourceMode=launched.mode||null;
             frame.src=browserURL;frame.hidden=false;setPreviewState('ready');
             if(previewResourceMode==='sandbox'){
-              previewStatus.textContent=tr('Sandbox ready · Test database and local API available. External integrations are blocked.','المعاينة التجريبية جاهزة · قاعدة بيانات وAPI محليان للاختبار. الخدمات الخارجية الحقيقية محظورة.');
+              previewStatus.textContent=tr('Sandbox ready · Test database and local API available. Supported external fetch requests are simulated; other integrations are blocked.','المعاينة التجريبية جاهزة · قاعدة بيانات وAPI محليان. تُحاكى بعض الطلبات الخارجية المدعومة، وتظل بقية الاتصالات محظورة.');
               return;
             }
             if(state.launch?.source_subdir==='frontend'){
