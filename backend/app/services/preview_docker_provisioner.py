@@ -153,6 +153,49 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
+    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization=''):
+        """Fixed loopback relay. No cookies, host headers, arbitrary destinations or redirects."""
+        import base64,json
+        from urllib.parse import urlsplit,unquote
+        self._require_owned(container_id,job_id)
+        parsed=urlsplit(path)
+        decoded=unquote(parsed.path)
+        if (len(path)>2048 or parsed.scheme or parsed.netloc or parsed.fragment
+            or not (decoded=='/api' or decoded.startswith('/api/'))
+            or any(x in {'.','..'} for x in decoded.split('/')) or '\\' in decoded or '%' in decoded
+            or any(ord(c)<32 or ord(c)==127 for c in decoded)
+            or method not in {'GET','HEAD','POST','PUT','PATCH','DELETE'}
+            or content_type not in {'','application/json','application/x-www-form-urlencoded','text/plain'}
+            or not isinstance(authorization,str) or len(authorization)>4096
+            or any(ord(c)<32 or ord(c)>126 for c in authorization)):
+            raise PreviewProvisioningError('Invalid sandbox API request')
+        if not isinstance(encoded,str) or len(encoded)>88000:
+            raise PreviewProvisioningError('Sandbox request exceeds limit')
+        body=base64.b64decode(encoded,validate=True)
+        if len(body)>65536:raise PreviewProvisioningError('Sandbox request exceeds limit')
+        # Pass request through stdin rather than command-line args / Docker event logs.
+        script = """import sys,json,base64,http.client
+p=json.load(sys.stdin)
+h={}
+if p['type']:h['Content-Type']=p['type']
+if p['auth']:h['Authorization']=p['auth']
+c=http.client.HTTPConnection('127.0.0.1',8080,timeout=5)
+c.request(p['method'],p['path'],body=base64.b64decode(p['body']),headers=h)
+r=c.getresponse()
+b=r.read(262145)
+assert len(b)<=262144
+print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))
+"""
+        payload=json.dumps({'path':path,'method':method,'body':encoded,'type':content_type,'auth':authorization})
+        try:
+            proc=self.run((self.docker_binary,'exec','-i',container_id,'python','-c',script),
+                input=payload,capture_output=True,text=True,check=True,timeout=12)
+            result=json.loads(proc.stdout)
+            if not isinstance(result,dict) or not 200<=result.get('status',0)<=599:raise ValueError()
+            return result
+        except (subprocess.SubprocessError,OSError,ValueError,TypeError) as exc:
+            raise PreviewProvisioningError('Sandbox API unavailable') from exc
+
     def status(self, container_id: str, job_id: str) -> str:
         """Inspect a matching sandbox, without ever running an application."""
         self._require_owned(container_id, job_id)

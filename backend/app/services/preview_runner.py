@@ -282,7 +282,7 @@ def stop(workspace):
         raise HTTPException(503, str(exc)) from exc
 
 
-def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browser_lease: str | None = None):
+def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browser_lease: str | None = None, method='GET', request_body=b'', content_type='', authorization=''):
     """Proxy a bounded GET asset from the tenant-owned running preview."""
     import base64
     from fastapi import Response
@@ -293,6 +293,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
         payload = {"job_id": _job_id(workspace), "path": path}
         if browser_lease is not None:
             payload['browser_lease'] = browser_lease
+        if method!='GET' or request_body or authorization or content_type:
+            payload.update(method=method,request_body=base64.b64encode(request_body).decode('ascii'),content_type=content_type,authorization=authorization)
         result = _worker().request("fetch", payload)
         body = base64.b64decode(result["body"], validate=True)
         if len(body) > (2*1024*1024 if result.get('mode')=='prebuilt_static' else 262144):
@@ -335,8 +337,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             page = page[:head.end()] + base + page[head.end():] if head else base + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')
-        return Response(content=body, status_code=status_code, media_type=media_type,
-                        headers={"Cache-Control": "no-store",
-                                 "Content-Security-Policy": "sandbox allow-scripts"})
+        headers={"Cache-Control":"no-store","Content-Security-Policy":"sandbox allow-scripts"}
+        if result.get('sandbox') is True:headers['X-Preview-Sandbox']='1'
+        return Response(content=body,status_code=status_code,media_type=media_type,headers=headers)
     except (PreviewWorkerUnavailable, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(503, "Preview application is not responding yet") from exc

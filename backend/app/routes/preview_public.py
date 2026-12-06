@@ -1,26 +1,49 @@
-"""Cookie-independent, read-only browser relay on the dedicated Preview origin."""
-from fastapi import APIRouter, Depends, Request
+"""Ticket-bound browser relay; writes only to isolated sandbox API."""
+from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from ..database import get_db
 from ..services import preview_access, preview_runner
 
 router = APIRouter(tags=['preview-browser'])
+API_METHODS = {'GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'}
+MAX_REQUEST = 65536
 
-
-@router.api_route('/preview/{ticket}/{asset_path:path}', methods=['GET', 'HEAD'])
-def browser_asset(ticket: str, asset_path: str, request: Request, db: Session = Depends(get_db)):
-    workspace, gateway, lease = preview_access.authorize(ticket, request, db)
+@router.api_route('/preview/{ticket}/{asset_path:path}', methods=list(API_METHODS))
+async def browser_asset(ticket: str, asset_path: str, request: Request, db: Session = Depends(get_db)):
+    workspace, gateway, lease = await run_in_threadpool(preview_access.authorize,ticket,request,db)
     path = '/' + asset_path
+    api_path = path == '/api' or path.startswith('/api/')
+    mutation = request.method not in {'GET','HEAD'}
+    if mutation and (not api_path or request.headers.get('origin') != 'null'):
+        raise HTTPException(403,'Only opaque sandbox API requests are permitted')
     if request.url.query:
         path += '?' + request.url.query
-    response = preview_runner.fetch_asset(workspace, path, relay_prefix='/preview/' + ticket + '/', browser_lease=lease)
-    # The opaque sandbox also applies on direct navigation. Modules/fetch can
-    # read only the bearer-scoped Preview GET result; no credentialed CORS.
-    response.headers['Content-Security-Policy'] = "sandbox allow-scripts; frame-ancestors " + gateway
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    response.headers['Access-Control-Allow-Origin'] = '*'
-    response.headers['Cross-Origin-Resource-Policy'] = 'cross-origin'
-    request.state.public_preview_response = True
-    if request.method == 'HEAD':
-        response.body = b''
+    body = bytearray()
+    content_type = request.headers.get('content-type','').split(';')[0].lower()
+    authorization = request.headers.get('authorization','')
+    if len(authorization)>4096 or any(ord(c)<32 or ord(c)>126 for c in authorization):
+        raise HTTPException(400,'Invalid sandbox authorization')
+    if mutation and request.method!='OPTIONS':
+        if content_type not in {'','application/json','application/x-www-form-urlencoded','text/plain'}:
+            raise HTTPException(415,'Unsupported sandbox request type')
+        async for chunk in request.stream():
+            if len(body)+len(chunk)>MAX_REQUEST:raise HTTPException(413,'Sandbox request too large')
+            body.extend(chunk)
+    response = await run_in_threadpool(preview_runner.fetch_asset,workspace,path,
+        relay_prefix='/preview/'+ticket+'/',browser_lease=lease,method=request.method,
+        request_body=bytes(body),content_type=content_type,authorization=authorization)
+    _, origin = preview_access.origins()
+    policy = "sandbox allow-scripts; frame-ancestors "+gateway
+    if response.headers.get('X-Preview-Sandbox')=='1':
+        policy += "; default-src 'none'; script-src "+origin+" 'unsafe-inline' 'unsafe-eval' blob:; style-src "+origin+" 'unsafe-inline'; img-src "+origin+" data: blob:; font-src "+origin+" data:; connect-src "+origin+"; worker-src blob:; base-uri "+origin+"; form-action 'none'; object-src 'none'"
+        del response.headers['X-Preview-Sandbox']
+    response.headers['Content-Security-Policy']=policy
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['Access-Control-Allow-Origin']='*'
+    response.headers['Access-Control-Allow-Methods']='GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS'
+    response.headers['Access-Control-Allow-Headers']='content-type,authorization'
+    response.headers['Cross-Origin-Resource-Policy']='cross-origin'
+    request.state.public_preview_response=True
+    if request.method=='HEAD':response.body=b''
     return response

@@ -103,12 +103,15 @@ async def browser_boundary(request: Request, call_next):
                             headers={"Cache-Control": "no-store"})
     # Gateway-owned provider/model/account operations reuse the existing
     # authenticated API URLs. No OpenCode engine or Python AI executor is used.
-    if preview_access.is_preview_host(request) and (
-        request.method not in {'GET','HEAD'} or not request.url.path.startswith('/preview/')):
+    preview_host = preview_access.is_preview_host(request)
+    preview_api = preview_host and re.fullmatch(r'/preview/[A-Za-z0-9_=-]+/api(?:/[^?#]*)?', request.url.path) is not None
+    preview_mutation = preview_api and request.method in {'POST','PUT','PATCH','DELETE','OPTIONS'}
+    if preview_host and (
+        (request.method not in {'GET','HEAD'} and not preview_mutation) or not request.url.path.startswith('/preview/')):
         return JSONResponse({'detail':'Not found'},status_code=404,
                             headers={'Cache-Control':'no-store','X-Frame-Options':'DENY'})
     origin = request.headers.get("origin")
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in _CROSS_SITE_EXEMPT:
+    if not preview_mutation and request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in _CROSS_SITE_EXEMPT:
         if request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "Cross-site request denied"}, status_code=403)
         if origin and (urlsplit(origin).scheme, urlsplit(origin).netloc) != (request.url.scheme, request.url.netloc):
@@ -137,7 +140,7 @@ async def browser_boundary(request: Request, call_next):
         and response.headers.get("Content-Security-Policy") == "sandbox allow-scripts")
     public_preview = (preview_access.is_preview_host(request)
         and getattr(request.state,'public_preview_response',False) is True
-        and request.method in {'GET','HEAD'}
+        and (request.method in {'GET','HEAD'} or preview_mutation)
         and request.url.path.startswith('/preview/'))
     if public_preview:
         if 'X-Frame-Options' in response.headers:

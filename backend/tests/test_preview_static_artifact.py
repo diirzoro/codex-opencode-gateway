@@ -190,3 +190,12 @@ def test_gateway_reloads_static_snapshot_instead_of_reusing_stale_output(monkeyp
     assert result['mode']=='prebuilt_static' and result['execution_enabled'] is False
     assert [item[0] for item in calls]==['status','stop','prepare','start']
     assert calls[2][1]['prebuilt_static'] is True and calls[2][1]['entrypoint'] is None
+
+
+def test_sandbox_api_rebase_is_opt_in():
+    raw=b'fetch("/api/users?limit=2");fetch("https://external.example/api/users")'
+    prefix='/preview/ticket/'
+    assert static.rewrite_references(raw,'application/javascript',prefix)==raw
+    result=static.rewrite_references(raw,'application/javascript',prefix,sandbox=True)
+    assert b'"/preview/ticket/api/users?limit=2"' in result
+    assert b'https://external.example/api/users' in result

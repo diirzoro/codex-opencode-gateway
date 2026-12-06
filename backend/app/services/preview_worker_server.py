@@ -488,8 +488,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     if job.get('sandbox'):
                         job['activity_monotonic']=self.server.clock()
-                    if job.get('sandbox') and request.get('path','/').startswith('/api/'):
-                        result = self.server.provisioner.fetch(cid,job_id,'python',request['path'])
+                    method=request.get('method','GET')
+                    api_path=request.get('path','/').split('?',1)[0]
+                    sandbox_api=job.get('sandbox') and (api_path=='/api' or api_path.startswith('/api/'))
+                    if method not in {'GET','HEAD'} and (not sandbox_api or expected is None):
+                        self.reply(403,{'error':'unsupported_framework'})
+                        return
+                    if sandbox_api:
+                        if method=='OPTIONS':
+                            result={'status':204,'type':'text/plain','body':''}
+                        else:
+                            result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,
+                                encoded=request.get('request_body',''),content_type=request.get('content_type',''),
+                                authorization=request.get('authorization',''))
+                    elif method=='HEAD' and not job.get('artifact_root'):
+                        result=self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/'))
                     else:
                         result = (preview_static_artifact.fetch(job['artifact_root'],request.get('path','/'))
                                   if job.get('artifact_root') else self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/')))

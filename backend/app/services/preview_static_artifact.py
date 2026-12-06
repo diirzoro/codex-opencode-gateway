@@ -87,7 +87,7 @@ def rewrite_references(body,media_type,prefix,*,sandbox=False):
     asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
     text=re.sub(r'(["\'])/('+asset+r')\1',rebase,text)
     if sandbox and media_type in {'application/javascript','text/javascript'}:
-        text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?)\1',rebase,text)
+        text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?(?:\?[A-Za-z0-9_?=&%./-]*)?)\1',rebase,text)
     if media_type=='text/css':
         text=re.sub(r'url\(\s*/('+asset+r')\s*\)',lambda m:rebase(m,css=True),text)
     result=text.encode('utf-8')
