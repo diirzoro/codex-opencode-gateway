@@ -427,7 +427,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
         raise HTTPException(402, "Workspace access requires an active plan")
 
     from ..services import github_preview_jobs
-    external = os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") == "1"
+    external = github_preview_jobs.enabled(db)
     state = github_preview_jobs.status(db, login.user, workspace) if external else preview_runner.status(workspace)
     if external and state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
         return {"state": state["state"], "mode": state["mode"]}
@@ -521,6 +521,6 @@ preview_snapshot_router = APIRouter(prefix="/api/preview-build-snapshots", tags=
 @preview_snapshot_router.get("/{request_id}")
 def claim_preview_build_snapshot(request_id: uuid.UUID, request: Request):
     from ..services.preview_snapshot_delivery import take
-    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") != "1":
+    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") == "0":
         raise HTTPException(404, "Preview snapshot is unavailable")
     return take(request_id, request.headers.get("authorization", ""))

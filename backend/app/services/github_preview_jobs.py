@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from ..config import settings
 from ..models import Project
-from . import github_preview_build as build, preview_runner, preview_snapshot, preview_snapshot_delivery, workspaces
+from . import github_app_config, github_preview_build as build, preview_runner, preview_snapshot, preview_snapshot_delivery, workspaces
 
 MODE = "external_static"
 DEADLINE_SECONDS = 600
@@ -37,6 +37,18 @@ def pending():
             "browser_access_required": bool(os.environ.get("PREVIEW_PUBLIC_ORIGIN"))}
 
 
+def enabled(db):
+    # Explicit 0 remains an emergency off switch; otherwise the verified
+    # independent administrator configuration enables external previews.
+    flag = os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW")
+    if flag == "0":
+        return False
+    if flag == "1":
+        return True
+    records, active = github_app_config.preview_records(github_app_config.read(db) or {})
+    return bool((records.get(active) or {}).get("app"))
+
+
 def external_fallback(error):
     return error.status_code == 402 or (error.status_code == 422 and
         isinstance(error.detail, dict) and error.detail.get('code') == 'preview_packages_not_cached')
@@ -45,7 +57,7 @@ def external_fallback(error):
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
     if prebuilt:
         return preview_runner.start(workspace, fresh=fresh, limits=limits, prebuilt=True)
-    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") != "1":
+    if not enabled(db):
         return preview_runner.start(workspace, fresh=fresh, limits=limits)
     project = workspaces.owned(db, Project, workspace.project_id, user.id)
     with job_file(workspace) as path:
@@ -101,7 +113,7 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
 
 
 def status(db, user, workspace):
-    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") != "1":
+    if not enabled(db):
         return preview_runner.status(workspace)
     with job_file(workspace) as path:
         if not path.exists():
@@ -151,12 +163,12 @@ def status(db, user, workspace):
 
 
 def stop(workspace):
-    if os.environ.get("GATEWAY_GITHUB_HEAVY_PREVIEW") == "1":
-        with job_file(workspace) as path:
-            if path.exists():
-                job = json.loads(path.read_text())
-                if job.get("uploaded"):
-                    preview_snapshot_delivery.revoke(UUID(job["request_id"]))
-                path.unlink()
-                return {"state": "stopped", "url": None}
+    # Existing pending jobs must remain cancellable even after settings change.
+    with job_file(workspace) as path:
+        if path.exists():
+            job = json.loads(path.read_text())
+            if job.get("uploaded"):
+                preview_snapshot_delivery.revoke(UUID(job["request_id"]))
+            path.unlink()
+            return {"state": "stopped", "url": None}
     return preview_runner.stop(workspace)

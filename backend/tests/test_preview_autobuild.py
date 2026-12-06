@@ -486,3 +486,12 @@ def test_zip_preview_does_not_fall_back_to_customer_app(monkeypatch):
     with pytest.raises(HTTPException) as error:
         github_preview_build.zip_runner_credentials(None, write=True)
     assert error.value.status_code == 503
+
+
+def test_external_preview_enabled_by_saved_admin_configuration(monkeypatch):
+    from app.services import github_app_config, github_preview_jobs
+    monkeypatch.delenv("GATEWAY_GITHUB_HEAVY_PREVIEW", raising=False)
+    monkeypatch.setattr(github_app_config, "read", lambda db: {"preview_repository": {"full_name": "owner/preview"}, "preview_app": {"app_id": 1}})
+    assert github_preview_jobs.enabled(None)
+    monkeypatch.setenv("GATEWAY_GITHUB_HEAVY_PREVIEW", "0")
+    assert not github_preview_jobs.enabled(None)
