@@ -2040,7 +2040,7 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 @media(max-width:600px){:root .preview-settings-card{padding:14px}.preview-settings-head{gap:8px}.preview-settings-head h2{font-size:15px!important}}
 
 /* Responsive GitHub preview consent, inside the current project pane. */
-:root #workspacePage .reference-workspace{--project-rail-width:clamp(420px,38vw,720px)}
+:root #workspacePage .reference-workspace{--project-rail-width:clamp(270px,19vw,400px)}
 :root #workspacePage #sessionSidebar .preview-external-consent{width:calc(100% - 24px);max-width:760px;min-width:0;align-self:center;margin:16px 12px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:none;text-align:start;overflow-wrap:anywhere}
 :root #workspacePage #sessionSidebar .preview-consent-heading{display:flex;align-items:center;justify-content:flex-start;gap:10px;margin:0 0 14px;padding:0;font-size:17px;font-weight:650;line-height:1.5}
 :root #workspacePage #sessionSidebar .preview-consent-heading svg{width:21px;height:21px;flex:none}

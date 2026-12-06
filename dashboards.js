@@ -1869,7 +1869,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   let paneDragging=false,paneCustomized=false;
   const dashboardWidth=()=>Math.min(290,Math.max(210,innerWidth*.19));
   const defaultPanelWidth=()=>drawer()?Math.round(Math.min(620,innerWidth*.85)):
-    Math.round(Math.min(720,Math.max(420,innerWidth*.38)));
+    Math.round(Math.min(400,Math.max(270,innerWidth*.19)));
   let panelWidth=defaultPanelWidth();
   function panelBounds(){const width=shell.getBoundingClientRect().width||innerWidth,min=drawer()?Math.min(210,Math.max(180,width-120)):210,rail=dashboardWidth();return {min,max:Math.max(min,Math.min(width*(drawer()?.85:.72),width-(drawer()?Math.min(120,width*.15):rail+340)))};}
   function setPanelWidth(value){const {min,max}=panelBounds();panelWidth=Math.round(Math.min(Math.max(min,value),Math.max(min,max)));shell.style.setProperty('--panel-w',panelWidth+'px');paneResizer.setAttribute('aria-valuenow',String(panelWidth));paneResizer.setAttribute('aria-valuemin',String(Math.round(min)));paneResizer.setAttribute('aria-valuemax',String(Math.round(Math.max(min,max))));shell.style.gridTemplateColumns='';}
