@@ -221,3 +221,23 @@ def test_compatibility_bootstrap_is_local_and_bounded():
     assert 'localStorage' in script and 'sessionStorage' in script
     assert 'QuotaExceededError' in script and 'XMLHttpRequest.prototype.open' in script
     assert 'serviceWorker' in script and 'Preview: application' in script
+
+
+def test_sandbox_cookie_relay_never_exposes_cookie_headers():
+    from app.services.preview_docker_provisioner import DockerProvisioner
+    from http.cookiejar import CookieJar, DefaultCookiePolicy
+    from types import SimpleNamespace
+    import json
+    calls=[]
+    def fake_run(args,**kwargs):
+        if args[1]=='inspect':return SimpleNamespace(stdout='job|true',stderr='')
+        payload=json.loads(kwargs['input']);calls.append(payload)
+        return SimpleNamespace(stdout=json.dumps({'status':200,'type':'application/json','body':'e30=', 'cookies':['demo_session=isolated; Path=/api; Secure; HttpOnly'] if len(calls)==1 else []}))
+    jar=CookieJar(policy=DefaultCookiePolicy(allowed_domains=['127.0.0.1','.127.0.0.1']))
+    adapter=DockerProvisioner(run=fake_run)
+    result=adapter.fetch_sandbox_api('a'*64,'job','/api/login',method='POST',cookie_jar=jar)
+    assert 'cookies' not in result and calls[0]['cookie']==''
+    adapter.fetch_sandbox_api('a'*64,'job','/api/auth/me',cookie_jar=jar)
+    assert calls[1]['cookie']=='demo_session=isolated'
+    adapter.fetch_sandbox_api('a'*64,'job','/api/auth/me',cookie_jar=CookieJar())
+    assert calls[2]['cookie']==''

@@ -112,6 +112,7 @@ class WorkerServer(ThreadingHTTPServer):
 
     def stop_job(self, job_id, job, reason):
         job['state'] = 'stopping'
+        job.pop('sandbox_cookie_jar',None)
         job['stop_reason'] = reason
         cid = job.get('container_id')
         if cid:
@@ -495,10 +496,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         self.reply(403,{'error':'unsupported_framework'})
                         return
                     if sandbox_api:
+                        if expected is None:
+                            self.reply(403,{'error':'stale_preview_lease'})
+                            return
                         if method=='OPTIONS':
                             result={'status':204,'type':'text/plain','body':''}
                         else:
-                            result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,
+                            from http.cookiejar import CookieJar, DefaultCookiePolicy
+                            jar=job.get('sandbox_cookie_jar')
+                            if jar is None:
+                                jar=CookieJar(policy=DefaultCookiePolicy(allowed_domains=['127.0.0.1','.127.0.0.1']))
+                                job['sandbox_cookie_jar']=jar
+                            result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,cookie_jar=jar,
                                 encoded=request.get('request_body',''),content_type=request.get('content_type',''),
                                 authorization=request.get('authorization',''))
                     elif method=='HEAD' and not job.get('artifact_root'):

@@ -153,8 +153,8 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
-    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization=''):
-        """Fixed loopback relay. No cookies, host headers, arbitrary destinations or redirects."""
+    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None):
+        """Fixed loopback relay. Only ephemeral sandbox cookies; never browser/account cookies."""
         import base64,json
         from urllib.parse import urlsplit,unquote
         self._require_owned(container_id,job_id)
@@ -173,25 +173,45 @@ class DockerProvisioner:
             raise PreviewProvisioningError('Sandbox request exceeds limit')
         body=base64.b64decode(encoded,validate=True)
         if len(body)>65536:raise PreviewProvisioningError('Sandbox request exceeds limit')
+        # The jar belongs to this worker job and is never sent to the browser.
+        from urllib.request import Request
+        from email.message import Message
+        from types import SimpleNamespace
+        cookie_request=Request('https://127.0.0.1'+path)
+        if cookie_jar is not None:
+            cookie_jar.clear_expired_cookies()
+            cookie_jar.add_cookie_header(cookie_request)
+        cookie_header=cookie_request.get_header('Cookie','')
+        if len(cookie_header)>8192:
+            cookie_jar.clear();cookie_header=''
         # Pass request through stdin rather than command-line args / Docker event logs.
         script = """import sys,json,base64,http.client
 p=json.load(sys.stdin)
 h={}
 if p['type']:h['Content-Type']=p['type']
 if p['auth']:h['Authorization']=p['auth']
+if p['cookie']:h['Cookie']=p['cookie']
 c=http.client.HTTPConnection('127.0.0.1',8080,timeout=5)
 c.request(p['method'],p['path'],body=base64.b64decode(p['body']),headers=h)
 r=c.getresponse()
 b=r.read(262145)
 assert len(b)<=262144
-print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))
+cookies=[v for k,v in r.getheaders() if k.lower()=='set-cookie' and len(v)<=4096][:16]
+print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode(),'cookies':cookies}))
 """
-        payload=json.dumps({'path':path,'method':method,'body':encoded,'type':content_type,'auth':authorization})
+        payload=json.dumps({'path':path,'method':method,'body':encoded,'type':content_type,'auth':authorization,'cookie':cookie_header})
         try:
             proc=self.run((self.docker_binary,'exec','-i',container_id,'python','-c',script),
                 input=payload,capture_output=True,text=True,check=True,timeout=12)
             result=json.loads(proc.stdout)
             if not isinstance(result,dict) or not 200<=result.get('status',0)<=599:raise ValueError()
+            cookies=result.pop('cookies',[])
+            if cookie_jar is not None and isinstance(cookies,list):
+                headers=Message()
+                for value in cookies[:16]:
+                    if isinstance(value,str) and len(value)<=4096 and all(32<=ord(ch)<=126 for ch in value):headers.add_header('Set-Cookie',value)
+                cookie_jar.extract_cookies(SimpleNamespace(info=lambda:headers),cookie_request)
+                if len(cookie_jar)>16:cookie_jar.clear()
             return result
         except (subprocess.SubprocessError,OSError,ValueError,TypeError) as exc:
             raise PreviewProvisioningError('Sandbox API unavailable') from exc
