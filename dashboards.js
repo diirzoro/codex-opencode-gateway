@@ -2560,6 +2560,14 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const providerVisibilityId = providerId => JSON.stringify([providerId]);
   const modelVisibilityId = (providerId, modelId) => JSON.stringify([providerId, modelId]);
 
+  // Dismiss composer dialogs on a genuine backdrop click, not a drag from inside.
+  function dismissOnOutside(dialog){
+    let outsideDown=false;
+    const outside=event=>{const rect=dialog.getBoundingClientRect();return event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom);};
+    dialog.addEventListener('pointerdown',event=>{outsideDown=outside(event);});
+    dialog.addEventListener('pointercancel',()=>{outsideDown=false;});
+    dialog.addEventListener('click',event=>{if(outsideDown&&outside(event)&&dialog.open)dialog.close();outsideDown=false;});
+  }
   chatVisibility.onclick = () => {
     const owner = currentUser?.id;
     const workspaceId = activeWorkspace?.id;
@@ -2570,7 +2578,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const dialog = document.createElement('dialog');
     const title = textElement('h2', tr('Conversation visibility', 'الظهور في المحادثات'));
     dialog.setAttribute('aria-label', title.textContent);
-    dialog.classList.add('chat-model-controls-dialog');
+    dialog.classList.add('chat-model-controls-dialog');dismissOnOutside(dialog);
     const picker = document.createElement('select');
     picker.setAttribute('aria-label', tr('Provider', 'المزوّد'));
     for (const provider of available) picker.add(new Option(provider.name, provider.id));
@@ -2663,7 +2671,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const budgetToggle=btn('budgetFeatureToggle','Budget control','التحكم بالميزانية',()=>{setBudgetPreference(budgetPreference()!==true);},'button ghost small');
   budgetToggle.type='button';budgetToggle.classList.add('budget-feature-toggle');
   function renderBudgetToggle(){const enabled=budgetPreference()===true;budgetToggle.hidden=!currentUser?.id||!window.nativeSession?.active();budgetToggle.setAttribute('role','switch');budgetToggle.setAttribute('aria-checked',String(enabled));budgetToggle.setAttribute('aria-pressed',String(enabled));const track=textElement('span','','budget-switch-track');track.setAttribute('aria-hidden','true');const label=textElement('span',enabled?tr('Budget control: On','التحكم بالميزانية: مفعّل'):tr('Budget control: Off','التحكم بالميزانية: متوقف'));budgetToggle.replaceChildren(label,track);budgetToggle.title=tr('Enable or disable task selection and budget estimates before sending','تشغيل أو إيقاف اختيار نوع المهمة وتقدير الميزانية قبل الإرسال');}
-  function offerBudgetPreference(){const owner=currentUser?.id,workspace=activeWorkspace?.id,session=activeSession?.id,draft=q('promptInput').value;if(document.getElementById('budgetFirstUse'))return;const dialog=document.createElement('dialog');dialog.id='budgetFirstUse';dialog.className='budget-first-use';const title=textElement('h2',tr('Enable budget control?','هل تريد تفعيل التحكم بالميزانية؟'));const note=textElement('p',tr('Choose analysis, implementation or ordinary chat before sending, with a cost estimate for budget stages. You can switch this off or on in the composer controls at any time.','اختر التحليل أو التنفيذ أو المحادثة العادية قبل الإرسال، مع تقدير التكلفة لمراحل الميزانية. يمكنك إيقاف الميزة أو تشغيلها في أدوات المحادثة في أي وقت.'));const buttons=textElement('div','','budget-dialog-footer');const finish=enabled=>{if(currentUser?.id!==owner||activeWorkspace?.id!==workspace||activeSession?.id!==session||q('promptInput').value!==draft){dialog.close();return;}setBudgetPreference(enabled);dialog.close();void q('promptForm').onsubmit({preventDefault(){}});};buttons.append(btn('budgetEnableFirst','Enable','تفعيل',()=>finish(true)),btn('budgetDisableFirst','Normal chat','متابعة بمحادثة عادية',()=>finish(false),'button ghost small'));dialog.append(title,note,buttons);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();}
+  function offerBudgetPreference(){const owner=currentUser?.id,workspace=activeWorkspace?.id,session=activeSession?.id,draft=q('promptInput').value;if(document.getElementById('budgetFirstUse'))return;const dialog=document.createElement('dialog');dialog.id='budgetFirstUse';dialog.className='budget-first-use';dismissOnOutside(dialog);const title=textElement('h2',tr('Enable budget control?','هل تريد تفعيل التحكم بالميزانية؟'));const note=textElement('p',tr('Choose analysis, implementation or ordinary chat before sending, with a cost estimate for budget stages. You can switch this off or on in the composer controls at any time.','اختر التحليل أو التنفيذ أو المحادثة العادية قبل الإرسال، مع تقدير التكلفة لمراحل الميزانية. يمكنك إيقاف الميزة أو تشغيلها في أدوات المحادثة في أي وقت.'));const buttons=textElement('div','','budget-dialog-footer');const finish=enabled=>{if(currentUser?.id!==owner||activeWorkspace?.id!==workspace||activeSession?.id!==session||q('promptInput').value!==draft){dialog.close();return;}setBudgetPreference(enabled);dialog.close();void q('promptForm').onsubmit({preventDefault(){}});};buttons.append(btn('budgetEnableFirst','Enable','تفعيل',()=>finish(true)),btn('budgetDisableFirst','Normal chat','متابعة بمحادثة عادية',()=>finish(false),'button ghost small'));dialog.append(title,note,buttons);dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();}
   const budgetButtons=textElement('div','','composer-budget-actions');
   budgetButtons.style.display='flex';budgetButtons.style.flexWrap='wrap';budgetButtons.style.gap='6px';
   const budgetAnalysis=btn('budgetAnalysis','Analyze project','تحليل المشروع',()=>{if(keepBudgetChoice())void chooseBudget('analysis');});
@@ -2704,7 +2712,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const modeAllowed=budgetPreference()===true&&((mode==='analysis'&&budgetModes.analysis)||(mode==='execution'&&budgetModes.execution));
     if(!modeAllowed)return;
     const dialog=document.createElement('dialog');
-    dialog.className='budget-mode-dialog';
+    dialog.className='budget-mode-dialog';dismissOnOutside(dialog);
     dialog.style.maxWidth='min(95vw,650px)';
     dialog.style.maxHeight='85vh';dialog.style.overflow='auto';
     const header=textElement('h2',mode==='analysis'?
