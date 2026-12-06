@@ -2064,3 +2064,18 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 :root #workspacePage #agentFeed .feed-actions .icon-btn{width:40px;min-width:40px;height:40px}
 }
 :root #workspacePage #agentFeed .message-content{-webkit-user-select:text;user-select:text}
+
+/* Compact price comparison; retain the existing dialog dimensions. */
+.budget-mode-dialog .budget-compact-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;table-layout:fixed}
+.budget-mode-dialog .budget-compact-table th,.budget-mode-dialog .budget-compact-table td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:start;vertical-align:middle;overflow-wrap:anywhere}
+.budget-mode-dialog .budget-compact-table th{font-size:11px;color:var(--muted);font-weight:600;background:var(--panel2)}
+.budget-mode-dialog .budget-compact-table th:first-child{width:51%}
+.budget-mode-dialog .budget-compact-table th:last-child,.budget-mode-dialog .budget-compact-table td:last-child{width:54px;text-align:center}
+.budget-mode-dialog .budget-compact-table strong{font-size:12px;font-weight:650}
+.budget-mode-dialog .budget-compact-table small{display:block;font-size:10px;color:var(--muted);line-height:1.4}
+.budget-mode-dialog .budget-compact-table tr.selected td{background:color-mix(in srgb,var(--primary) 6%,var(--panel))}
+.budget-mode-dialog .budget-square-choice{appearance:none;-webkit-appearance:none;display:inline-grid;place-items:center;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;border:1px solid var(--muted);border-radius:3px;background:var(--panel);cursor:pointer}
+.budget-mode-dialog .budget-square-choice:checked{background:#15803d;border-color:#15803d}
+.budget-mode-dialog .budget-square-choice:checked::after{content:"";width:8px;height:4px;border-left:2px solid white;border-bottom:2px solid white;transform:rotate(-45deg) translateY(-1px)}
+.budget-mode-dialog .budget-square-choice:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.budget-mode-dialog [hidden]{display:none!important}

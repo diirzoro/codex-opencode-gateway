@@ -1516,6 +1516,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!data.connected||data.allowed===false||!data.models?.[values.model]||data.models[values.model].enabled===false)throw Error(tr('Connect this provider to your account and choose an allowed Native model.','اربط هذا المزوّد بحسابك واختر نموذج Native مسموحًا.'));
     chosenProvider=values.provider;chosenModel=values.model;await refreshChoices(chosenProvider,true);saveNativeSelection();
   });controls.append(manualModel);
+  function savedBudgetModel(){try{const id=currentUser?.id;if(!id)return null;const v=JSON.parse(localStorage.getItem('og-model-preference:'+id)||'null');return typeof v?.providerID==='string'&&typeof v?.modelID==='string'&&v.providerID&&v.modelID?v:null;}catch{return null;}}
+  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));}catch{}}
   function saveNativeSelection(){if(window.nativeSession?.active()&&activeSession)window.nativeSession.select(activeSession.id,{providerID:q('providerSelect').value,modelID:q('modelSelect').value,agent:agent.value,variant:nativeVariant.value||undefined});}
   function renderNativeVariants(){
     if(!window.nativeSession?.active()){nativeVariant.hidden=true;return;}
@@ -2671,7 +2673,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const budgetNumber=n=>new Intl.NumberFormat(lang==='ar'?'ar':'en',{maximumFractionDigits:6}).format(n);
   async function chooseBudget(mode){
     const owner=currentUser?.id,workspaceId=activeWorkspace?.id,sessionId=activeSession?.id;
-    const text=q('promptInput').value.trim(),providerId=q('providerSelect').value;
+    const text=q('promptInput').value.trim(),providerId=q('providerSelect').value,preferredModel=q('modelSelect').value;
     if(!owner||!workspaceId||!workAccess||sending||queuing||pendingSubmission||
        anotherProjectRunning||
        ['submitted','waiting_approval'].includes(activeSession?.execution_status)||
@@ -2700,7 +2702,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       tr('Analyze by budget','تحليل بميزانيتي'):tr('Execute by budget','تنفيذ بميزانيتي'));
     const status=textElement('p',tr('Loading models…','جارٍ تحميل النماذج…'));
     const cards=textElement('div','','budget-model-choices');
-    cards.style.display='grid';cards.style.gap='8px';cards.style.maxHeight='40vh';cards.style.overflow='auto';
+    cards.style.maxHeight='40vh';cards.style.overflow='auto';
     const capNote=textElement('p',tr(
       'This estimate covers the current request and known context. Attachments, extra file reads and model calls can increase usage. Provider balance is unknown and a per-task dollar cap is unavailable.',
       'يشمل التقدير الطلب الحالي والسياق المعروف. قد تزيد المرفقات وقراءة الملفات والاستدعاءات الإضافية من الاستهلاك. رصيد المزوّد غير معروف وسقف الدولار للمهمة غير متاح.'));
@@ -2751,7 +2753,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const choices=textElement('div','','budget-dialog-footer');choices.style.display='flex';choices.style.gap='10px';
     choices.style.flexWrap='wrap';
     choices.append(close,reanalyze,proceed);
-    dialog.append(header,status,reuseScope,planPreview,search,cards,capNote,reminder,choices);
+    const changeModel=btn('budgetChangeModel','Change model','تغيير النموذج',()=>{} ,'button ghost small');
+    changeModel.type='button';changeModel.hidden=true;
+    dialog.append(header,status,reuseScope,planPreview,changeModel,search,cards,capNote,reminder,choices);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
     let option=null, planId=null, inventoryFingerprint=null, stalePlan=false, scopeRequired=false, confirming=false;
@@ -2825,51 +2829,54 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       const needsScopeApproval=()=>stalePlan&&!reuseScope.hidden&&!reuseScopeInput.checked;
       const updateReminder=()=>{reminder.textContent='';};
       reuseScopeInput.onchange=updateReminder;
+      option=entries.find(entry=>entry.model.id===preferredModel)||null;
+      let expanded=!option;
       function renderBudgetChoices(){
-        if(search.disabled)return;
         const query=search.value.trim().toLocaleLowerCase();
-        const results=entries.filter(({provider,model})=>
-          [provider.id,provider.name,model.id,model.name].join(' ').toLocaleLowerCase().includes(query));
+        const results=(expanded?entries.filter(({provider,model})=>
+          [provider.id,provider.name,model.id,model.name].join(' ').toLocaleLowerCase().includes(query)):option?[option]:[]);
         results.sort((a,b)=>{
           if(a.amount===null&&b.amount!==null)return 1;
           if(b.amount===null&&a.amount!==null)return -1;
           return ((a.amount??0)-(b.amount??0))||
             String(a.model.name||a.model.id).localeCompare(String(b.model.name||b.model.id));
         });
+        search.hidden=!expanded;
+        changeModel.hidden=!option;
+        changeModel.textContent=expanded?tr('Use selected model','استخدم النموذج المحدد'):tr('Change model','تغيير النموذج');
         cards.replaceChildren();
-        option=null;updateReminder();
         status.textContent=scopeRequired?
-          tr('Run Analysis again to create a plan with an explicit file list.',
-             'أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
-          stalePlan?tr('Project files have changed since the last analysis.',
-             'تغيّرت ملفات المشروع منذ التحليل السابق.'):
-          results.length?
-            tr('Choose a model.','اختر نموذجًا.'):
-            tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
-        for(const entry of results.slice(0,150)){
-          const label=document.createElement('label');label.style.display='block';
-          label.style.border='1px solid var(--border, #aaa)';label.style.padding='9px';
-          label.style.borderRadius='8px';
-          const radio=document.createElement('input');radio.type='radio';radio.name='budget-model-choice';
-          const title=textElement('strong',' '+entry.provider.name+' / '+(entry.model.name||entry.model.id));
-          const price=entry.amount===null?tr('Price unknown','السعر غير معروف'):
-            entry.amount===0?tr('Listed $0 · free quota unconfirmed','السعر المدرج صفر · الحصة المجانية غير مؤكدة'):
-            '≈ $'+budgetNumber(entry.minimum)+'–$'+budgetNumber(entry.amount);
-          const description=textElement('small',price+
-            ' · '+tr('Input','إدخال')+' ≈ '+entry.minInput+'–'+entry.input+
-            ' · '+tr('Output','إخراج')+' ≈ '+entry.minOutput+'–'+entry.output);
-          description.style.display='block';
-          radio.onchange=()=>{option=entry;updateReminder();};
-          if(mode==='analysis'&&entry.model.id===p.default_model&&
-             entry.amount===0&&entry.model.platform_locked===true){
-            radio.checked=true;
-            radio.onchange();
-          }
-          label.append(radio,title,description);cards.append(label);
+          tr('Run Analysis again to create a plan with an explicit file list.','أعد التحليل لإنشاء خطة تتضمن قائمة ملفات محددة.'):
+          stalePlan?tr('Project files have changed since the last analysis.','تغيّرت ملفات المشروع منذ التحليل السابق.'):
+          option?tr('Selected model · review estimated cost','النموذج المعتمد · راجع تقدير التكلفة'):
+          results.length?tr('Choose a model.','اختر نموذجًا.'):tr('No authorized models match.','لا توجد نماذج مصرّح بها تطابق البحث.');
+        const table=document.createElement('table');table.className='budget-compact-table';
+        const head=document.createElement('thead'),heading=document.createElement('tr'),body=document.createElement('tbody');
+        for(const title of [tr('Model','النموذج'),tr('Estimated price','السعر التقديري'),tr('Select','اختيار')]){
+          const th=textElement('th',title);th.scope='col';heading.append(th);
         }
-        if(results.length>150)cards.append(textElement('small',tr(
-          'Use search to find models beyond the first 150 results.','استخدم البحث للوصول إلى النماذج بعد أول 150 نتيجة.')));
+        head.append(heading);table.append(head,body);
+        for(const entry of results.slice(0,150)){
+          const row=document.createElement('tr');row.classList.toggle('selected',entry===option);
+          const model=document.createElement('td'),priceCell=document.createElement('td'),pick=document.createElement('td');
+          const title=textElement('strong',entry.model.name||entry.model.id);
+          const provider=textElement('small',entry.provider.name);
+          model.append(title,provider);
+          const price=entry.amount===null?tr('Unknown','غير معروف'):
+            entry.amount===0?'$0': '≈ $'+budgetNumber(entry.minimum)+'–$'+budgetNumber(entry.amount);
+          priceCell.append(textElement('span',price));
+          const estimate=textElement('small',tr('In','إدخال')+' '+entry.minInput+'–'+entry.input+' · '+tr('Out','إخراج')+' '+entry.minOutput+'–'+entry.output);
+          priceCell.append(estimate);
+          if(entry.amount===0)priceCell.append(textElement('small',tr('Quota unconfirmed','الحصة غير مؤكدة')));
+          const radio=document.createElement('input');radio.type='radio';radio.name='budget-model-choice';radio.className='budget-square-choice';
+          radio.setAttribute('aria-label',tr('Select ','اختيار ')+(entry.model.name||entry.model.id));radio.checked=entry===option;
+          radio.onchange=()=>{option=entry;expanded=false;updateReminder();renderBudgetChoices();changeModel.focus();};
+          pick.append(radio);row.append(model,priceCell,pick);body.append(row);
+        }
+        cards.append(table);
+        if(results.length>150)cards.append(textElement('small',tr('Search for more models.','ابحث عن نماذج إضافية.')));
       }
+      changeModel.onclick=()=>{expanded=!expanded;search.value='';renderBudgetChoices();if(expanded)search.focus();};
       search.oninput=renderBudgetChoices;
       renderBudgetChoices();
       proceed.onclick=async()=>{
@@ -2902,6 +2909,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           // The native budget signature and prompt admission both validate current policy.
           // Do not repeat the Gateway catalog request after the user approves.
           if(!current())return;
+          chosenProvider=selected.provider.id;chosenModel=selected.model.id;
+          q('modelSelect').value=chosenModel;
+          persistBudgetModel(chosenProvider,chosenModel);
+          if(activeSession)window.nativeSession.select(activeSession.id,{providerID:chosenProvider,modelID:chosenModel,agent:agent.value});
           budgetApproval={mode,providerID:selected.provider.id,modelID:selected.model.id,
             estimatedInput:selected.input,estimatedOutput:selected.output,
             approvalId:crypto.randomUUID(),approvedAt:Date.now(),
@@ -3098,6 +3109,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(preferredProvider)chosenProvider=preferredProvider;
     if(!providers.some(p=>p.id===chosenProvider)){chosenProvider='';chosenModel='';}
     if(!chosenProvider){
+      const saved=savedBudgetModel();
+      if(saved&&providers.some(p=>p.id===saved.providerID&&p.connected&&p.allowed!==false)){chosenProvider=saved.providerID;chosenModel=saved.modelID;}
+    }
+    if(!chosenProvider){
       const configured=snapshot.config?.model;
       const connected=providers.filter(p=>p.connected&&p.allowed!==false);
       const configuredProvider=connected.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));
@@ -3109,7 +3124,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);
     }
     if(providers.some(p=>p.id===chosenProvider))q('providerSelect').value=chosenProvider;
-    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel='';models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;renderNativeVariants();saveNativeSelection();updateSend();};models();
+    q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel='';models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;persistBudgetModel(q('providerSelect').value,chosenModel);renderNativeVariants();saveNativeSelection();updateSend();};models();
   }
   refreshChoices=async function(preferredProvider='',force=false){
     if(!activeWorkspace)return;
@@ -3257,7 +3272,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!workAccess)await refreshEntitlement();
     if(!workAccess){toast(tr('Subscribe to resume this conversation.','اشترك لاستئناف هذه المحادثة.'));return;}
     saveNativeDraft();window.resetWorkspaceQueue?.();activityStage.textContent=activitySummary.textContent='';await originalSession(session);if(activeSession?.id!==session.id)return;
-    if(window.nativeSession?.active()){restoreNativeDraft();const selected=window.nativeSession.selection(session.id);chosenProvider=selected?.providerID||activeSession.model?.providerID||'';chosenModel=selected?.modelID||activeSession.model?.id||'';chosenAgent=selected?.agent||activeSession.agent||'';await refreshChoices(chosenProvider);}
+    if(window.nativeSession?.active()){restoreNativeDraft();const selected=window.nativeSession.selection(session.id);const saved=savedBudgetModel();chosenProvider=saved?.providerID||selected?.providerID||activeSession.model?.providerID||'';chosenModel=saved?.modelID||selected?.modelID||activeSession.model?.id||'';chosenAgent=selected?.agent||activeSession.agent||'';await refreshChoices(chosenProvider);}
     if(drawer())closePane();
     sessionRows=sessionRows.map(row=>row.id===session.id?{...row,...activeSession}:row);
     let saved=null;try{saved=JSON.parse(sessionStorage.getItem('og-submit:'+currentUser.id+':'+session.id)||'null');}catch(error){}
