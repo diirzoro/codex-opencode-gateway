@@ -145,16 +145,16 @@
       d.addEventListener('close',()=>d.remove(),{once:true});
       box.append(d);d.showModal();return d;
     }
-    function editor(isNew){
+    function editor(isNew,selected=null){
       if(!loaded||busy)return;
-      const form=node('form','','manage-form'),name=input(form,tr('Private repository','المستودع الخاص'),'repository','text',isNew?'':saved?.repository?.full_name||'');
+      const form=node('form','','manage-form'),name=input(form,tr('Private repository','المستودع الخاص'),'repository','text',isNew?'':selected?.repository?.full_name||'');
       name.placeholder='owner/repository';name.required=true;name.dir='ltr';
-      const app=input(form,'App ID','app_id','number',isNew?'':saved?.app_id||'');
-      const installation=input(form,'Installation ID','installation_id','number',isNew?'':saved?.installation_id||'');
+      const app=input(form,'App ID','app_id','number',isNew?'':selected?.app_id||'');
+      const installation=input(form,'Installation ID','installation_id','number',isNew?'':selected?.installation_id||'');
       for(const field of [app,installation]){field.min='1';field.step='1';field.required=true;field.dir='ltr';}
       const key=input(form,tr('Private key (.pem)','المفتاح الخاص (.pem)'),'private_key','file');key.accept='.pem';
-      key.required=isNew||!saved?.key_configured;
-      form.append(node('small',isNew?tr('Saving a new repository replaces the active connection after verification.','حفظ مستودع جديد يستبدل الربط النشط بعد نجاح التحقق.'):tr('Leave the key empty to keep the saved key.','اترك المفتاح فارغًا للاحتفاظ بالمفتاح المحفوظ.')));
+      key.required=isNew||!selected?.key_configured;
+      form.append(node('small',isNew?tr('The repository is saved after verification. Choose which repository is active.','يُحفظ المستودع بعد التحقق ويمكنك اختيار المستودع النشط.'):tr('Leave the key empty to keep the saved key.','اترك المفتاح فارغًا للاحتفاظ بالمفتاح المحفوظ.')));
       const alert=node('p');alert.setAttribute('role','alert');
       const actions=node('div','','action-form-actions'),save=node('button',tr('Save information','حفظ المعلومات'),'button');save.type='submit';
       actions.append(save,button(tr('Cancel','إلغاء'),()=>{if(!busy)d.close();}));form.append(alert,actions);
@@ -164,8 +164,7 @@
         try{
           const file=key.files[0];
           if(file&&file.size>32768)throw new Error(tr('Key file too large','ملف المفتاح كبير جدًا'));
-          if(isNew&&saved?.repository&&!await window.confirmAction(tr('Replace the current active preview repository?','هل تريد استبدال مستودع المعاينة النشط الحالي؟')))return;
-          const payload={repository:name.value.trim(),app_id:Number(app.value),installation_id:Number(installation.value),private_key:file?await file.text():null};
+          const payload={operation:'save',previous_repository:isNew?null:selected.repository.full_name,repository:name.value.trim(),app_id:Number(app.value),installation_id:Number(installation.value),private_key:file?await file.text():null};
           try{render(await api(endpoint,{method:'PUT',body:JSON.stringify(payload)}));status.textContent=tr('Settings verified and saved','تم التحقق وحفظ المعلومات بنجاح');d.close();}
           finally{payload.private_key=null;}
         }catch(error){alert.textContent=error.message;}finally{key.value='';save.disabled=false;}
@@ -173,9 +172,9 @@
     }
     const add=button(tr('+ Add new','+ إضافة جديد'),()=>editor(true));add.className='button';add.disabled=true;
     header.append(heading,add);box.prepend(header);
-    function details(){
+    function details(selected){
       const content=node('div','','preview-settings-details');
-      for(const [label,value] of [[tr('Repository','المستودع'),saved.repository.full_name],['App ID',saved.app_id||'—'],['Installation ID',saved.installation_id||'—'],[tr('Private key','المفتاح الخاص'),saved.key_configured?tr('Saved securely','محفوظ بشكل آمن'):tr('Not configured','غير مهيأ')]]){
+      for(const [label,value] of [[tr('Repository','المستودع'),selected.repository.full_name],['App ID',selected.app_id||'—'],['Installation ID',selected.installation_id||'—'],[tr('Private key','المفتاح الخاص'),selected.key_configured?tr('Saved securely','محفوظ بشكل آمن'):tr('Not configured','غير مهيأ')]]){
         const line=node('div');line.append(node('strong',label),node('span',String(value)));content.append(line);
       }
       modal(tr('Repository details','تفاصيل المستودع'),content);
@@ -185,17 +184,23 @@
       const table=node('table','','manage-grid'),wrap=node('div','','manage-grid-wrap'),head=node('thead'),hr=node('tr'),tbody=node('tbody');
       for(const label of [tr('Repository','المستودع'),tr('Status','الحالة'),tr('Actions','الإجراءات')])hr.append(node('th',label));
       head.append(hr);table.append(head,tbody);wrap.append(table);summary.append(wrap);
-      const r=node('tr');tbody.append(r);
-      if(!data.repository){const cell=node('td',tr('No repository linked','لا يوجد مستودع مرتبط'));cell.colSpan=3;r.append(cell);return;}
-      const name=node('td',data.repository.full_name),state=node('td'),actions=node('td'),controls=node('div','','manage-actions');
-      name.dir='ltr';name.style.textAlign='start';
-      const badge=node('span',data.key_configured?tr('Connected','مرتبط'):tr('Key required','المفتاح مطلوب'),data.key_configured?'preview-connected':'preview-pending');state.append(badge);
-      controls.append(action('icon-eye',tr('View details','عرض التفاصيل'),()=>{if(!busy)details();}),action('icon-edit',tr('Edit','تعديل'),()=>editor(false)),action('refresh',tr('Update / verify','تحديث / تحقق'),()=>exclusive(async()=>{
-        render(await api(endpoint,{method:'PUT',body:JSON.stringify({repository:saved.repository.full_name,app_id:saved.app_id,installation_id:saved.installation_id})}));status.textContent=tr('Settings verified and saved','تم التحقق وحفظ المعلومات');
-      })),action('icon-trash',tr('Unlink','إلغاء الربط'),()=>exclusive(async()=>{
-        if(!await window.confirmAction(tr('Unlink preview repository and remove its saved App key?','إلغاء ربط مستودع المعاينة وحذف مفتاح تطبيقه المحفوظ؟')))return;
-        render(await api(endpoint,{method:'PUT',body:JSON.stringify({repository:null})}));status.textContent=tr('Repository unlinked','تم إلغاء الربط');
-      }),true));actions.append(controls);r.append(name,state,actions);
+      const rows=data.repositories||[];
+      if(!rows.length){const r=node('tr'),cell=node('td',tr('No repository linked','لا يوجد مستودع مرتبط'));cell.colSpan=3;r.append(cell);tbody.append(r);return;}
+      for(const selected of rows){
+        const r=node('tr'),name=node('td',selected.repository.full_name),state=node('td'),actions=node('td'),controls=node('div','','manage-actions');
+        name.dir='ltr';name.style.textAlign='start';
+        state.append(node('span',selected.key_configured?(selected.active?tr('Active','نشط'):tr('Linked','مرتبط')):tr('Key required','المفتاح مطلوب'),selected.key_configured?'preview-connected':'preview-pending'));
+        const update=async(operation)=>exclusive(async()=>{
+          render(await api(endpoint,{method:'PUT',body:JSON.stringify({operation,repository:selected.repository.full_name})}));
+          status.textContent=operation==='activate'?tr('Active repository updated','تم تغيير المستودع النشط'):tr('Connection and Actions permission verified','تم التحقق من الربط وصلاحية Actions');
+        });
+        controls.append(action('icon-eye',tr('View details','عرض التفاصيل'),()=>{if(!busy)details(selected);}),action('icon-edit',tr('Edit','تعديل'),()=>editor(false,selected)),action('refresh',tr('Verify connection','التحقق من الربط'),()=>update('verify')));
+        if(!selected.active&&selected.key_configured)controls.append(button(tr('Activate','تفعيل'),()=>update('activate')));
+        controls.append(action('icon-trash',tr('Unlink','إلغاء الربط'),()=>exclusive(async()=>{
+          if(!await window.confirmAction(tr('Unlink this preview repository and remove its saved key?','إلغاء ربط هذا المستودع وحذف مفتاحه المحفوظ؟')))return;
+          render(await api(endpoint,{method:'PUT',body:JSON.stringify({operation:'unlink',repository:selected.repository.full_name})}));status.textContent=tr('Repository unlinked','تم إلغاء الربط');
+        }),true));actions.append(controls);r.append(name,state,actions);tbody.append(r);
+      }
     }
     box.append(summary,status);
     try{render(await api(endpoint));}catch(error){status.textContent=error.message;}

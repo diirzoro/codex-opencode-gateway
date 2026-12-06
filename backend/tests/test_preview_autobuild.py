@@ -462,4 +462,27 @@ def test_external_fallback_is_narrow(status, detail, expected):
 def test_preview_settings_hide_private_key():
     from app.routes.admin import public_preview_settings
     data = public_preview_settings({"preview_app": {"app_id": 123, "installation_id": 456, "private_key": "secret"}})
-    assert data == {"repository": None, "app_id": 123, "installation_id": 456, "key_configured": True}
+    assert not data["key_configured"] and data["repositories"] == []
+
+
+def test_preview_repository_register_migrates_existing_and_hides_keys():
+    from app.routes.admin import public_preview_settings
+    from app.services.github_app_config import preview_records
+    old = {"preview_repository": {"full_name": "owner/first", "template_sha": "a"*40},
+           "preview_app": {"app_id": 1, "installation_id": 2, "private_key": "secret"}}
+    records, active = preview_records(old)
+    assert active == "owner/first"
+    records["owner/second"] = {"repository": {"full_name": "owner/second"}, "app": {"app_id": 3, "installation_id": 4, "private_key": "secret2"}}
+    output = public_preview_settings({"preview_repositories": records, "preview_active": active})
+    assert len(output["repositories"]) == 2
+    assert output["repositories"][0]["active"] and not output["repositories"][1]["active"]
+    assert "private_key" not in json.dumps(output) and "secret" not in json.dumps(output)
+
+
+def test_zip_preview_does_not_fall_back_to_customer_app(monkeypatch):
+    from app.services import github_app_config, github_preview_build
+    from fastapi import HTTPException
+    monkeypatch.setattr(github_app_config, "read", lambda db: {"preview_repository": {"full_name": "owner/old"}})
+    with pytest.raises(HTTPException) as error:
+        github_preview_build.zip_runner_credentials(None, write=True)
+    assert error.value.status_code == 503

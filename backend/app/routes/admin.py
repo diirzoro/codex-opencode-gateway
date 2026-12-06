@@ -1659,17 +1659,28 @@ class PreviewRepositoryIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     repository: str | None = Field(default=None, max_length=141,
                                    pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
-
+    previous_repository: str | None = Field(default=None, max_length=141,
+                                   pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$")
     app_id: int | None = Field(default=None, gt=0)
     installation_id: int | None = Field(default=None, gt=0)
     private_key: str | None = Field(default=None, max_length=32768)
+    operation: Literal["save", "verify", "activate", "unlink"] = "save"
 
 
 def public_preview_settings(values):
-    app = values.get("preview_app") or {}
-    return {"repository": values.get("preview_repository"),
-            "app_id": app.get("app_id"), "installation_id": app.get("installation_id"),
-            "key_configured": bool(app.get("private_key"))}
+    from ..services import github_app_config
+    records, active = github_app_config.preview_records(values)
+    rows = []
+    for name, record in sorted(records.items()):
+        app = record.get("app") or {}
+        rows.append({"repository": record["repository"], "app_id": app.get("app_id"),
+                     "installation_id": app.get("installation_id"),
+                     "key_configured": bool(app.get("private_key")), "active": name == active})
+    selected = next((row for row in rows if row["active"]), None) or {}
+    return {"repositories": rows, "active_repository": active,
+            "repository": selected.get("repository"), "app_id": selected.get("app_id"),
+            "installation_id": selected.get("installation_id"),
+            "key_configured": selected.get("key_configured", False)}
 
 
 @router.get("/github-preview-repository")
@@ -1682,16 +1693,52 @@ def github_preview_repository(_: User = Depends(require_admin), db: Session = De
 def set_github_preview_repository(data: PreviewRepositoryIn, actor: User = Depends(require_admin),
                                   db: Session = Depends(get_db)):
     from ..services import github_app_config, github_preview_build
-    prior = (github_app_config.read(db) or {}).get("preview_app") or {}
-    app = None
-    if data.repository and (data.app_id or data.installation_id or data.private_key or prior):
+    from sqlalchemy import text
+    if not github_app_config.schema_ready(db):
+        raise HTTPException(503, "Encrypted GitHub settings are unavailable")
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(6070262)"))
+        db.execute(text("SELECT id FROM github_app_settings WHERE id=1 FOR UPDATE"))
+    values = github_app_config.read(db) or {}
+    records, active = github_app_config.preview_records(values)
+    name = data.repository.lower() if data.repository else None
+    previous = data.previous_repository.lower() if data.previous_repository else name
+    if data.operation == "unlink" or not name:
+        target = previous or active
+        if target:
+            records.pop(target, None)
+        if target == active:
+            active = None
+    elif data.operation in ("verify", "activate"):
+        record = records.get(name)
+        if not record or not record.get("app"):
+            raise HTTPException(422, "Independent preview App must be configured")
+        record = dict(record)
+        record["repository"] = github_preview_build.verify_template_repository(db, data.repository, record["app"])
+        records[name] = record
+        if data.operation == "activate":
+            active = name
+    else:
+        if previous != name and previous not in records:
+            raise HTTPException(404, "Previous preview repository not found")
+        if previous != name and name in records:
+            raise HTTPException(409, "Preview repository already exists")
+        prior = (records.get(previous) or {}).get("app") or {}
         app_id = data.app_id or prior.get("app_id")
         installation_id = data.installation_id or prior.get("installation_id")
         key = data.private_key or (prior.get("private_key") if app_id == prior.get("app_id") else None)
         if not app_id or not installation_id or not key:
-            raise HTTPException(422, "Preview App ID, installation ID and private key are required")
+            raise HTTPException(422, "Independent preview App ID, installation ID and private key are required")
+        if str(app_id) == str(github_app_config.effective(settings, db).github_app_id):
+            raise HTTPException(422, "Use a separate GitHub App for preview builds")
         app = {"app_id": app_id, "installation_id": installation_id, "private_key": key}
-    verified = (github_preview_build.verify_template_repository(db, data.repository, app)
-                if data.repository else None)
-    github_app_config.save_preview_repository(db, actor.id, settings, verified, app)
+        verified = github_preview_build.verify_template_repository(db, data.repository, app)
+        if previous != name:
+            records.pop(previous, None)
+        records[name] = {"repository": verified, "app": app}
+        if active is None or active == previous:
+            active = name
+        if len(records) > 20:
+            raise HTTPException(422, "Maximum 20 preview repositories")
+    github_app_config.save_preview_records(db, actor.id, settings, records, active)
     return public_preview_settings(github_app_config.read(db) or {})

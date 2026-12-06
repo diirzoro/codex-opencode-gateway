@@ -119,7 +119,7 @@ def status(db, user, workspace):
             sha = job.get("sha")
             workflow = build.WORKFLOW
             if job.get("uploaded"):
-                repository, token = build.zip_runner_credentials(db)
+                repository, token = build.zip_runner_credentials(db, repository=job["repository"])
                 if repository != job["repository"]:
                     raise HTTPException(409, "The preview build repository changed")
                 workflow = build.ZIP_WORKFLOW

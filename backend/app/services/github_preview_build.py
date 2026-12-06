@@ -181,23 +181,16 @@ def verify_template_repository(db, repository, preview_app=None):
     from ..config import settings
     from . import github_app_config
 
+    if not preview_app:
+        raise HTTPException(422, "Independent preview App is required")
     if preview_app:
         token = preview_app_token(repository, preview_app, write=True)
         workflow = github._api("GET", f"/repos/{repository}/actions/workflows/{ZIP_WORKFLOW}", token=token)
         if workflow.get("state") != "active":
             raise HTTPException(422, "ZIP preview workflow must be active")
-    else:
-        config = github_app_config.effective(settings, db)
-        jwt_token = github._jwt(config)
-        installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
-        token = github._api("POST", f"/app/installations/{int(installation['id'])}/access_tokens",
-                            jwt_token=jwt_token, json={
-                                "repositories": [repository.split("/", 1)[1]],
-                                "permissions": {"contents": "read"},
-                            })["token"]
     info = github._api("GET", f"/repos/{repository}", token=token)
-    if not info.get("private"):
-        raise HTTPException(422, "The preview template repository must be private")
+    if not info.get("private") or info.get("default_branch") != "main":
+        raise HTTPException(422, "Preview repository must be private with main as default branch")
     template = github._api("GET", f"/repos/{repository}/contents/templates/{WORKFLOW}", token=token)
     sha = template.get("sha", "")
     if template.get("type") != "file" or not re.fullmatch(r"[a-f0-9]{40,64}", sha):
@@ -222,26 +215,14 @@ def verify_workspace_workflow(db, connection, project):
 ZIP_WORKFLOW = "gateway-zip-preview.yml"
 
 
-def zip_runner_credentials(db, *, write=False):
-    from ..config import settings
+def zip_runner_credentials(db, *, write=False, repository=None):
     from . import github_app_config
-
-    approved = (github_app_config.read(db) or {}).get("preview_repository")
-    if not approved:
-        raise HTTPException(503, "The preview build repository has not been configured")
-    repository = approved["full_name"]
-    preview_app = (github_app_config.read(db) or {}).get("preview_app")
-    if preview_app:
-        return repository, preview_app_token(repository, preview_app, write=write)
-    config = github_app_config.effective(settings, db)
-    jwt_token = github._jwt(config)
-    installation = github._api("GET", f"/repos/{repository}/installation", jwt_token=jwt_token)
-    permissions = {"actions": "write" if write else "read", "contents": "read"}
-    token = github._api(
-        "POST", f"/app/installations/{int(installation['id'])}/access_tokens",
-        jwt_token=jwt_token, json={"repositories": [repository.split("/", 1)[1]], "permissions": permissions},
-    )["token"]
-    return repository, token
+    records, active = github_app_config.preview_records(github_app_config.read(db) or {})
+    selected = records.get(repository.lower() if repository else active)
+    if not selected or not selected.get("app"):
+        raise HTTPException(503, "Independent preview App is not configured")
+    name = selected["repository"]["full_name"]
+    return name, preview_app_token(name, selected["app"], write=write)
 
 
 def dispatch_zip(repository, token, *, request_id, snapshot_token, source_origin):

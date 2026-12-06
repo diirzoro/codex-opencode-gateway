@@ -1971,8 +1971,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             catch(error){
               if(error.detail?.code!=='external_preview_consent_required')throw error;
               const approved=await window.confirmAction(tr(
-                'This project exceeds the local build limit. Continue with GitHub Actions using the files required to build the preview? Your original project stays in Gateway.',
-                'هذا المشروع يتجاوز حد البناء المحلي. هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام ملفات البناء اللازمة؟ تبقى ملفات مشروعك الأصلية في Gateway.'
+                'This project cannot be built with the local dependency library. Continue with GitHub Actions using the files required to build the preview? Your original project stays in Gateway.',
+                'لا يمكن بناء هذا المشروع بالمكتبة المحلية المتاحة. هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام ملفات البناء اللازمة؟ تبقى ملفات مشروعك الأصلية في Gateway.'
               ),{confirmLabel:tr('Continue preview','متابعة المعاينة')});
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               if(!approved){
@@ -2149,13 +2149,13 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     },'button ghost small');
     button.disabled=Boolean(window.workspaceSubmissionBlocked?.());card.append(button,status);host.append(card);
   };
-  window.openAgentProjectPreview=async(workspaceId,sessionId)=>{
+  window.openAgentProjectPreview=async(workspaceId,sessionId,needsConsent=false)=>{
     const current=()=>document.contains(previewPanel)&&activeWorkspace?.id===workspaceId&&activeSession?.id===sessionId;
     if(!current())return;
     await setPanel('preview');
     if(!current())return;
     if(shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open')))togglePane();
-    await startPreview({attachOnly:true});
+    await startPreview({attachOnly:!needsConsent});
   };
   const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
   [...previewActions.children].forEach((button,index)=>{const label=button.textContent;button.title=label;button.setAttribute('aria-label',label);button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+previewIcons[index]+'</svg>';});

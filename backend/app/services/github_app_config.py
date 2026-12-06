@@ -61,21 +61,37 @@ def save(db,actor_id,base,data):
         values['preview_app'] = prior['preview_app']
         if 'preview_repository' in prior:
             values['preview_repository'] = prior['preview_repository']
+    for field in ('preview_repositories', 'preview_active'):
+        if field in prior:
+            values[field] = prior[field]
     token=credentials.encrypt(json.dumps(values))
     db.execute(text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP'),{'data':token,'actor':actor_id.hex if db.bind.dialect.name=='sqlite' else actor_id})
     db.commit()
 
 
-def save_preview_repository(db, actor_id, base, repository, preview_app=None):
+def preview_records(values):
+    """Normalize the old single configuration without touching customer settings."""
+    records = values.get("preview_repositories")
+    if isinstance(records, dict):
+        return dict(records), values.get("preview_active")
+    repository = values.get("preview_repository")
+    if not repository:
+        return {}, None
+    name = repository["full_name"].lower()
+    return {name: {"repository": repository, "app": values.get("preview_app")}}, name
+
+
+def save_preview_records(db, actor_id, base, records, active):
     if not schema_ready(db) or not credentials.available():
         raise HTTPException(503, "Encrypted GitHub settings are unavailable")
-    if db.bind.dialect.name == 'postgresql':
-        db.execute(text('SELECT id FROM github_app_settings WHERE id=1 FOR UPDATE'))
+    # The caller locks before reading or checking a replacement.
     previous = read(db)
-    values = previous if previous is not None else {key: getattr(base, key) for key in FIELDS}
-    values["preview_repository"] = repository
-    if preview_app is not None or repository is None:
-        values["preview_app"] = preview_app
+    values = dict(previous) if previous is not None else {key: getattr(base, key) for key in FIELDS}
+    values["preview_repositories"] = records
+    values["preview_active"] = active
+    selected = records.get(active) or {}
+    values["preview_repository"] = selected.get("repository")
+    values["preview_app"] = selected.get("app")
     db.execute(
         text('INSERT INTO github_app_settings(id,encrypted_data,updated_by) VALUES(1,:data,:actor) '
              'ON CONFLICT(id) DO UPDATE SET encrypted_data=excluded.encrypted_data,'
