@@ -2899,9 +2899,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         if(!current())return;
         confirming=true;proceed.disabled=true;
         try{
-          const fresh=await api('/api/opencode/catalog/providers?connected_only=true');
-          if(fresh?.budget_modes?.[mode]!==true)throw Error(tr(
-            'Administrator disabled this stage.','عطّلت الإدارة هذه المرحلة.'));
+          // The native budget signature and prompt admission both validate current policy.
+          // Do not repeat the Gateway catalog request after the user approves.
           if(!current())return;
           budgetApproval={mode,providerID:selected.provider.id,modelID:selected.model.id,
             estimatedInput:selected.input,estimatedOutput:selected.output,
@@ -3564,10 +3563,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           return {accepted:true,queued:true};
         }
         if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
-        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError)submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
+        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…'))submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
         // Pi SSE owns reply presentation. The same Pi session now continues.
         return {accepted:true,queued:false};
-      }catch(error){clearSendingPreview();toast(error.message);submissionStatus.textContent=error.message;
+      }catch(error){clearSendingPreview();toast(error.message);if(!submissionStatus.dataset.piProviderError)submissionStatus.textContent=error.message;
         return {accepted:false,reason:error.message,uncertain:Boolean(window.nativeSession?.blocked(activeSession?.id))};
       }finally{draft.restore();sending=false;updateSend();}return;
     }

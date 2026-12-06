@@ -431,12 +431,27 @@
     const live=await coalesce('status:'+row.workspace_id,()=>native(row.workspace_id,'session/status'));
     if(!live||typeof live!=='object'||Array.isArray(live))throw Error('Invalid native session status');
     if(epoch!==generation||owner()!==user||statusReads.get(id)!==sequence||(statusEvents.get(id)||0)!==seen||!valid())return;
-    const state=live[row.runtime_id]?.type&&live[row.runtime_id].type!=='idle'?'submitted':'idle';
+    const entry=live[row.runtime_id];
+    if(entry?.provider_error&&entry.type==='idle'){presentProviderFailure(id,entry.provider_error);return;}
+    const state=entry?.type&&entry.type!=='idle'?'submitted':statuses.get(id)==='failed'?'failed':'idle';
     statuses.set(id,state);
     if(current(id,user))activeSession.execution_status=state;
     window.dispatchEvent(new CustomEvent('workspace-native-execution-changed',{
       detail:{sessionId:id,state}
     }));
+  }
+  function presentProviderFailure(id,kind){
+    const readable=window.nativeDirectTest?.classifyError({kind})?.message||label("Provider request failed.","فشل الطلب لدى المزوّد.");
+    statuses.set(id,"failed");statusEvents.set(id,(statusEvents.get(id)||0)+1);
+    if(current(id,owner())){
+      const status=document.getElementById("submissionStatus");
+      const changed=status?.dataset.piProviderError!==kind;
+      if(status){status.dataset.piProviderError=kind;status.textContent=readable;}
+      const line=document.getElementById("runtimeStatus");if(line)line.textContent=readable;
+      activeSession.execution_status="failed";
+      if(changed)toast(readable);
+      window.dispatchEvent(new CustomEvent("workspace-native-execution-changed",{detail:{sessionId:id,state:"failed"}}));
+    }
   }
   function piReply(id,fragment,final=false){
     if(!current(id,owner())||typeof fragment!=="string")return;
@@ -516,7 +531,11 @@
       }
       if(e.type==="pi.message_update"){
         const part=p.assistantMessageEvent;
-        if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta)piReply(id,part.delta);
+        if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta){
+          const status=document.getElementById("submissionStatus");
+          if(status&&!status.dataset.piProviderError)status.textContent=label("Receiving model reply…","جارٍ استلام رد النموذج…");
+          piReply(id,part.delta);
+        }
         else if(part?.type==="text_end"&&typeof part.content==="string")piReply(id,part.content,true);
         return;
       }
@@ -549,17 +568,7 @@
         }
         return;
       }
-      if(e.type==="pi.provider_error"){
-        const status=document.getElementById("submissionStatus");
-        if(status?.dataset.piProviderError===(p.kind||"provider_error"))return;
-        const failure=window.nativeDirectTest?.classifyError({kind:p.kind||"provider_error"});
-        const readable=failure?.message||label("Provider request failed.","فشل الطلب لدى المزوّد.");
-        if(status){status.dataset.piProviderError=p.kind||"provider_error";status.textContent=readable;}
-        const line=document.getElementById("runtimeStatus");if(line)line.textContent=readable;
-        statuses.set(id,"failed");statusEvents.set(id,(statusEvents.get(id)||0)+1);
-        if(activeSession?.id===id)activeSession.execution_status="failed";
-        toast(readable);return;
-      }
+      if(e.type==="pi.provider_error"){presentProviderFailure(id,p.kind||"provider_error");return;}
       if(/^pi\.tool_execution_(start|update|end)$/.test(e.type)){
         // Pi SDK is the authority. Do not infer tool usage from model prose.
         const tool=String(p.toolName||""),callId=String(p.toolCallId||"");
@@ -619,15 +628,16 @@
           if(submission&&!submission.dataset.piProviderError)submission.textContent=p.aborted?
             label("Request stopped.","تم إيقاف الطلب."):"";
         }
+        window.dispatchEvent(new CustomEvent("workspace-native-execution-changed",{detail:{sessionId:id,state:finalState}}));
         void history(id,true).then(async()=>{
           if(stream!==source||!current(id,user))return;
           await refreshMessages();
-          await window.refreshWorkspaceTodos?.(true);
+          clearPiReply(id);
+          void Promise.resolve().then(()=>window.refreshWorkspaceTodos?.(true)).catch(()=>{});
           // LIVE's project files may have been written while the browser's
           // SSE connection was briefly unavailable. Re-read the owned Pi
           // filesystem after completion, not just after tool events.
           if(location.hostname==='opencode-gateway.codes')filesChanged();
-          clearPiReply(id);
         }).catch(err=>{if(stream===source&&current(id,user))
           document.getElementById("runtimeStatus").textContent=err.message;});
         return;

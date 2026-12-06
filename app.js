@@ -293,7 +293,7 @@ window.nativeDirectTest=(()=>{
     const kind=String(value?.kind||value?.data?.code||'');
     const messages={
       quota_exhausted:['The provider reports that this model’s quota is exhausted.','أبلغ المزوّد عن نفاد حصة هذا النموذج.'],
-      insufficient_balance:[ 'Insufficient provider credit balance. Add credit to your account.','رصيد المزوّد غير كافٍ. أضف رصيدًا إلى حسابك.' ],
+      insufficient_balance:[ 'Insufficient provider credit balance. Add credit to the model provider account, then try again.','لا يوجد رصيد كافٍ لدى مزوّد النموذج. يرجى شحن رصيد المزوّد ثم إعادة المحاولة.' ],
       rate_limited:[ 'Provider request limit reached (not necessarily low balance).','وصلت إلى حد طلبات المزوّد، ولا يعني ذلك بالضرورة نفاد الرصيد.' ],
       invalid_key:[ 'The provider rejected the API key.','المزوّد رفض مفتاح API.' ],
       model_unavailable:[ 'The selected model is unavailable.','النموذج المختار غير متاح لدى المزوّد.' ],
@@ -318,7 +318,8 @@ window.nativeDirectTest=(()=>{
       return {kind:'access_denied',message:withDetail('رفض المزود صلاحية هذا المفتاح (403).')};
     if(/(?:insufficient.{0,30}(?:balance|credit|fund)|not.enough.{0,20}(?:balance|credit)|balance.{0,30}insufficient|402|billing.hard.limit)/i.test(raw))
       return {kind:'insufficient_balance',message:lang==='ar'?'رصيد المزوّد غير كافٍ.':'Insufficient provider credit balance.'};
-    if(/(?:429|quota|rate.limit|free usage exceeded)/i.test(raw))
+    if(/(?:insufficient[ _-]*quota|quota[ _-]*(?:exhausted|exceeded)|free usage exceeded)/i.test(raw))return {kind:'quota_exhausted',message:messages.quota_exhausted[lang==='ar'?1:0]};
+    if(/(?:429|quota|rate.limit)/i.test(raw))
       return {kind:'rate_limited',message:lang==='ar'?'المزوّد رفض الطلب بسبب حدود الاستخدام.':'Provider request limit reached.'};
     if(/(?:model.{0,40}(?:not.found|unavailable|not supported)|invalid.model|(?:404).{0,30}model)/i.test(raw))
       return {kind:'model_unavailable',message:withDetail('الموديل المختار غير متاح لدى المزود.')};

@@ -1158,7 +1158,7 @@ class SdkAgent {
     this.last=Date.now();
     const completedBudget=event.type==="agent_settled"?this.budgetStage:null;
     if(event.type==="agent_start"){
-      this.active=true;this.runSawAssistantText=false;
+      this.active=true;this.runSawAssistantText=false;this.lastProviderFailure=null;
       console.info("[Pi TEST] model run started",this.id.slice(0,15));
     }
     if(event.type==="message_end"&&event.message?.role==="assistant"&&
@@ -1202,6 +1202,7 @@ class SdkAgent {
     if((event.type==="message_end"||event.type==="turn_end")&&event.message?.role==="assistant"&&
        (event.message.stopReason==="error"||event.message.errorMessage)){
       const category=piProviderFailure(event.message);
+      this.lastProviderFailure=category;
       console.warn("[Pi TEST] provider error",this.id.slice(0,15),category);
       const issue=JSON.stringify({type:"pi.provider_error",
         properties:{kind:category}});
@@ -1260,7 +1261,12 @@ class SdkAgent {
           const hasText=assistants.some(message=>Array.isArray(message.content)&&
             message.content.some(part=>part?.type==="text"&&String(part.text||"").trim()));
           const failed=assistants.some(message=>message.stopReason==="error"||message.errorMessage);
-          if(!this.runSawAssistantText&&!hasText&&!failed)this.emitUI("run_outcome",{
+          if(failed){
+            const failure=assistants.findLast(message=>message.stopReason==="error"||message.errorMessage);
+            this.lastProviderFailure=piProviderFailure(failure);
+            this.emitUI("provider_error",{kind:this.lastProviderFailure});
+          }
+          if(!this.runSawAssistantText&&!hasText&&!failed&&!this.lastProviderFailure)this.emitUI("run_outcome",{
             kind:"no_text",pending:Number(this.session.pendingMessageCount)||0
           });
         }
@@ -1390,7 +1396,7 @@ class SdkAgent {
     // Pi SDK prompt() resolves when the full run finishes. Its documented
     // preflightResult("started"|"queued"|"handled") runs before completion.
     const images=Array.isArray(fields.images)?fields.images:[];
-    this.settledObserved=false;
+    this.settledObserved=false;this.lastProviderFailure=null;
     let admissionResolve,admissionReject,admitted=false,startedDisposition=null;
     const admission=new Promise((resolve,reject)=>{
       admissionResolve=resolve;admissionReject=reject;
@@ -1415,9 +1421,10 @@ class SdkAgent {
     }));
     this.running=run;
     run.then(()=>completeAdmission("missing_preflight")).catch(e=>{
+      this.lastProviderFailure=piProviderFailure(e);
       completeAdmission("rejected");
       for(const res of this.events)try{res.write("data: "+JSON.stringify({
-        type:"pi.provider_error",properties:{kind:piProviderFailure(e)}
+        type:"pi.provider_error",properties:{kind:this.lastProviderFailure}
       })+"\n\n");}catch{this.events.delete(res);}
     }).finally(async()=>{
       // A rejected/handled SDK preflight may finish without agent_settled.
@@ -1465,9 +1472,9 @@ class SdkAgent {
 }
 function piProviderFailure(value){
   const raw=[value?.errorMessage,value?.message,value?.data?.message,value?.code,
-    value?.status,value?.statusCode,value?.error?.message].filter(x=>x!=null)
+    value?.status,value?.statusCode,value?.error?.message,value?.error?.code,value?.error?.type,value?.data?.error?.message,value?.data?.error?.code,value?.cause?.message,value?.cause?.code,value?.response?.status,value?.response?.data?.error?.message].filter(x=>x!=null)
     .map(String).join(" ").slice(0,3000).toLowerCase();
-  if(/insufficient[\s_-]*(?:balance|credits?|funds?)|not enough.{0,25}(?:balance|credits?)|balance.{0,30}(?:insufficient|too low)|recharge|top[\s-]?up|no (?:remaining )?credits|credit balance|402|billing[\s_-]*hard[\s_-]*limit/i.test(raw))return "insufficient_balance";
+  if(/insufficient[\s_-]*(?:balance|credits?|funds?)|not enough.{0,25}(?:balance|credits?)|balance.{0,30}(?:insufficient|too low)|recharge|top[\s-]?up|no (?:remaining )?credits|credit balance|(?:balance|credits?).{0,30}(?:exhausted|depleted|zero)|(?:out of|run out of) credits|payment required|credit[\s_-]*limit[\s_-]*(?:reached|exceeded)|402|billing[\s_-]*hard[\s_-]*limit/i.test(raw))return "insufficient_balance";
   if(/insufficient[\s_-]*quota|quota[\s_-]*(?:exceeded|exhausted)|free usage exceeded/i.test(raw))return "quota_exhausted";
   if(/429|rate[\s_-]*limit|too many requests|requests per minute/i.test(raw))return "rate_limited";
   if(/401|unauthori[sz]ed|invalid.{0,20}(?:api[\s_-]*)?key|invalid credentials|authentication failed/i.test(raw))return "invalid_key";
@@ -2489,7 +2496,7 @@ const server=http.createServer(async(req,res)=>{
         cleanPiFinishedFiles(s,a.id);
       }
       return json(res,200,{[a.id]:{type:a.active||a.running||executing.has(a)?"busy":"idle",
-        pending,model:a.runningModel||null}});
+        pending,model:a.runningModel||null,provider_error:a.lastProviderFailure||null}});
     }
     if(pathname==="/event") {
       res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache, no-store",
