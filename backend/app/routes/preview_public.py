@@ -35,8 +35,10 @@ async def browser_asset(ticket: str, asset_path: str, request: Request, db: Sess
         request_body=bytes(body),content_type=content_type,authorization=authorization)
     _, origin = preview_access.origins()
     policy = "sandbox allow-scripts allow-forms; form-action 'none'; frame-ancestors "+gateway
-    if response.headers.get('X-Preview-Sandbox')=='1':
-        policy += "; default-src 'none'; script-src "+origin+" 'unsafe-inline' 'unsafe-eval' blob:; style-src "+origin+" 'unsafe-inline'; img-src "+origin+" data: blob:; font-src "+origin+" data:; connect-src "+origin+"; worker-src blob:; base-uri "+origin+"; object-src 'none'"
+    # Every browser preview may read its isolated relay origin, never internet APIs.
+    # Form events work, but native form navigation and external connections do not.
+    policy += "; default-src 'none'; script-src "+origin+" 'unsafe-inline' 'unsafe-eval' blob:; style-src "+origin+" 'unsafe-inline'; img-src "+origin+" data: blob:; font-src "+origin+" data:; connect-src "+origin+"; worker-src blob:; base-uri "+origin+"; object-src 'none'"
+    if 'X-Preview-Sandbox' in response.headers:
         del response.headers['X-Preview-Sandbox']
     response.headers['Content-Security-Policy']=policy
     response.headers['Referrer-Policy']='no-referrer'
