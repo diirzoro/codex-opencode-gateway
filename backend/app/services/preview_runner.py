@@ -82,6 +82,17 @@ def launch_options(workspace, *, prebuilt=False):
                 break
     if framework == 'php' and workspaces.safe_path(workspace, 'index.php').is_file():
         profile = LaunchProfile('php', ('php', '-S', '0.0.0.0:8080'))
+    node_postgres = False
+    if framework == 'node' and not source_subdir:
+        import json
+        from .preview_node_postgres import profile as postgres_profile
+        try:
+            config = postgres_profile(json.loads(workspaces.file_bytes(workspace, 'package.json', 250000).decode('utf-8-sig')))
+        except (HTTPException, ValueError):
+            config = None
+        if config and all(workspaces.safe_path(workspace, path).is_file() for path in config.values() if path) and any(workspaces.safe_path(workspace, lock).is_file() for lock in ('package-lock.json', 'yarn.lock')):
+            profile = LaunchProfile('node', ('node', config['start']))
+            node_postgres = True
     node_offline = framework == 'node' and profile is not None and workspaces.safe_path(workspace, 'package.json').is_file() and (workspaces.safe_path(workspace, 'package-lock.json').is_file() or workspaces.safe_path(workspace, 'yarn.lock').is_file())
     prebuilt_static=False
     import os
@@ -99,7 +110,7 @@ def launch_options(workspace, *, prebuilt=False):
         build_static = False
     elif build_static:
         profile = LaunchProfile('react_build', ('node',))
-    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'node_offline':node_offline, 'profile_available': profile is not None,
+    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'node_offline':node_offline, 'node_postgres':node_postgres, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
             'internal_port': profile.internal_port if profile else None,
@@ -221,7 +232,9 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
-                                   "framework": framework, "node_offline":info.get('node_offline',False), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+                                   "framework": framework, "node_offline":info.get('node_offline',False), "node_postgres":info.get('node_postgres',False), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+        if info.get('node_postgres') and prepared.get('node_postgres') is not True:
+            raise HTTPException(503, 'Update the Preview worker to enable isolated PostgreSQL')
         if info.get('node_offline') and prepared.get('node_offline') is not True:
             raise HTTPException(503, 'Update the Preview worker to enable offline Node dependencies')
         if resource_limits and prepared.get("resource_limits") != resource_limits:
