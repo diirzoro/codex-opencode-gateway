@@ -14,6 +14,12 @@ from .preview_snapshot import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES, MAX_FILES, priv
 WORKFLOW = "gateway-frontend-preview.yml"
 
 
+class CustomerWorkflowUnavailable(HTTPException):
+    """Repository ownership was checked; its approved workflow is unavailable."""
+    def __init__(self):
+        super().__init__(422, "The repository does not contain the approved preview workflow")
+
+
 def build_target(db, user, project, *, sha, source_directory):
     """Check both Gateway ownership binding and the current GitHub branch head."""
     if project.user_id != user.id or project.source_type != "github":
@@ -204,12 +210,18 @@ def verify_workspace_workflow(db, connection, project):
     approved = (github_app_config.read(db) or {}).get("preview_repository")
     if not approved:
         raise HTTPException(503, "The preview template repository has not been configured")
-    workflow = github._api(
-        "GET", f"/repos/{project.repository}/contents/.github/workflows/{WORKFLOW}",
-        token=github.installation_token(connection), params={"ref": project.remote_branch},
-    )
-    if workflow.get("type") != "file" or workflow.get("sha") != approved.get("template_sha"):
-        raise HTTPException(422, "The repository does not contain the approved preview workflow")
+    token = github.installation_token(connection)
+    try:
+        workflow = github._api(
+            "GET", f"/repos/{project.repository}/contents/.github/workflows/{WORKFLOW}",
+            token=token, params={"ref": project.remote_branch},
+        )
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise CustomerWorkflowUnavailable() from error
+        raise
+    if not isinstance(workflow, dict) or workflow.get("type") != "file" or workflow.get("sha") != approved.get("template_sha"):
+        raise CustomerWorkflowUnavailable()
 
 
 ZIP_WORKFLOW = "gateway-zip-preview.yml"
