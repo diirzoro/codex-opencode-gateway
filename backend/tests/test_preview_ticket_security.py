@@ -806,3 +806,33 @@ def test_preview_supports_submit_handlers_but_blocks_native_form_navigation(monk
     assert 'frame-ancestors https://gateway.example' in policy
     if sandbox:
         assert 'connect-src https://preview.example' in policy
+
+
+def test_local_api_preflight_and_http_errors_have_cors_without_running_project(monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from app.routes import preview_public
+    calls=[]
+    monkeypatch.setattr(preview_public.preview_access,'authorize',lambda *args:(object(),'https://gateway.example','a'*64))
+    monkeypatch.setattr(preview_public.preview_access,'origins',lambda:('https://gateway.example','https://preview.example'))
+    def relay(*args,**kwargs):
+        calls.append(kwargs)
+        raise HTTPException(503,'Preview application is not responding yet')
+    monkeypatch.setattr(preview_public.preview_runner,'fetch_asset',relay)
+    def request(method,origin=b'null',headers=()):
+        return Request({'type':'http','method':method,'scheme':'https','path':'/preview/example/api/auth/login',
+           'query_string':b'','headers':[(b'host',b'preview.example'),(b'origin',origin),*headers]})
+    response=asyncio.run(preview_public.browser_asset('example','api/auth/login',
+        request('OPTIONS',headers=((b'access-control-request-method',b'POST'),(b'access-control-request-headers',b'content-type'))),db=None))
+    assert response.status_code==204 and response.headers['Access-Control-Allow-Origin']=='*'
+    assert not calls
+    with pytest.raises(HTTPException):
+        asyncio.run(preview_public.browser_asset('example','api/auth/login',request('OPTIONS',b'https://external.invalid',
+            ((b'access-control-request-method',b'POST'),)),db=None))
+    with pytest.raises(HTTPException):
+        asyncio.run(preview_public.browser_asset('example','api/auth/login',request('OPTIONS',
+            headers=((b'access-control-request-method',b'POST'),(b'access-control-request-headers',b'cookie'))),db=None))
+    response=asyncio.run(preview_public.browser_asset('example','api/auth/me',request('GET'),db=None))
+    assert response.status_code==503 and response.headers['Access-Control-Allow-Origin']=='*'
+    assert len(calls)==1
