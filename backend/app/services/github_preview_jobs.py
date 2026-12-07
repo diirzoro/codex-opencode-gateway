@@ -153,7 +153,9 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         source_bytes = None
         digest = None
         github_node = info.get('node_postgres') and info.get('node_offline')
-        github_static = info.get('build_static') and info['framework'] in {'vite', 'react'}
+        # The local build switch must never disable GitHub routing. A direct
+        # request for existing dist is handled separately by the prebuilt path.
+        github_static = info['framework'] in {'vite', 'react'}
         supported_build = github_node or github_static
         if not supported_build:
             # Do not silently install a large dependency tree locally just
@@ -166,8 +168,8 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             return preview_runner.start(workspace, fresh=fresh, limits=limits, request_package_approval=False, **resource_kwargs)
         source_bytes = frontend_snapshot(workspace, info['source_subdir'])
         digest = hashlib.sha256(source_bytes).hexdigest()
-        small_local = (not github_node and project.source_type != 'github'
-                       and small_local_build(source_bytes))
+        small_local = (not github_node and info.get('build_static')
+                       and project.source_type != 'github' and small_local_build(source_bytes))
         if github_node and resource and resource['ram_mb'] < 512:
             raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM')
         cached = read_cache(path, ('node-' if github_node else '') + digest) if enabled(db) else None
@@ -186,6 +188,7 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                 offload_busy_build = error.status_code == 503 and error.detail in (
                     'Preview worker start failed: preview_host_headroom_insufficient',
                     'Preview worker start failed: preview_capacity_reached',
+                    'Preview worker start failed: preview_account_runtime_busy',
                 )
                 if not external_fallback(error) and not offload_busy_build:
                     raise
@@ -279,7 +282,9 @@ def status(db, user, workspace):
             if not run or run["status"] != "completed":
                 return pending()
             if run["conclusion"] != "success":
-                raise HTTPException(422, "Preview build failed")
+                raise HTTPException(422, {'code':'github_preview_build_failed',
+                    'message':'GitHub Actions build failed; no preview artifact was published',
+                    'run_id': run['id']})
             artifact = build.matching_artifact(connection, repository=repository,
                                                run_id=run["id"], request_id=request_id, token=token)
             snapshot = build.download_artifact(connection, repository=repository,
