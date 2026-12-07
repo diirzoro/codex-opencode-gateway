@@ -2,7 +2,7 @@
 import json
 import re
 
-ENTRY = re.compile(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?[A-Za-z0-9_.-]*\.(?:js|cjs|mjs)\Z")
+ENTRY = re.compile(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:js|cjs|mjs)\Z")
 
 def profile(manifest):
     if not isinstance(manifest, dict):
@@ -20,7 +20,7 @@ def profile(manifest):
             if not value.endswith(suffix):
                 return None
             value = value[:-len(suffix)]
-        if not ENTRY.fullmatch(value) or any(part in {".", ".."} for part in value.split("/")):
+        if len(value) > 200 or not ENTRY.fullmatch(value) or any(part in {".", ".."} for part in value.split("/")):
             return None
         return value
     start = entry("start")
