@@ -158,6 +158,16 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         job = {"request_id": request_id.hex, "created_at": time.time(),
                "source_directory": directory, "framework": info["framework"],
                "uploaded": project.source_type != "github", "frontend_digest": digest}
+        if not job["uploaded"]:
+            sha = revision(workspace)
+            try:
+                connection = build.build_target(db, user, project, sha=sha, source_directory=directory)
+            except build.CustomerWorkflowUnavailable:
+                # Ownership and remote revision were verified before checking the template.
+                # The explicit consent above covers a temporary platform build snapshot.
+                job["uploaded"] = True
+            else:
+                job["sha"] = sha
         if job["uploaded"]:
             repository, token = build.zip_runner_credentials(db, write=True)
             snapshot_token = preview_snapshot_delivery.create(request_id, source_bytes if source_bytes is not None else frontend_snapshot(workspace,directory))
@@ -167,9 +177,6 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                 source_origin=settings.public_base_url,
             )
         else:
-            sha = revision(workspace)
-            connection = build.build_target(db, user, project, sha=sha, source_directory=directory)
-            job["sha"] = sha
             dispatch = lambda: build.dispatch(connection, repository=project.repository,
                                               branch=project.remote_branch, sha=sha,
                                               source_directory=directory, request_id=request_id)
