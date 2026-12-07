@@ -33,9 +33,10 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
             re.fullmatch(r"/var/lib/preview-worker/jobs/[a-zA-Z0-9_-]{1,64}/src", spec.project_mount) is None or
             any(not isinstance(part, str) or not part or any(ord(ch) < 32 or ord(ch) == 127 for ch in part) for part in spec.argv)):
         raise UnsafeContainerSpec("Invalid fixed worker launch contract")
-    if spec.database not in {"", "mongo", "sqlite"} or (spec.database and not spec.sandbox) or (spec.sandbox and spec.build_only):
+    node_pg = spec.database == "postgres" and spec.offline_node and not spec.sandbox and not spec.build_only
+    if spec.database not in {"", "mongo", "sqlite", "postgres"} or (spec.database and not spec.sandbox and not node_pg) or (spec.sandbox and spec.build_only) or (spec.database == "postgres" and not node_pg):
         raise UnsafeContainerSpec("Invalid sandbox database profile")
-    if spec.offline_node and (spec.sandbox or spec.build_only or spec.database):
+    if spec.offline_node and (spec.sandbox or spec.build_only or (spec.database and not node_pg)):
         raise UnsafeContainerSpec('Invalid offline Node profile')
     memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
     if type(memory) is not int or not 256 <= memory <= 768:
