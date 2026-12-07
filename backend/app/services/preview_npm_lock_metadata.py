@@ -137,8 +137,6 @@ def enrich(snapshot, root, *, approve=False, limit=None):
         if (not isinstance(lock, dict) or lock.get("lockfileVersion") not in (2, 3)
                 or not isinstance(lock.get("packages"), dict)):
             raise npm.PackagePreparationError("A version 2 or 3 package-lock.json is required")
-        if len(lock["packages"]) > npm.MAX_PACKAGES + 1:
-            raise npm.PackagePreparationError("Too many preview build packages")
         missing = []
         for path, item in lock["packages"].items():
             if path == "":
@@ -164,6 +162,8 @@ def enrich(snapshot, root, *, approve=False, limit=None):
             missing.append((item, name, version))
         if not missing:
             return snapshot
+        if len({(name, version) for _, name, version in missing}) > npm.MAX_PACKAGES:
+            raise npm.PackagePreparationError("Too many unresolved preview build packages")
         if limit is not None and len(lock["packages"]) - 1 > limit:
             raise npm.PlanDependencyLimit("Project exceeds its approved package count", metric="packages", limit=limit)
         directory = root / ".registry-metadata"
