@@ -67,13 +67,13 @@ class DockerProvisioner:
             raise PreviewProvisioningError(MESSAGES['invalid_container_spec'],
                 code='invalid_container_spec', operation='run') from exc
         if database_id is not None:
-            if not spec.sandbox or spec.database != "mongo":
+            if not ((spec.sandbox and spec.database == "mongo") or (spec.offline_node and not spec.sandbox and spec.database == "postgres")):
                 raise PreviewProvisioningError("Invalid database attachment")
             self._require_owned(database_id, job_id)
             if self._call(("inspect", "--format", "{{.HostConfig.NetworkMode}}", database_id)) != "none":
                 raise PreviewProvisioningError("Database network is not isolated")
             base = base[:3] + ("container:" + database_id,) + base[4:]
-        elif spec.database == "mongo":
+        elif spec.database in {"mongo", "postgres"}:
             raise PreviewProvisioningError("Isolated database required")
         # docker run --detach returns a container id and does not publish ports.
         args = ("run", "--detach", "--pull", "never", "--name", f"preview-{job_id}",
@@ -98,6 +98,32 @@ class DockerProvisioner:
             image, "--bind_ip", "127.0.0.1", "--wiredTigerCacheSizeGB", "0.25"), timeout=30)
         self._require_owned(cid, job_id)
         return cid
+
+    def launch_postgres(self, job_id, image):
+        """Operator-pinned local image, ephemeral DB, no host network/volumes."""
+        if JOB_ID.fullmatch(job_id) is None or re.fullmatch(r"sha256:[0-9a-f]{64}", image or "") is None:
+            raise PreviewProvisioningError("Pinned PostgreSQL image required")
+        cid = self._call(("run", "--detach", "--pull", "never", "--name", "preview-db-"+job_id,
+            "--label", "opencode.preview.managed=true", "--label", "opencode.preview.job="+job_id,
+            "--network", "none", "--read-only", "--user", "70:70",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--security-opt", "apparmor=opencode-preview",
+            "--memory", "512m", "--memory-swap", "512m", "--cpus", "0.25", "--pids-limit", "128",
+            "--shm-size", "32m",
+            "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=256m,uid=70,gid=70,mode=0700",
+            "--tmpfs", "/var/run/postgresql:rw,nosuid,nodev,noexec,size=8m,uid=70,gid=70,mode=0775",
+            "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
+            "--env", "POSTGRES_USER=preview", "--env", "POSTGRES_DB=preview",
+            "--env", "POSTGRES_PASSWORD=preview_only", "--env", "PGPASSWORD=preview_only",
+            image, "postgres", "-c", "listen_addresses=127.0.0.1", "-c", "shared_buffers=32MB",
+            "-c", "max_connections=20"), timeout=30)
+        self._require_owned(cid, job_id)
+        return cid
+
+    def postgres_ready(self, cid, job_id):
+        self._require_owned(cid, job_id)
+        return self._call(("exec", cid, "psql", "-h", "127.0.0.1", "-U", "preview",
+                           "-d", "preview", "-tAc", "SELECT 1"), timeout=8) == "1"
 
     def database_ready(self, cid, job_id):
         self._require_owned(cid, job_id)
@@ -153,7 +179,7 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
-    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None):
+    def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None, family='python'):
         """Fixed loopback relay. Only ephemeral sandbox cookies; never browser/account cookies."""
         import base64,json
         from urllib.parse import urlsplit,unquote
@@ -199,9 +225,25 @@ assert len(b)<=2097152
 cookies=[v for k,v in r.getheaders() if k.lower()=='set-cookie' and len(v)<=4096][:16]
 print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode(),'cookies':cookies}))
 """
+        if family == 'node':
+            script = """const fs=require('fs'),http=require('http');
+const p=JSON.parse(fs.readFileSync(0,'utf8')),h={};
+if(p.type)h['Content-Type']=p.type;if(p.auth)h.Authorization=p.auth;if(p.cookie)h.Cookie=p.cookie;
+const b=Buffer.from(p.body,'base64');h['Content-Length']=b.length;
+const req=http.request({hostname:'127.0.0.1',port:8080,path:p.path,method:p.method,headers:h,timeout:5000},r=>{
+ const chunks=[];let n=0;r.on('data',c=>{n+=c.length;if(n>2097152){r.destroy();process.exit(3)}chunks.push(c)});
+ r.on('end',()=>{process.stdout.write(JSON.stringify({status:r.statusCode,type:String(r.headers['content-type']||'application/octet-stream'),body:Buffer.concat(chunks).toString('base64'),cookies:(r.headers['set-cookie']||[]).filter(v=>v.length<=4096).slice(0,16)}))});
+});
+req.on('timeout',()=>req.destroy());req.on('error',()=>process.exit(4));req.end(b);
+"""
+            command=('node','-e',script)
+        elif family == 'python':
+            command=('python','-c',script)
+        else:
+            raise PreviewProvisioningError('Unsupported sandbox API runtime')
         payload=json.dumps({'path':path,'method':method,'body':encoded,'type':content_type,'auth':authorization,'cookie':cookie_header})
         try:
-            proc=self.run((self.docker_binary,'exec','-i',container_id,'python','-c',script),
+            proc=self.run((self.docker_binary,'exec','-i',container_id,*command),
                 input=payload,capture_output=True,text=True,check=True,timeout=12)
             result=json.loads(proc.stdout)
             if not isinstance(result,dict) or not 200<=result.get('status',0)<=599:raise ValueError()
