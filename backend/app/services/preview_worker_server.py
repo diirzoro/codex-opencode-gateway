@@ -175,6 +175,12 @@ class WorkerServer(ThreadingHTTPServer):
                         LOGGER.warning('Expired preview cleanup pending')
                     continue
                 if not job.get('container_id') and not job.get('database_id'):
+                    if job.get('node_postgres') and job.get('state') in {'ready','stopping'}:
+                        prepared = job.get('prepared_monotonic')
+                        if job.get('state') == 'stopping' or prepared is None or now-prepared >= POSTGRES_IDLE_SECONDS:
+                            try:self.stop_job(job_id,job,'unused_preview_expired')
+                            except (OSError,ValueError):LOGGER.warning('Unused PostgreSQL preview cleanup pending')
+                        continue
                     if job.get('artifact_root') and job.get('state') in {'running','stopping'}:
                         started=job.get('started_monotonic')
                         if job.get('state')=='stopping' or started is None or now-started>=STATIC_CACHE_TTL_SECONDS:
@@ -428,6 +434,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.server.jobs[job_id]['node_postgres'] = node_postgres
                     if node_postgres:
                         self.server.jobs[job_id]['sandbox'] = True
+                        self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
                     self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"node_postgres": True} if node_postgres else {})})
