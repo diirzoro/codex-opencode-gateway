@@ -314,6 +314,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.reply(503, {"error": "postgres_runtime_not_configured"})
                     return
                 node_offline = framework == 'node' and request.get('node_offline') is True and (selected in {'server.js','index.js'} or node_postgres)
+                prebuilt_node = request.get('prebuilt_node') is True
+                if prebuilt_node and not (node_postgres and node_offline):
+                    self.reply(400, {'error':'unsupported_prebuilt_node_profile'})
+                    return
                 if node_postgres and not node_offline:
                     self.reply(400, {"error": "unsupported_framework"})
                     return
@@ -351,6 +355,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         raise ValueError("oversized snapshot")
                     packages = request.get('packages', [])
                     shared_packages = request.get('shared_packages') is True
+                    if prebuilt_node and (packages or shared_packages):
+                        raise ValueError('Prebuilt Node cannot request package installation')
                     if shared_packages and not (node_offline or profile.family=='react_build'):
                         raise ValueError('Unexpected shared packages')
                     if not isinstance(packages, list) or any(not isinstance(item, dict) or
@@ -386,7 +392,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     try:
                         source = root / "src"
                         source.mkdir(mode=0o700)
-                        extract_into_sandbox(tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:'), source, max_bytes=max_bytes)
+                        extract_into_sandbox(tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:'), source, max_bytes=max_bytes, **({'prebuilt_node': True} if prebuilt_node else {}))
                         # Archive content is owned by the worker; the container
                         # runs under a different UID and requires read access.
                         if selected and not (source / selected).is_file():
@@ -425,7 +431,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 config = preview_node_postgres.from_source(source)
                                 if not config or config['start'] != selected:
                                     raise ValueError('Invalid Node PostgreSQL manifest')
-                                profile = LaunchProfile('node', ('node','-e',preview_node_postgres.runtime_script(config)))
+                                if prebuilt_node and not (source/'node_modules'/'pg'/'package.json').is_file():
+                                    raise ValueError('Prebuilt PostgreSQL dependencies are missing')
+                                profile = LaunchProfile('node', ('node','-e',preview_node_postgres.runtime_script(config, prebuilt=prebuilt_node)))
                                 (root/STATIC_MARKER).write_text('node-postgres-temporary-v1\n')
                             from . import preview_shared_library
                             stage_packages = preview_shared_library.stage_references if shared_packages else preview_npm_cache.stage
@@ -451,7 +459,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
-                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"shared_packages":True} if shared_packages else {}), **({"node_postgres": True} if node_postgres else {})})
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"shared_packages":True} if shared_packages else {}), **({"node_postgres": True} if node_postgres else {}), **({"prebuilt_node": True} if prebuilt_node else {})})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
