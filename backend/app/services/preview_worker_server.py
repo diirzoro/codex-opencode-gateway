@@ -27,7 +27,7 @@ from .preview_worker_archive import extract_into_sandbox
 from .preview_container_spec import ContainerSpec, total_memory_mb, POSTGRES_MEMORY_MB
 from .preview_launch_profiles import PROFILES, LaunchProfile
 from .preview_diagnostics import MESSAGES
-from .preview_host_probe import read_host_telemetry
+from .preview_host_probe import read_host_telemetry, runtime_pool_mb
 from .preview_host_gate import permit_preview
 from .preview_scheduling import DYNAMIC_IDLE_TIMEOUT_SECONDS
 from . import preview_static_artifact
@@ -41,7 +41,6 @@ JOBS = {}
 LOGGER = logging.getLogger('preview.worker')
 MAX_RUNTIME_SECONDS = 900
 POSTGRES_RUNTIME_SECONDS = 600
-POSTGRES_IDLE_SECONDS = 180
 POSTGRES_DB_RAM_MB = POSTGRES_MEMORY_MB
 POSTGRES_APP_DEFAULT_MB = 384
 STATIC_CACHE_TTL_SECONDS = 900
@@ -83,11 +82,24 @@ class WorkerServer(ThreadingHTTPServer):
         self.reaper = Thread(target=self._reap_loop, name='preview-expiry', daemon=True)
         self.reaper.start()
 
+    def _active_reservations(self):
+        active = [job for job in self.jobs.values()
+                  if job.get('container_id') or job.get('database_id') or job.get('state') == 'launching']
+        try:
+            return len(active), sum(total_memory_mb(job['spec']) for job in active)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            # An allocation with an unknown size cannot be reused or ignored.
+            return len(active), None
+
     def _host_admission(self, *, preview_ram_mb=None):
         try:
+            active, reserved = self._active_reservations()
+            if reserved is None:
+                return False
             telemetry = read_host_telemetry(storage=Path('/var/lib/preview-worker/jobs'),
-                                           active_previews=0, trusted_collector=True)
-            return permit_preview(telemetry, **({'preview_ram_mb': preview_ram_mb} if preview_ram_mb is not None else {}))['admitted']
+                                           active_previews=active, trusted_collector=True)
+            return permit_preview(telemetry, reserved_ram_mb=reserved, pool_ram_mb=runtime_pool_mb(),
+                                  **({'preview_ram_mb': preview_ram_mb} if preview_ram_mb is not None else {}))['admitted']
         except (OSError, ValueError):
             return False
 
@@ -177,7 +189,7 @@ class WorkerServer(ThreadingHTTPServer):
                 if not job.get('container_id') and not job.get('database_id'):
                     if job.get('prepared_monotonic') is not None and job.get('state') in {'ready','stopping'}:
                         prepared = job.get('prepared_monotonic')
-                        if job.get('state') == 'stopping' or now-prepared >= (POSTGRES_IDLE_SECONDS if job.get('node_postgres') else DYNAMIC_IDLE_TIMEOUT_SECONDS):
+                        if job.get('state') == 'stopping' or now-prepared >= DYNAMIC_IDLE_TIMEOUT_SECONDS:
                             try:self.stop_job(job_id,job,'unused_preview_expired')
                             except (OSError,ValueError):LOGGER.warning('Unused preview cleanup pending')
                         continue
@@ -190,7 +202,7 @@ class WorkerServer(ThreadingHTTPServer):
                 started = job.get('started_monotonic')
                 active = job.get('activity_monotonic')
                 reason = ('runtime_limit' if started is None or now-started >= (POSTGRES_RUNTIME_SECONDS if job.get('node_postgres') else MAX_RUNTIME_SECONDS)
-                          else 'idle_timeout' if active is None or now-active >= (POSTGRES_IDLE_SECONDS if job.get('node_postgres') else DYNAMIC_IDLE_TIMEOUT_SECONDS)
+                          else 'idle_timeout' if job.get('state') != 'building' and (active is None or now-active >= DYNAMIC_IDLE_TIMEOUT_SECONDS)
                           else None)
                 if reason or job.get('state') == 'stopping':
                     try:
@@ -346,6 +358,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             raise ValueError('Expired preview resource grant')
                     max_bytes = (resource['preview_mb'] if resource else 50) * 1024 * 1024
                     memory = resource['ram_mb'] if resource else None
+                    if memory is None and not node_postgres and not sandbox and profile.family not in {'static','react_build','java'}:
+                        memory = 384
                     if node_postgres and memory is not None:
                         if memory < 512:
                             self.reply(400, {'error':'postgres_memory_limit'})
@@ -492,11 +506,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     self.server.reconcile_orphans()
                     self.server.reap_expired()
-                    if any(item.get('container_id') or item.get('database_id') for item in self.server.jobs.values()):
+                    active, reserved = self.server._active_reservations()
+                    if reserved is None:
                         self.reply(409, {'error': 'preview_capacity_reached'})
                         return
-                    admitted = (self.server.admission() if self.server.custom_admission
-                                else self.server._host_admission(preview_ram_mb=total_memory_mb(job['spec'])))
+                    if not self.server.custom_admission:
+                        required = total_memory_mb(job['spec'])
+                        if reserved + required > runtime_pool_mb():
+                            self.reply(409, {'error': 'preview_capacity_reached'})
+                            return
+                        admitted = self.server._host_admission(preview_ram_mb=required)
+                    else:
+                        admitted = self.server.admission()
                     if not admitted:
                         self.reply(503, {'error': 'preview_host_headroom_insufficient'})
                         return
@@ -587,6 +608,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         self.server.stop_job(job_id, job, "resource_grant_expired")
                         self.reply(409, {"error": "job_already_started"})
                         return
+                    # Readiness can take longer than an idle lease; start
+                    # measuring user inactivity only once the app is available.
+                    job["activity_monotonic"] = self.server.clock()
                     result = {"state": "running", "job_id": job_id, "container_id": cid, "url": None, "mode":"sandbox" if job.get("sandbox") else "dynamic"}
                 elif operation == "status":
                     self.server.reap_expired()
@@ -612,9 +636,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         not hmac.compare_digest(expected,job['artifact_lease'] if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest())):
                         self.reply(409, {'error':'stale_preview_lease'})
                         return
-                    if job.get('sandbox'):
-                        job['activity_monotonic']=self.server.clock()
                     method=request.get('method','GET')
+                    # Only an explicit activity signal tied to the current
+                    # browser lease renews idle time. Asset loads and API polling
+                    # cannot keep abandoned containers running indefinitely.
+                    if request.get('path') == '/api/__gateway_preview_activity__':
+                        if method != 'POST' or expected is None or request.get('request_body'):
+                            self.reply(403, {'error':'stale_preview_lease'})
+                            return
+                        if cid:
+                            job['activity_monotonic'] = self.server.clock()
+                        self.reply(200, {'status':204,'type':'text/plain','body':''})
+                        return
                     api_path=request.get('path','/').split('?',1)[0]
                     sandbox_api=job.get('sandbox') and (api_path=='/api' or api_path.startswith('/api/'))
                     if method not in {'GET','HEAD'} and (not sandbox_api or expected is None):
