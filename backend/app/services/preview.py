@@ -65,8 +65,10 @@ def render(workspace,path='index.html'):
         raise HTTPException(422,'Static preview requires an HTML entry file')
     parser=StaticPreview(workspace,path)
     parser.feed(workspaces.content(workspace,path))
-    policy="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
-    return {"mode":"static","path":path,"html":'<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+''.join(parser.parts),
+    from .preview_fonts import inline_google_fonts
+    policy="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline' data:; font-src data:; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    rendered = inline_google_fonts(''.join(parser.parts))
+    return {"mode":"static","path":path,"html":'<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+rendered,
             "browser_automation":False,"limitations":"Read-only sandboxed HTML preview. Backend servers and browser automation are not configured."}
 
 
