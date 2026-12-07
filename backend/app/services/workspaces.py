@@ -532,12 +532,17 @@ def import_project_archive(archive, destination, headroom):
                 kind = stat.S_IFMT(entry.external_attr >> 16)
                 if (not name or "\\" in name or ":" in name or
                         any(not part or part in {".", ".."} or
-                            any(ord(char) < 32 for char in part) or protected_component(part)
+                            any(ord(char) < 32 or ord(char) == 127 for char in part)
                             for part in parts) or
                         kind not in {0, stat.S_IFREG, stat.S_IFDIR} or
                         entry.flag_bits & 1 or name in seen):
                     raise HTTPException(422, "ZIP contains a protected or unsupported path")
                 seen.add(name)
+                # Skip inert environment templates, never import secret or execution configuration.
+                if any(protected_component(part) for part in parts):
+                    if entry.is_dir() or parts[-1].casefold() != '.env.example' or any(protected_component(part) for part in parts[:-1]):
+                        raise HTTPException(422, "ZIP contains a protected path; remove private configuration or credentials before importing")
+                    continue
                 planned.append((entry, destination.joinpath(*parts)))
                 total += entry.file_size
             if total > headroom:

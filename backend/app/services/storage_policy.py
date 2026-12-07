@@ -76,12 +76,12 @@ def customer_resources(db, user):
                  ("storage_mb", "upload_mb", "preview_mb", "ram_mb", "packages")}
     effective = {"storage_mb": storage,
                  "upload_mb": min(storage, requested["upload_mb"]) if active else storage,
-                 "preview_mb": min(50, requested["preview_mb"]) if active else 50,
+                 "preview_mb": 50,
                  "ram_mb": 768,
                  "sandbox_ram_mb": 256,
                  "packages": min(MAX_PACKAGES, requested["packages"]) if active else count,
                  "dependency_mib": dep_mib}
     return {"active": active, "requested": requested, "effective": effective,
             "ends_at": user.resource_ends_at, "reason": user.resource_reason,
-            "worker_limits_pending": bool(active and (requested["preview_mb"] > 50 or requested["ram_mb"] != 768)),
+            "worker_limits_pending": bool(active and (requested["preview_mb"] != 50 or requested["ram_mb"] != 768)),
             "upload_proxy_limit_verified": False, "xfs_sync_verified": False}

@@ -2585,7 +2585,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   let panelMode='changes',changesStamp=0;
   async function loadChanges(){
     if(!activeWorkspace)return;updateProjectIdentity();const id=activeWorkspace.id,stamp=++changesStamp;diffView.textContent=tr('Loading changes…','جارٍ تحميل التغييرات…');
-    try{const [state,sessionDiff]=await Promise.all([api('/api/workspaces/'+id+'/git/status'),activeSession?api('/api/sessions/'+activeSession.id+'/diff'):Promise.resolve([])]);if(stamp!==changesStamp||activeWorkspace?.id!==id)return;
+    try{const [state,sessionDiff]=await Promise.all([api('/api/workspaces/'+id+'/git/status'),activeSession?api('/api/sessions/'+activeSession.id+'/diff').catch(()=>[]):Promise.resolve([])]);if(stamp!==changesStamp||activeWorkspace?.id!==id)return;
       projectBranch.textContent=tr('Branch: ','الفرع: ')+(state.branch||activeProject?.branch||'—');projectBranch.hidden=!state.branch&&!activeProject?.branch;gitSummary.textContent=state.changes.length+' '+tr('working tree changes','تغييرات نسخة العمل')+' · '+(state.branch||'—')+(state.ahead!==undefined?' · '+state.ahead+tr(' unpushed commits',' commits غير مرسلة'):'');gitState.textContent=state.repository?'GitHub · '+state.repository+' → '+state.remote_branch:tr('Local project · stored on Gateway','مشروع محلي · محفوظ في Gateway');syncGit.hidden=reviewPR.hidden=!state.repository;syncGit.disabled=!state.clean||!state.github_access;reviewPR.href=state.repository?'https://github.com/'+state.repository+'/compare/'+encodeURIComponent(state.remote_branch):'#';changedFiles.replaceChildren();
       q('commitButton').disabled=state.clean||activeProject?.source_type!=='github';q('pushButton').disabled=!state.push_available||activeProject?.source_type!=='github';q('pushButton').textContent=tr('Push to ','Push إلى ')+(state.remote_branch||'—');q('pushButton').title=state.repository?state.repository+' / '+state.remote_branch:tr('No GitHub remote','لا يوجد مستودع GitHub');
       const runtimeFiles=new Map((Array.isArray(sessionDiff)?sessionDiff:[]).map(row=>[row.file,row]));const names=new Set([...state.changes.map(row=>row.path),...runtimeFiles.keys()]);
@@ -2595,7 +2595,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         const b=btn('changed-'+fileIndex++,parts.at(-1),parts.at(-1),async()=>{const patch=runtimeFiles.get(name)?.patch;if(patch){diffView.textContent=patch;return;}const result=await api('/api/workspaces/'+id+'/diff?path='+encodeURIComponent(name));if(stamp===changesStamp&&activeWorkspace?.id===id)diffView.textContent=result.diff||tr('No textual diff','لا يوجد فرق نصّي');});b.title=name;b.dataset.path=name;host.append(b);
       }
       diffView.textContent=names.size?tr('Select a changed file to review its diff.','اختر ملفًا متغيرًا لمراجعة الفرق.'):tr('No changes in this workspace.','لا توجد تغييرات في مساحة العمل.');
-    }catch(error){if(stamp===changesStamp)diffView.textContent=error.message;}
+    }catch(error){if(stamp===changesStamp&&activeWorkspace?.id===id){diffView.textContent=error.message;gitState.textContent=tr('Git status unavailable: ','تعذر التحقق من Git: ')+(error?.message||'—');}}
   }
   async function setPanel(mode){panelMode=mode;projectGroups.hidden=mode!=='changes';previewPanel.hidden=mode!=='preview';changesMode.setAttribute('aria-pressed',String(mode==='changes'));previewMode.setAttribute('aria-pressed',String(mode==='preview'));if(mode==='changes')await Promise.all([loadChanges(),loadProjectGroups()]);}
   function drawer(){return matchMedia('(max-width:1100px)').matches;}
@@ -3271,7 +3271,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(!current())return;
       runtimeReady=snapshot.health?.healthy===true&&snapshot.providers!==null;
       renderProviders(snapshot,preferredProvider);renderAgents(snapshot);
-      q('runtimeStatus').textContent='Pi '+snapshot.version+' · '+snapshot.status;
+      q('runtimeStatus').textContent=['Pi',snapshot.version,snapshot.status].filter(Boolean).join(' · ').replace('Pi · ','Pi · ');
       for(const error of Object.values(snapshot.errors||{}))toast(error.detail);
       performance.measure('Pi providers populated '+workspaceId,{start:started,end:performance.now()});
     }).catch(error=>{if(current()){runtimeReady=false;q('runtimeStatus').textContent=error.message;updateSend();toast(error.message);}});
@@ -3355,7 +3355,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!await usableWorkspace(workspace)){toast(tr('Project files are unavailable. Create or open another project.','ملفات المشروع غير متاحة. أنشئ مشروعًا أو افتح مشروعًا آخر.'));if(navigate)await page('workspaceHomePage');return;}
     saveNativeDraft();window.closeNativeFile?.();if(activeWorkspace?.id!==workspace.id){clearAttachments();storageData=null;storageChip.textContent='';}detailLoads.delete(workspace.id);stopEvents();workspaceSelectionRevision++;activeProject=project;activeWorkspace=workspace;activeSession=null;restoreNativeDraft();window.resetWorkspaceQueue?.();window.resetWorkspaceQuestions?.();window.refreshWorkspaceTodos?.(true);retrySubmission.hidden=true;submissionStatus.textContent='';capabilityView.open=false;capabilityWorkspace='';capabilityBody.replaceChildren();activityStage.textContent=activitySummary.textContent='';try{localStorage.setItem('og-workspace',workspace.id);}catch(error){}
     discovery++;modelRequest++;chatProviderSnapshot=null;chosenAgent=chosenProvider=chosenModel='';providers=[];runtimeReady=agentsReady=modelsReady=false;retryModels.hidden=true;q('providerSelect').replaceChildren(new Option(tr('Loading providers…','جارٍ تحميل المزوّدات…'),''));q('modelSelect').replaceChildren(new Option(tr('Model','النموذج'),''));events.replaceChildren();changesStamp++;changedFiles.replaceChildren();diffView.textContent='';clearPreview();previewStatus.textContent=tr('Select Start to check this project’s preview availability.','اختر التشغيل للتحقق من توفر معاينة هذا المشروع.');previewPath.hidden=false;filesTree.replaceChildren();filesStatus.textContent=tr('Loading files…','جارٍ تحميل الملفات…');
-    q('stopAgent').disabled=true;q('workspaceRepo').textContent=project.name;q('workspaceBranch').textContent=project.branch||'—';
+    q('stopAgent').disabled=true;q('workspaceRepo').textContent=project.repository||project.name;q('workspaceBranch').textContent=project.branch||'—';gitState.textContent=project.source_type==='github'?tr('GitHub: checking…','GitHub: جارٍ التحقق…'):tr('Local project · stored on Gateway','مشروع محلي · محفوظ في Gateway');
     renderWorkspaceEmpty();q('promptInput').value=pendingIdea;window.resizeWorkspaceComposer?.();pendingIdea='';agent.hidden=false;agent.replaceChildren(new Option(tr('Pi default','افتراضي Pi'),''));updateSend();
     if(!navigate){
       syncWorkspacePolling();
@@ -3768,13 +3768,15 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const dialog=document.createElement('dialog');dialog.className='workspace-repository-dialog';dialog.setAttribute('aria-label',tr('GitHub repository and branch','مستودع وفرع GitHub'));
     const close=btn('repositoryClose','Close','إغلاق',()=>dialog.close()),feedback=textElement('p',tr('Loading authorized repositories…','جارٍ تحميل المستودعات المصرّح بها…'),'api-message');feedback.setAttribute('role','status');
     dialog.append(title('GitHub repository / branch','مستودع GitHub / الفرع'),close,text('p','Your repository stays in GitHub. Pi works on a server-side working copy. Commit and push are separate explicit actions.','يبقى المستودع في GitHub. يعمل Pi على نسخة عمل بالخادم. Commit وPush إجراءان منفصلان باختيارك.'),feedback);
-    document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+    document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});dialog.showModal();
     try{
       const state=await api('/api/github/status');if(!dialog.open)return;
       if(!state.connected){feedback.textContent=tr('Connect GitHub in Settings first.','اربط GitHub من الإعدادات أولًا.');dialog.append(btn('repositoryConnect','Settings · GitHub','الإعدادات · GitHub',()=>{dialog.close();openConnections('github');}));return;}
       const repos=await api('/api/github/repositories');if(!dialog.open)return;
+      if(!Array.isArray(repos))throw new Error(tr('Invalid repository response.','استجابة المستودعات غير صالحة.'));
+      if(!repos.length){feedback.textContent=tr('No authorized repositories found. Review GitHub App access.','لا توجد مستودعات مصرح بها. راجع صلاحيات تطبيق GitHub.');return;}
       const form=document.createElement('form'),repository=document.createElement('select'),branch=document.createElement('select'),name=document.createElement('input');
-      repository.id='workspaceRepository';branch.id='workspaceRemoteBranch';name.id='workspaceProjectName';name.maxLength=120;name.value=q('projectName').value;
+      repository.id='workspaceRepository';branch.id='workspaceRemoteBranch';name.id='workspaceProjectName';name.maxLength=120;name.value='';
       function field(en,ar,input){const label=textElement('label',tr(en,ar));label.append(input);form.append(label);}
       field('Repository','المستودع',repository);field('Branch','الفرع',branch);field('Project name','اسم المشروع',name);
       const workingPaths=document.createElement('input');workingPaths.placeholder='src, tests';workingPaths.maxLength=2000;field('Working directories (comma-separated)','مجلدات العمل (مفصولة بفواصل)',workingPaths);
@@ -3790,7 +3792,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         try{const branches=await api('/api/github/branches?repository='+encodeURIComponent(selected));if(!dialog.open||stamp!==revision)return;for(const b of branches)branch.add(new Option(b.name,b.name));const preferred=repos.find(r=>r.full_name===selected)?.default_branch;if(branches.some(b=>b.name===preferred))branch.value=preferred;name.value=name.value||selected.split('/').pop();branch.disabled=false;submit.disabled=!branches.length;feedback.textContent='';}catch(error){if(stamp===revision)feedback.textContent=error.message;}
       };
       form.onsubmit=async event=>{event.preventDefault();if(!form.reportValidity()||submit.disabled)return;const paths=workingPaths.value.split(',').map(path=>path.trim()).filter(Boolean);if(!paths.length&&!fullCopy.checked){feedback.textContent=tr('Choose working directories or explicitly allow the complete copy.','اختر مجلدات العمل أو وافق صراحةً على النسخة الكاملة.');return;}submit.disabled=true;feedback.textContent=tr('Preparing a shallow working copy…','جارٍ تجهيز نسخة عمل بتاريخ مختصر…');try{const result=await api('/api/projects',{method:'POST',body:JSON.stringify({source_type:'github',repository:repository.value,branch:branch.value,project_name:name.value,working_paths:paths})});if(!dialog.open)return;dialog.close();await openWorkspace(result.project,result.workspace);if(typeof onReady==='function')await onReady(result.project,result.workspace);}catch(error){if(dialog.open)feedback.textContent=error.message;else toast(error.message);}finally{submit.disabled=false;}};
-    }catch(error){if(dialog.open)feedback.textContent=error.message;}
+    }catch(error){if(dialog.open)feedback.textContent=error?.message||tr('Could not load GitHub repositories.','تعذر تحميل مستودعات GitHub.');}
   }
   window.openGithubProject=openRepositoryPicker;
   const detailLoads=new Map();
