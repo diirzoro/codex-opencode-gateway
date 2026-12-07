@@ -17,6 +17,7 @@ class ContainerSpec:
     sandbox: bool = False
     memory_mb: int | None = None
     offline_node: bool = False
+    shared_packages: bool = False
 
 
 class UnsafeContainerSpec(ValueError):
@@ -33,10 +34,13 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
             re.fullmatch(r"/var/lib/preview-worker/jobs/[a-zA-Z0-9_-]{1,64}/src", spec.project_mount) is None or
             any(not isinstance(part, str) or not part or any(ord(ch) < 32 or ord(ch) == 127 for ch in part) for part in spec.argv)):
         raise UnsafeContainerSpec("Invalid fixed worker launch contract")
-    if spec.database not in {"", "mongo", "sqlite"} or (spec.database and not spec.sandbox) or (spec.sandbox and spec.build_only):
+    node_pg = spec.database == "postgres" and spec.offline_node and not spec.sandbox and not spec.build_only
+    if spec.database not in {"", "mongo", "sqlite", "postgres"} or (spec.database and not spec.sandbox and not node_pg) or (spec.sandbox and spec.build_only) or (spec.database == "postgres" and not node_pg):
         raise UnsafeContainerSpec("Invalid sandbox database profile")
-    if spec.offline_node and (spec.sandbox or spec.build_only or spec.database):
+    if spec.offline_node and (spec.sandbox or spec.build_only or (spec.database and not node_pg)):
         raise UnsafeContainerSpec('Invalid offline Node profile')
+    if type(spec.shared_packages) is not bool or (spec.shared_packages and not (spec.build_only or spec.offline_node)):
+        raise UnsafeContainerSpec('Invalid shared package profile')
     memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
     if type(memory) is not int or not 256 <= memory <= 768:
         raise UnsafeContainerSpec('Invalid preview memory limit')
@@ -53,6 +57,7 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if (spec.build_only or spec.offline_node) else ()),
         "--mount", f"type=bind,src={spec.project_mount},dst=/workspace,readonly",
         *(("--mount",f"type=bind,src={spec.project_mount[:-4]}/packages,dst=/preview-packages,readonly") if (spec.build_only or spec.offline_node) else ()),
+        *(("--mount","type=bind,src=/var/lib/opencode-preview-library/npm,dst=/preview-library/npm,readonly") if spec.shared_packages else ()),
         "--workdir", "/workspace/backend" if spec.sandbox else "/workspace", "--env", "PORT=8080",
         "--env", "HOST=0.0.0.0",
         *(( "--env", "PREVIEW_SANDBOX=1", "--env", "SANDBOX_MODE=1", "--env", "ORION_OWNER_EMAIL=preview-owner@example.invalid", "--env", "CORS_ORIGINS=null", "--env", "DB_NAME=preview_demo", "--env", "MONGO_URL=mongodb://127.0.0.1:27017", "--env", "DATABASE_URL=sqlite:////tmp/preview.db", "--env", "PYTHONDONTWRITEBYTECODE=1") if spec.sandbox else ()),

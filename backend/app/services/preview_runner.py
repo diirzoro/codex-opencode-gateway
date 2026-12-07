@@ -25,8 +25,8 @@ LIMITS={"cpu_cores":0.5,"memory_mb":768,"disk_mb":1024,"processes":128,
 def plan(workspace):
     detected=preview.detect(workspace)
     framework=detected['framework']
-    web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php'}
-    family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else None
+    web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php','java'}
+    family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else 'java' if framework == 'java' else None
     package_manager = preview_package_manager.detect(workspaces.safe_path(workspace, detected.get("source_subdir") or "")) if family == "node" else None
     return {**preview_scheduling.classify(detected), "package_preparation":package_manager, "mode":"static" if framework=='html' else "isolated_runner_required",
             "runtime_family":family,"web_candidate":web,
@@ -82,6 +82,17 @@ def launch_options(workspace, *, prebuilt=False):
                 break
     if framework == 'php' and workspaces.safe_path(workspace, 'index.php').is_file():
         profile = LaunchProfile('php', ('php', '-S', '0.0.0.0:8080'))
+    node_postgres = False
+    if framework == 'node' and not source_subdir:
+        import json
+        from .preview_node_postgres import profile as postgres_profile
+        try:
+            config = postgres_profile(json.loads(workspaces.file_bytes(workspace, 'package.json', 250000).decode('utf-8-sig')))
+        except (HTTPException, ValueError):
+            config = None
+        if config and all(workspaces.safe_path(workspace, path).is_file() for path in config.values() if path) and any(workspaces.safe_path(workspace, lock).is_file() for lock in ('package-lock.json', 'yarn.lock')):
+            profile = LaunchProfile('node', ('node', config['start']))
+            node_postgres = True
     node_offline = framework == 'node' and profile is not None and workspaces.safe_path(workspace, 'package.json').is_file() and (workspaces.safe_path(workspace, 'package-lock.json').is_file() or workspaces.safe_path(workspace, 'yarn.lock').is_file())
     prebuilt_static=False
     import os
@@ -99,7 +110,7 @@ def launch_options(workspace, *, prebuilt=False):
         build_static = False
     elif build_static:
         profile = LaunchProfile('react_build', ('node',))
-    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'node_offline':node_offline, 'profile_available': profile is not None,
+    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'node_offline':node_offline, 'node_postgres':node_postgres, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
             'internal_port': profile.internal_port if profile else None,
@@ -157,6 +168,8 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
     from .preview_worker_client import PreviewWorkerUnavailable
     max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
     framework = info["framework"]
+    if info.get('node_postgres') and resource_limits and resource_limits['ram_mb'] < 512:
+        raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM including its temporary database')
     # Package-based frameworks require a preparation stage, and cannot be
     # declared running until dependencies and browser routing are available.
     if not info["profile_available"]:
@@ -207,9 +220,12 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             if client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
+        shared_packages=False
         if info.get('build_static') or info.get('node_offline'):
             from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
-            try:packages=prepare(snapshot, storage_mb=50, limits=limits)
+            from . import preview_shared_library
+            shared_packages=preview_shared_library.enabled()
+            try:packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
                 raise HTTPException(422, {
@@ -217,11 +233,15 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                     'message': str(exc),
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
-            if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>max_bytes:
+            if len(snapshot)+sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages)>max_bytes:
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
-                                   "framework": framework, "node_offline":info.get('node_offline',False), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+                                   "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, **({"shared_packages":True} if shared_packages else {}), "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+        if shared_packages and prepared.get('shared_packages') is not True:
+            raise HTTPException(503, 'Preview worker does not support the shared package library')
+        if info.get('node_postgres') and prepared.get('node_postgres') is not True:
+            raise HTTPException(503, 'Update the Preview worker to enable isolated PostgreSQL')
         if info.get('node_offline') and prepared.get('node_offline') is not True:
             raise HTTPException(503, 'Update the Preview worker to enable offline Node dependencies')
         if resource_limits and prepared.get("resource_limits") != resource_limits:

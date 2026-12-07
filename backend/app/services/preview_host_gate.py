@@ -23,9 +23,11 @@ class HostTelemetry:
     collector_verified: bool
 
 
-def permit_preview(host: HostTelemetry | None) -> dict:
+def permit_preview(host: HostTelemetry | None, *, preview_ram_mb=PREVIEW_RAM_MB) -> dict:
     """Reject on missing data, insufficient reserves, or existing preview."""
     deny = {"admitted": False, "reason": "Measured host headroom is insufficient or unverified"}
+    if type(preview_ram_mb) is not int or not 256 <= preview_ram_mb <= PREVIEW_RAM_MB:
+        return deny
     if host is None or host.collector_verified is not True:
         return deny
     values = (host.total_ram_mb, host.available_ram_mb, host.total_disk_mb,
@@ -35,8 +37,8 @@ def permit_preview(host: HostTelemetry | None) -> dict:
     if (host.available_ram_mb > host.total_ram_mb or
             host.free_disk_mb > host.total_disk_mb or
             host.active_previews >= MAX_CONCURRENT_PREVIEWS or
-            host.total_ram_mb < HOST_RAM_RESERVE_MB + PREVIEW_RAM_MB or
-            host.available_ram_mb < HOST_RAM_RESERVE_MB + PREVIEW_RAM_MB or
+            host.total_ram_mb < HOST_RAM_RESERVE_MB + preview_ram_mb or
+            host.available_ram_mb < HOST_RAM_RESERVE_MB + preview_ram_mb or
             host.free_disk_mb < HOST_DISK_RESERVE_MB + PREVIEW_DISK_MB):
         return deny
     return {"admitted": True, "reason": "Host headroom estimate permits one isolated Preview reservation"}

@@ -268,11 +268,14 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
         assert identifier == workspace_id and owner == user_id
         return workspace
 
-    def start(current, *, limits):
-        assert current is workspace and limits == (300, 20)
+    def start(current, *, limits, resource_limits):
+        assert current is workspace and limits == (300, 20) and resource_limits is None
         calls.append('start')
         return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
 
+    from app.services import github_preview_jobs, storage_policy
+    monkeypatch.setattr(github_preview_jobs, 'enabled', lambda db: False)
+    monkeypatch.setattr(storage_policy, 'preview_resource_limits', lambda db, user: None)
     monkeypatch.setattr(route.manager, 'owned', owned)
     monkeypatch.setattr(cache, 'user_dependency_limits', lambda db, user: (300, 20))
     monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
@@ -360,7 +363,7 @@ def test_verified_plan_preview_overrides_respect_worker_ceiling(monkeypatch):
 
     plan = SimpleNamespace(storage_mb=100, preview_max_packages=575, preview_max_mib=None)
     monkeypatch.setattr(storage_policy, 'verified_storage_plan', lambda db, user_id: plan)
-    customer = SimpleNamespace(id='customer', role='customer')
+    customer = SimpleNamespace(id='customer', role='customer', status='active', resource_storage_mb=None, resource_ends_at=None)
     assert cache.user_dependency_limits(None, customer) == (575, 25)
 
     with pytest.raises(ValueError):

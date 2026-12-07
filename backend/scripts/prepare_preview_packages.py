@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 from app.database import SessionLocal
 from app.models import User, Workspace
-from app.services import preview, preview_npm_cache, preview_snapshot
+from app.services import preview_runner, preview_npm_cache, preview_snapshot, storage_policy
 
 
 def main():
@@ -24,11 +24,13 @@ def main():
             customer = db.get(User, workspace.user_id)
             if customer is None or customer.status != "active":
                 parser.exit(1, "Workspace account is inactive.\n")
-            shape = preview.detect(workspace)
-            if shape["framework"] not in {"react", "vite"}:
-                parser.exit(1, "Only React and Vite dependency preparation is supported.\n")
+            shape = preview_runner.launch_options(workspace)
+            if not (shape.get("node_offline") or shape["framework"] in {"react", "vite"}):
+                parser.exit(1, "No supported offline npm/Yarn preparation profile.\n")
             source = io.BytesIO()
-            preview_snapshot.export(workspace, source, source_subdir=shape.get("source_subdir"))
+            grant = storage_policy.preview_resource_limits(db, customer)
+            preview_snapshot.export(workspace, source, source_subdir=shape.get("source_subdir"),
+                                    **({"max_bytes": grant["preview_mb"] * 1024 * 1024} if grant else {}))
             limits = preview_npm_cache.user_dependency_limits(db, customer)
         packages = preview_npm_cache.prepare(source.getvalue(), limits=limits, allow_download=True)
     except preview_npm_cache.PlanDependencyLimit as exc:
