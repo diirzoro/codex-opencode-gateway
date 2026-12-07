@@ -113,8 +113,9 @@ def enabled(db):
 
 
 def external_fallback(error):
-    return error.status_code == 402 or (error.status_code == 422 and
-        isinstance(error.detail, dict) and error.detail.get('code') == 'preview_packages_not_cached')
+    return error.status_code == 402 or (isinstance(error.detail, dict) and (
+        (error.status_code == 422 and error.detail.get('code') == 'preview_packages_not_cached')
+        or (error.status_code == 413 and error.detail.get('code') == 'preview_combined_budget_exceeded')))
 
 
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
@@ -143,7 +144,11 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             if cached is not None:
                 return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
         try:
-            return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs)
+            # GitHub is the fallback for static builds; do not queue local downloads.
+            github_static = info.get('build_static') and info['framework'] in {'vite', 'react'}
+            return preview_runner.start(workspace, fresh=fresh, limits=limits,
+                                        **({'request_package_approval': False} if github_static else {}),
+                                        **resource_kwargs)
         except HTTPException as error:
             if not external_fallback(error):
                 raise
