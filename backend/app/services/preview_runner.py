@@ -222,10 +222,13 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
         packages=[]
         shared_packages=False
         if info.get('build_static') or info.get('node_offline'):
-            from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
+            from .preview_npm_cache import prepare, normalize_snapshot, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
             from . import preview_shared_library
             shared_packages=preview_shared_library.enabled()
-            try:packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
+            try:
+                # Approved metadata enriches only the sandbox copy, never the customer's source.
+                snapshot=normalize_snapshot(snapshot)
+                packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
                 raise HTTPException(422, {
