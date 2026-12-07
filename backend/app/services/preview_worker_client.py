@@ -60,7 +60,7 @@ class PreviewWorkerClient:
                 "unsupported_framework", "invalid_snapshot",
                 "worker_operation_failed", "application_not_ready",
                 "unsafe_job_directory", "stale_job_in_use", "stale_preview_lease",
-                "worker_internal_error", "preview_capacity_reached",
+                "worker_internal_error", "preview_capacity_reached", "preview_account_runtime_busy",
                 "preview_host_headroom_insufficient", "preview_disk_headroom_insufficient", *MESSAGES,
             }
             reference = None
