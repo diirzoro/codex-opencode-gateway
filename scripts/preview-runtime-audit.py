@@ -51,7 +51,8 @@ def main():
         if '=' in line and not line.startswith('#'):
             key,value=line.split('=',1);rows[key]=value.strip().strip('"').strip("'")
     token=rows['PREVIEW_WORKER_TOKEN']
-    jobs=['preview-audit-'+uuid.uuid4().hex[:16] for _ in range(2)]
+    jobs=['preview-audit-'+uuid.uuid4().hex[:16] for _ in range(3)]
+    accounts=[str(uuid.uuid4()),str(uuid.uuid4())]
     registered=[]
     def call(op,job,**extra):
         req=Request('http://127.0.0.1:8791/v1/'+op,
@@ -59,7 +60,9 @@ def main():
             headers={'Authorization':'Bearer '+token})
         with urlopen(req,timeout=90) as response:return json.load(response)
     def prepare(job,source):
-        assert call('prepare',job,framework='python',entrypoint='main.py',archive=archive(source))['state']=='ready'
+        assert call('prepare',job,framework='python',entrypoint='main.py',archive=archive(source),
+                    account_id=accounts[1] if job==jobs[1] else accounts[0],
+                    resource_limits={'preview_mb':5,'ram_mb':384})['state']=='ready'
         registered.append(job)
     fd,canary=tempfile.mkstemp(prefix='controlled-preview-canary-',dir='/var/lib/preview-worker')
     os.close(fd)
@@ -75,17 +78,24 @@ def main():
         assert response['status']==200 and report['ok']
         assert report['uid']==10001 and report['apparmor']=='opencode-preview (enforce)'
         assert all(report[key] for key in ['host_canary_hidden','other_snapshot_hidden','docker_socket_hidden','source_read_only','root_read_only'])
-        assert int(report['memory_max'])==768*1024*1024 and int(report['pids_max'])==128
+        assert int(report['memory_max'])==384*1024*1024 and int(report['pids_max'])==128
         quota,period=map(int,report['cpu_max'].split());assert 0<quota/period<=0.5
         print('Controlled runtime filesystem isolation and actual kernel resource limits: PASS',flush=True)
+        prepare(jobs[2],source)
         try:
-            call('start',jobs[1])
-            raise AssertionError('Concurrent dynamic preview was admitted')
+            call('start',jobs[2])
+            raise AssertionError('Duplicate account obtained another dynamic allocation')
         except HTTPError as error:
-            assert error.code==409 and json.load(error)['error']=='preview_capacity_reached'
-        print('Second dynamic preview refused: PASS',flush=True)
+            assert error.code==409 and json.load(error)['error']=='preview_account_runtime_busy'
+        print('Duplicate account runtime refused: PASS',flush=True)
+        assert call('start',jobs[1])['state']=='running'
+        assert call('status',jobs[0])['state']=='running'
+        assert call('status',jobs[1])['state']=='running'
+        print('Two distinct controlled accounts running concurrently: PASS',flush=True)
+        call('stop',jobs[1])
+        call('stop',jobs[2])
         if '--timers' in sys.argv:
-            deadline=time.monotonic()+325
+            deadline=time.monotonic()+75
             while time.monotonic()<deadline:
                 state=call('status',jobs[0])
                 if state['state']=='stopped':break
