@@ -206,7 +206,42 @@
     try{render(await api(endpoint));}catch(error){status.textContent=error.message;}
   }
 
-  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
+  async function previewPackageApprovals(body){
+    const box=section(body,tr('Shared preview library approvals','موافقات مكتبة المعاينة المشتركة'));
+    const list=node('div'), status=node('p');
+    status.setAttribute('role','status');
+    const endpoint='/api/admin/preview-package-requests';
+    async function refresh(){
+      const requests=await api(endpoint);
+      list.replaceChildren();
+      if(!requests.length){list.append(node('p',tr('No package requests','لا توجد طلبات مكتبات')));return;}
+      for(const request of requests){
+        const details=node('details'), count=request.packages?.length||0;
+        details.append(node('summary',request.framework+' · '+request.workspace_id+' · '+count+' · '+(request.state==='approved'?tr('Approved','معتمد'):tr('Pending','بانتظار الموافقة'))));
+        const packages=node('ul');
+        for(const item of request.packages||[]){
+          packages.append(node('li',item.package+(item.version?' @ '+item.version:'')+' · '+(item.reason==='registry_metadata'?tr('Registry metadata required','بيانات السجل مطلوبة'):tr('Archive missing','الأرشيف غير موجود'))));
+        }
+        details.append(packages);
+        if(request.state==='pending'){
+          details.append(button(tr('Approve missing packages','الموافقة على المكتبات الناقصة'),async()=>{
+            if(!await window.confirmAction(tr('Download only the missing verified public packages for this exact project revision to the shared library?','تنزيل المكتبات العامة الناقصة فقط، بعد التحقق منها، إلى المكتبة المشتركة لهذا الإصدار المحدد من المشروع؟')))return;
+            status.textContent=tr('Preparing approved packages…','جارٍ تجهيز المكتبات المعتمدة…');
+            try{
+              const result=await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/approve',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true})});
+              status.textContent=tr('Verified packages: ','عدد المكتبات المتحقق منها: ')+result.verified_packages;
+              await refresh();
+            }catch(error){status.textContent=error.message;throw error;}
+          }));
+        }
+        list.append(details);
+      }
+    }
+    box.append(button(tr('Refresh requests','تحديث الطلبات'),refresh),status,list);
+    try{await refresh();}catch(error){status.textContent=error.message;}
+  }
+
+  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);await previewPackageApprovals(body);const connections=await api('/api/admin/connections');if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
     box.append(node('p',tr('Connect your own GitHub account and choose its repositories. This authorizes repository access only; your Gateway sign-in stays unchanged.','اربط حساب GitHub الخاص بك واختر مستودعاته. هذا تفويض للمستودعات فقط؛ يبقى تسجيل دخولك إلى Gateway كما هو.')));
     const status=await api('/api/github/status');row(box,status.github_login||status.account_login||tr('Not connected','غير متصل'),status.configured?tr('GitHub App configured','تطبيق GitHub مهيأ'):tr('Administrator must configure the GitHub App','يجب على الإدارة إعداد تطبيق GitHub'));
     window.renderGithubConfirmation(box,status,()=>open('connections'));
