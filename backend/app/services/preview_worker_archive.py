@@ -12,6 +12,22 @@ MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_DEPTH = 32
 
 
+# Browser-ready vendored assets are not the same as Composer dependencies.
+# Permit only files under an explicitly public/static/assets tree; no private
+# files, hidden entries, backend code or arbitrary generated package trees.
+PUBLIC_VENDOR_EXTENSIONS = frozenset({'.js','.mjs','.css','.svg','.png','.jpg','.jpeg',
+    '.gif','.webp','.ico','.woff','.woff2','.ttf','.otf'})
+
+def public_vendor_path(parts, *, directory=False):
+    lower = tuple(part.lower() for part in parts)
+    if 'vendor' not in lower or any(part.startswith('.') for part in lower):
+        return False
+    index = lower.index('vendor')
+    if index == 0 or lower[index-1] not in {'public','static','assets','dist'}:
+        return False
+    return directory or (len(lower)>index+1 and PurePosixPath(parts[-1]).suffix.lower() in PUBLIC_VENDOR_EXTENSIONS)
+
+
 class UnsafePreviewArchive(ValueError):
     pass
 
@@ -38,9 +54,11 @@ def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES, 
             raise UnsafePreviewArchive("Archive path contains control characters")
         if any(part.startswith(".env") or part.lower().endswith(('.pem', '.key', '.p12', '.pfx')) or part in (".git", ".ssh", ".aws",
                 ".azure", ".config", ".venv", "venv",
-                "__pycache__", ".next", "vendor", "opencode.json",
+                "__pycache__", ".next", "opencode.json",
                 "opencode.jsonc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".netrc") for part in path.parts):
             raise UnsafePreviewArchive("Private or generated files cannot enter Preview")
+        if any(part.lower() == "vendor" for part in path.parts) and not public_vendor_path(path.parts):
+            raise UnsafePreviewArchive("Private vendor dependencies cannot enter Preview")
         if "node_modules" in path.parts and not (prebuilt_node is True and path.parts[0] == "node_modules" and len(path.parts) > 2 and not any(part.startswith(".") for part in path.parts[1:])):
             raise UnsafePreviewArchive("Generated dependencies require a prebuilt Node artifact")
         if prebuilt_node is True and path.parts[0] == "node_modules" and name.endswith(".node"):
