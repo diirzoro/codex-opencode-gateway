@@ -2021,12 +2021,13 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   let previewRevision=0,previewResourceMode=null;
   function setPreviewState(state){
     previewPanel.dataset.state=state;
-    const buttons=previewActions.children;
-    if(buttons.length!==5)return;
-    buttons[0].disabled=state==='loading'||state==='blocked';
-    buttons[1].disabled=state==='loading';
-    buttons[2].disabled=state!=='ready'&&state!=='loading';
-    for(let index=3;index<5;index++)buttons[index].disabled=state!=='ready';
+    const control=(id,disabled)=>{const button=previewActions.querySelector('#'+id);if(button)button.disabled=disabled;};
+    control('startWorkspacePreview',state==='loading');
+    control('startBuiltWorkspacePreview',state==='loading');
+    control('refreshWorkspacePreview',state==='loading');
+    control('stopWorkspacePreview',state!=='ready'&&state!=='loading');
+    control('expandWorkspacePreview',state!=='ready');
+    control('openWorkspacePreviewTab',state!=='ready');
     previewPanel.setAttribute('aria-busy',String(state==='loading'));
   }
   let pendingPreviewConsent=null;
@@ -2163,7 +2164,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
               if(built.state==='building')continue;
               if(built.state!=='running')throw new Error(tr('Preview build failed. Check the dependency lockfile and build script.','تعذر بناء المعاينة. تحقق من ملف قفل الاعتماديات وأمر البناء في المشروع.'));
-              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:built.mode||'built_static',execution_enabled:false};break;
+              launched={...built,url:'/api/workspaces/'+id+'/preview/live/',mode:built.mode||'built_static',execution_enabled:built.execution_enabled===true||built.mode==='sandbox'||built.mode==='dynamic'};break;
             }
             if(!launched.url){
               if(!attachOnly)try{await api('/api/workspaces/'+id+'/preview/stop',{method:'POST'});}catch(_){}
@@ -2353,16 +2354,16 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open')))togglePane();
     await startPreview({attachOnly:!needsConsent});
   };
-  const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
+  const previewIcons=['<path d="m9 5 10 7-10 7Z"/>','<path d="M4 7h16v13H4zM4 7l3-4h10l3 4M9 13l2 2 4-4"/>','<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 6"/>','<rect x="6" y="6" width="12" height="12" rx="1"/>','<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>','<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>'];
   [...previewActions.children].forEach((button,index)=>{const label=button.textContent;button.title=label;button.setAttribute('aria-label',label);button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+previewIcons[index]+'</svg>';});
-  const previewToolbar=textElement('div','','preview-toolbar');previewToolbar.style.cssText='min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap;overflow:hidden';previewToolbar.append(previewPath,previewActions);
+  const previewToolbar=textElement('div','','preview-toolbar');previewToolbar.style.cssText='min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:wrap;overflow:visible';previewToolbar.append(previewPath,previewActions);
   const previewCanvas=textElement('div','','preview-canvas');previewCanvas.append(previewStatus,capacityNotice,frame);
   previewPanel.style.minWidth='0';previewPanel.style.overflowX='hidden';
-  const previewPolicy=textElement('section','','preview-compatibility-policy');
+  const previewPolicy=textElement('details','','preview-compatibility-policy');
   previewPolicy.style.cssText='padding:10px;border:1px solid var(--line);border-radius:8px;margin-block:8px;font-size:12px;line-height:1.6';
-  previewPolicy.append(textElement('strong',tr('Safe preview · Local dependencies only','معاينة آمنة · الاعتماد على الموارد المحلية فقط')),textElement('p',tr('External APIs, databases, CDN scripts, fonts and assets are blocked during preview. Use local supported packages or mock services. Production integrations may remain in your project but will not be connected here.','تُحظر اتصالات المعاينة بخدمات API وقواعد البيانات والمكتبات والخطوط والملفات الخارجية. استخدم المكتبات المحلية المدعومة أو الخدمات التجريبية. يمكن إبقاء تكاملات الإنتاج في مشروعك لكنها لن تتصل هنا.')));
+  previewPolicy.append(textElement('summary',tr('Preview policy · Local runtime only','سياسة المعاينة · تشغيل محلي معزول')),textElement('p',tr('External APIs, databases, CDN scripts, fonts and assets are blocked during preview. Use local supported packages or mock services. Production integrations may remain in your project but will not be connected here.','تُحظر اتصالات المعاينة بخدمات API وقواعد البيانات والمكتبات والخطوط والملفات الخارجية. استخدم المكتبات المحلية المدعومة أو الخدمات التجريبية. يمكن إبقاء تكاملات الإنتاج في مشروعك لكنها لن تتصل هنا.')));
   const previewCompatibilityResult=textElement('p','');previewCompatibilityResult.setAttribute('role','status');previewPolicy.append(previewCompatibilityResult);
-  previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewIdentity,previewPolicy,previewToolbar,previewCanvas);
+  previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewToolbar,previewCanvas,previewIdentity,previewPolicy);
   setPreviewState('idle');
   const projectRoot=document.createElement('details');projectRoot.className='sidebar-project-root';projectRoot.open=true;
   const projectSummary=document.createElement('summary'),projectName=textElement('strong'),projectKind=textElement('small'),projectBranch=textElement('span','','sidebar-project-branch');
@@ -2645,7 +2646,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       diffView.textContent=names.size?tr('Select a changed file to review its diff.','اختر ملفًا متغيرًا لمراجعة الفرق.'):tr('No changes in this workspace.','لا توجد تغييرات في مساحة العمل.');
     }catch(error){if(stamp===changesStamp&&activeWorkspace?.id===id){diffView.textContent=error.message;gitState.textContent=tr('Git status unavailable: ','تعذر التحقق من Git: ')+(error?.message||'—');}}
   }
-  async function setPanel(mode){panelMode=mode;projectGroups.hidden=mode!=='changes';previewPanel.hidden=mode!=='preview';changesMode.setAttribute('aria-pressed',String(mode==='changes'));previewMode.setAttribute('aria-pressed',String(mode==='preview'));if(mode==='changes')await Promise.all([loadChanges(),loadProjectGroups()]);}
+  async function setPanel(mode){panelMode=mode;projectGroups.hidden=mode!=='changes';previewPanel.hidden=mode!=='preview';projectArchiveShortcut.hidden=mode==='preview';pane.classList.toggle('preview-panel-active',mode==='preview');pane.scrollTop=0;changesMode.setAttribute('aria-pressed',String(mode==='changes'));previewMode.setAttribute('aria-pressed',String(mode==='preview'));if(mode==='changes')await Promise.all([loadChanges(),loadProjectGroups()]);}
   function drawer(){return matchMedia('(max-width:1100px)').matches;}
   function closePane(){paneDragEnd();pane.classList.remove('open');shell.classList.remove('panel-docked');shell.classList.add('sessions-collapsed');shell.style.gridTemplateColumns='';overlay(false);}
   function togglePane(){const opening=shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open'));shell.classList.toggle('sessions-collapsed',!opening);pane.classList.toggle('open',opening);shell.classList.toggle('panel-docked',drawer()&&opening);shell.style.gridTemplateColumns='';overlay(false);if(opening){setPanelWidth(panelWidth);if(panelMode==='changes')loadChanges();}}
