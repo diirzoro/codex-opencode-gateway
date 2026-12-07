@@ -1794,3 +1794,22 @@ def set_github_preview_repository(data: PreviewRepositoryIn, actor: User = Depen
             raise HTTPException(422, "Maximum 20 preview repositories")
     github_app_config.save_preview_records(db, actor.id, settings, records, active)
     return public_preview_settings(github_app_config.read(db) or {})
+
+
+class PreviewPackageApprovalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirm: Literal[True]
+
+
+@router.get("/preview-package-requests")
+def preview_package_requests(_: User = Depends(require_admin)):
+    from ..services import preview_package_approval
+    return preview_package_approval.list_requests()
+
+
+@router.post("/preview-package-requests/{workspace_id}/approve")
+def approve_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
+                             actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import preview_package_approval
+    return preview_package_approval.approve(db, actor, workspace_id, data.source_digest)
