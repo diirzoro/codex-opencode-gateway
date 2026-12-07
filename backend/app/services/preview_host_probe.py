@@ -31,3 +31,25 @@ def read_host_telemetry(*, storage: Path, active_previews: int,
         active_previews=active_previews,
         collector_verified=trusted_collector,
     )
+
+
+def runtime_pool_mb():
+    """Read the existing dedicated cgroup ceilings, never caller-supplied values."""
+    import os
+    from .preview_host_gate import MAX_RUNTIME_POOL_MB, POOL_OVERHEAD_MB
+    root = Path('/sys/fs/cgroup')
+    uid = os.getuid()
+    # Rootless runtime scopes live under the dedicated user's slice. The
+    # daemon's system unit has its own cap; use the smaller verified ceiling.
+    paths = (root / 'user.slice' / f'user-{uid}.slice' / 'memory.max',
+             root / 'system.slice' / 'opencode-preview-docker-test.service' / 'memory.max')
+    ceilings = []
+    for path in paths:
+        try:
+            value = path.read_text(encoding='ascii').strip()
+            if not value.isdecimal():
+                return 0
+            ceilings.append(int(value) // (1024 * 1024))
+        except (OSError, ValueError):
+            return 0
+    return max(0, min(MAX_RUNTIME_POOL_MB, min(ceilings) - POOL_OVERHEAD_MB))
