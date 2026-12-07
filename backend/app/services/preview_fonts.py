@@ -95,3 +95,43 @@ def fetch(path):
     if len(parts) == 3 and parts[1] == 'files' and FONT_FILE.fullmatch(parts[2]):
         return _read(parts), 'font/woff2'
     raise ValueError('Invalid font asset')
+
+
+def inline_google_fonts(body):
+    """Small HTML srcdoc has no relay ticket. Inline only requested local faces,
+    within a fixed payload budget, and never contact a remote font service.
+    """
+    import base64
+    used = 0
+    max_payload = 2 * 1024 * 1024
+    def replace(match):
+        nonlocal used
+        candidate = rewrite_google_fonts(match.group(0).encode(), '/preview/inline/').decode()
+        if not candidate.startswith('/preview/inline/'+PREFIX+'bundle.css?'):
+            return match.group(0)
+        slugs = parse_qs(urlsplit(candidate).query).get('families',[''])[0].split(',')
+        try:
+            sheets = []
+            size = 0
+            for slug in slugs:
+                sheet = _read([slug,'index.css']).decode('utf-8')
+                def embed(face):
+                    nonlocal size
+                    raw = _read([slug,'files',face.group(1)])
+                    size += (len(raw)+2)//3*4
+                    if used+size > max_payload:
+                        raise OverflowError()
+                    return "url('data:font/woff2;base64,"+base64.b64encode(raw).decode()+"')"
+                # Keep the four most useful weights for direct, small HTML.
+                sheet = re.sub(r'@font-face\{[^{}]*font-weight:(?:100|200|300|500|800|900);[^{}]*\}', '', sheet)
+                sheet = re.sub(r"url\('\./files/([a-z0-9-]+\.woff2)'\)", embed, sheet)
+                sheets.append(sheet)
+            css = '\n'.join(sheets).encode()
+            data = 'data:text/css;base64,'+base64.b64encode(css).decode()
+            if used+len(data)>max_payload:
+                return match.group(0)
+            used += len(data)
+            return data
+        except (OSError, ValueError, OverflowError, UnicodeError):
+            return match.group(0)
+    return GOOGLE_CSS.sub(replace, body)
