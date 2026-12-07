@@ -217,8 +217,6 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             if existing.get('source_digest')==hashlib.sha256(snapshot).hexdigest():
                 return {'state':'running','mode':'built_static','execution_enabled':False,'reused':True,
                         'url':'/api/workspaces/'+_job_id(workspace)+'/preview/live/'}
-            if client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
-                raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         original_snapshot = snapshot
         packages=[]
         shared_packages=False
@@ -228,7 +226,10 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             shared_packages=preview_shared_library.enabled()
             try:
                 # Approved metadata enriches only the sandbox copy, never the customer's source.
-                snapshot=normalize_snapshot(snapshot)
+                snapshot=normalize_snapshot(snapshot, limit=limits[0] if limits else None)
+                if compare_static and existing.get('source_digest')==hashlib.sha256(snapshot).hexdigest():
+                    return {'state':'running','mode':'built_static','execution_enabled':False,'reused':True,
+                            'url':'/api/workspaces/'+_job_id(workspace)+'/preview/live/'}
                 packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
@@ -243,6 +244,8 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages)>max_bytes:
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
+        if compare_static and client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
+            raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
                                    "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, **({"shared_packages":True} if shared_packages else {}), "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
