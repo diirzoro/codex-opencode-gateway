@@ -423,6 +423,9 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             from .preview_static_artifact import rewrite_references
             prefix=relay_prefix or "/api/workspaces/"+_job_id(workspace)+"/preview/live/"
             body=rewrite_references(body,media_type,prefix,sandbox=result.get('sandbox') is True)
+        if relay_prefix and status_code < 400 and media_type in {'text/html','text/css'}:
+            from .preview_fonts import rewrite_google_fonts
+            body = rewrite_google_fonts(body, relay_prefix)
         if media_type == "text/html" and status_code < 400:
             from html import escape
             import re
@@ -443,6 +446,8 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                 nonlocal references
                 references+=1
                 if references>512:raise ValueError('Preview reference limit exceeded')
+                if match.string[match.end():].startswith(prefix.lstrip('/')):
+                    return match.group(0)
                 return match.group(1)+prefix
             page = re.sub(r"""(\b(?:src|href)\s*=\s*["']?)/(?!/)""", rebase_attribute, page, flags=re.IGNORECASE)
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
