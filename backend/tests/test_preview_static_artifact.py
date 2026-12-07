@@ -286,3 +286,26 @@ vm.runInContext(fs.readFileSync(0,'utf8'),context);
     result=subprocess.run([node,'-e',harness],input=bootstrap.removeprefix('<script>').removesuffix('</script>'),
                           text=True,capture_output=True,timeout=5)
     assert result.returncode==0,result.stderr
+
+
+def test_security_error_diagnostic_reports_category_without_sensitive_message():
+    import shutil,subprocess
+    node=shutil.which('node')
+    if not node:
+        pytest.skip('Node is not installed')
+    script=static.SANDBOX_COMPATIBILITY
+    classifier=script[script.index('function securityCategory('):script.index('window.addEventListener("error",e=>{if(e.target instanceof HTMLScriptElement)')]
+    harness=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const context=vm.createContext({});
+vm.runInContext(fs.readFileSync(0,'utf8'),context);
+const classify=(message)=>context.securityCategory({name:'SecurityError',message});
+assert.equal(classify("Failed to execute 'replaceState' on 'History': private-url")," · history routing");
+assert.equal(classify("Failed to read the 'localStorage' property: secret")," · storage");
+assert.equal(classify("Access to IndexedDB is denied")," · IndexedDB");
+assert.equal(classify("Access to cookies denied")," · browser cookies");
+assert.equal(classify("private-token")," · browser security policy");
+assert.equal(context.securityCategory({name:'TypeError',message:'secret'}),"");
+'''
+    result=subprocess.run([node,'-e',harness],input=classifier,text=True,capture_output=True,timeout=5)
+    assert result.returncode==0,result.stderr
