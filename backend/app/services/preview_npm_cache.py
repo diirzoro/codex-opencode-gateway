@@ -287,9 +287,16 @@ def _read_cached_package(item, root, legacy_root):
     return integrity, body
 
 
+def normalize_snapshot(snapshot, *, cache_root=None, approve=False, limit=None):
+    from .preview_npm_lock_metadata import enrich
+    root = Path(cache_root) if cache_root is not None else _cache_root()
+    return enrich(snapshot, root, approve=approve, limit=limit)
+
+
 def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_download=False, references=False):
-    packages = _snapshot_packages(snapshot)
     package_limit, size_limit_mib = limits if limits is not None else dependency_limits(storage_mb)
+    snapshot = normalize_snapshot(snapshot, cache_root=cache_root, approve=allow_download, limit=package_limit)
+    packages = _snapshot_packages(snapshot)
     if len(packages) > package_limit:
         raise PlanDependencyLimit(
             f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
