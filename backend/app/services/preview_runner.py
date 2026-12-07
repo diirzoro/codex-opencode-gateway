@@ -25,8 +25,8 @@ LIMITS={"cpu_cores":0.5,"memory_mb":768,"disk_mb":1024,"processes":128,
 def plan(workspace):
     detected=preview.detect(workspace)
     framework=detected['framework']
-    web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php'}
-    family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else None
+    web=framework in {'html','nextjs','vite','angular','nuxt','svelte','react','vue','node','django','laravel','python','php','java'}
+    family='node' if framework in {'nextjs','vite','angular','nuxt','svelte','react','vue','node'} else 'python' if framework in {'django','python'} else 'php' if framework in {'laravel','php'} else 'java' if framework == 'java' else None
     package_manager = preview_package_manager.detect(workspaces.safe_path(workspace, detected.get("source_subdir") or "")) if family == "node" else None
     return {**preview_scheduling.classify(detected), "package_preparation":package_manager, "mode":"static" if framework=='html' else "isolated_runner_required",
             "runtime_family":family,"web_candidate":web,
@@ -168,6 +168,8 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
     from .preview_worker_client import PreviewWorkerUnavailable
     max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
     framework = info["framework"]
+    if info.get('node_postgres') and resource_limits and resource_limits['ram_mb'] < 512:
+        raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM including its temporary database')
     # Package-based frameworks require a preparation stage, and cannot be
     # declared running until dependencies and browser routing are available.
     if not info["profile_available"]:
