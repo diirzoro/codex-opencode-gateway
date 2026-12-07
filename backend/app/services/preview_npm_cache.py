@@ -306,7 +306,9 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
     if references and root != shared.NPM:
         raise PackagePreparationError('Shared npm library is unavailable')
     legacy_root = None
-    if cache_root is None:
+    # Once the shared library has been migrated, only its verified archives
+    # are used. Legacy caches remain on disk for rollback, never for live lookup.
+    if cache_root is None and root != shared.NPM:
         from ..config import settings
         old = settings.workspace_root / '.preview-package-library'
         legacy_root = tuple(path for path in (old/'npm', old, Path(tempfile.gettempdir())/'pi-preview-public-npm-cache')
