@@ -2017,7 +2017,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const capacityNotice=textElement('section','','preview-capacity-notice');
   capacityNotice.hidden=true;
   previewStatus.className='preview-status';previewStatus.setAttribute('role','status');previewStatus.setAttribute('aria-live','polite');
-  const frame=document.createElement('iframe');frame.title=tr('Project preview','معاينة المشروع');frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('referrerpolicy','no-referrer');frame.hidden=true;
+  const frame=document.createElement('iframe');frame.title=tr('Project preview','معاينة المشروع');frame.setAttribute('sandbox','allow-scripts allow-forms');frame.setAttribute('referrerpolicy','no-referrer');frame.hidden=true;
   let previewRevision=0,previewResourceMode=null;
   function setPreviewState(state){
     previewPanel.dataset.state=state;
@@ -2303,7 +2303,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       doc.body.textContent=tr('Opening preview…','جارٍ فتح المعاينة…');
       const isolated=doc.createElement('iframe');
       isolated.title=doc.title;
-      isolated.setAttribute('sandbox','allow-scripts');
+      isolated.setAttribute('sandbox','allow-scripts allow-forms');
       isolated.referrerPolicy='no-referrer';
       isolated.style.cssText='display:block;width:100%;height:100%;border:0';
       if(path){
