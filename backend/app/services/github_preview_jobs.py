@@ -147,9 +147,12 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         except HTTPException as error:
             if not external_fallback(error):
                 raise
+            local_error = error
         info = preview_runner.launch_options(workspace)
         if not info.get("build_static") or info["framework"] not in {"vite", "react"}:
-            raise HTTPException(422, "External preview supports compiled React/Vite frontends")
+            # Do not hide the dynamic project's actionable dependency approval
+            # request or resource limit behind an unrelated static build error.
+            raise local_error
         if not external_approved:
             raise HTTPException(409, {"code": "external_preview_consent_required",
                                       "message": "External preview requires approval"})
