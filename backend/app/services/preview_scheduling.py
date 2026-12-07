@@ -11,7 +11,7 @@ from typing import Mapping
 DEFAULT_POOL_USERS = 50
 MAX_POOL_USERS = 100
 SOURCE_SNAPSHOT_MAX_BYTES = 50 * 1024 * 1024
-DYNAMIC_IDLE_TIMEOUT_SECONDS = 5 * 60
+DYNAMIC_IDLE_TIMEOUT_SECONDS = 60
 
 _STATIC = frozenset({"html"})
 _BUILD = frozenset({"vite", "react", "vue", "angular", "svelte"})
