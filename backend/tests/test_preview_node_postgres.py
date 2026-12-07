@@ -138,8 +138,7 @@ def test_node_github_fallback_requires_consent_and_checks_repository(monkeypatch
     def job_file(workspace):
         yield path
     def local(*args, **kwargs):
-        assert kwargs['request_package_approval'] is False
-        raise HTTPException(422, {'code':'preview_packages_not_cached'})
+        pytest.fail('GitHub-first build must not attempt local preparation')
     def verify(*args, **kwargs):
         assert kwargs['require_workflow'] is False
         calls.append('verify')
