@@ -20,7 +20,7 @@ class CustomerWorkflowUnavailable(HTTPException):
         super().__init__(422, "The repository does not contain the approved preview workflow")
 
 
-def build_target(db, user, project, *, sha, source_directory):
+def build_target(db, user, project, *, sha, source_directory, require_workflow=True):
     """Check both Gateway ownership binding and the current GitHub branch head."""
     if project.user_id != user.id or project.source_type != "github":
         raise HTTPException(422, "External preview requires a connected repository")
@@ -34,7 +34,8 @@ def build_target(db, user, project, *, sha, source_directory):
         raise HTTPException(403, "The workspace GitHub repository changed")
     if not github.verify_remote_commit(connection, project.repository, project.remote_branch, sha):
         raise HTTPException(409, "The workspace revision is not on its linked branch")
-    verify_workspace_workflow(db, connection, project)
+    if require_workflow:
+        verify_workspace_workflow(db, connection, project)
     return connection
 
 
@@ -124,7 +125,52 @@ def artifact_snapshot(payload: bytes) -> bytes:
     return output.getvalue()
 
 
-def download_artifact(connection, *, repository, artifact_id, token=None):
+
+def node_dependency_snapshot(payload):
+    """Accept only bounded regular dependency files from the prepared Node build."""
+    from .preview_worker_archive import validate_archive, UnsafePreviewArchive
+    if len(payload) > MAX_BYTES:
+        raise HTTPException(413, "Node dependency artifact exceeds the size limit")
+    output = io.BytesIO()
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as source, tarfile.open(fileobj=output, mode="w") as target:
+            seen = set()
+            total = 0
+            for record in source.infolist():
+                name = record.orig_filename.rstrip("/")
+                parts = name.split("/")
+                mode = stat.S_IFMT(record.external_attr >> 16)
+                if (len(seen) >= MAX_FILES or name in seen or len(name) > 1024
+                        or len(parts) > MAX_DEPTH or parts[0] != "node_modules"
+                        or any(p in ("", ".", "..") or "\\" in p or any(ord(ch) < 32 or ord(ch) == 127 for ch in p) for p in parts)
+                        or any(private(p) and p != "node_modules" for p in parts)
+                        or mode not in (0, stat.S_IFREG, stat.S_IFDIR)):
+                    raise ValueError("Invalid Node dependency artifact entry")
+                seen.add(name)
+                if record.is_dir():
+                    continue
+                if mode == stat.S_IFDIR or len(parts) < 3 or any(p.startswith(".") for p in parts[1:]) or name.endswith(".node"):
+                    raise ValueError("Unsupported Node dependency artifact entry")
+                total += record.file_size
+                if total > MAX_BYTES:
+                    raise HTTPException(413, "Expanded Node dependencies exceed preview limit")
+                asset = tarfile.TarInfo(name)
+                asset.size = record.file_size
+                asset.mode = 0o644
+                with source.open(record) as stream:
+                    target.addfile(asset, stream)
+            if "node_modules/pg/package.json" not in seen:
+                raise ValueError("PostgreSQL dependencies missing")
+        if output.tell() > MAX_BYTES:
+            raise HTTPException(413, "Node dependency snapshot exceeds preview limit")
+        with tarfile.open(fileobj=io.BytesIO(output.getvalue()), mode="r:") as archive:
+            validate_archive(archive, prebuilt_node=True)
+    except (ValueError, OSError, RuntimeError, zipfile.BadZipFile, tarfile.TarError, UnsafePreviewArchive, NotImplementedError) as error:
+        raise HTTPException(422, "Invalid prepared Node dependency artifact") from error
+    return output.getvalue()
+
+
+def download_artifact(connection, *, repository, artifact_id, token=None, artifact_kind='static'):
     """Read the archive redirect without forwarding repository credentials."""
     from urllib.parse import urlsplit
     import httpx
@@ -152,6 +198,10 @@ def download_artifact(connection, *, repository, artifact_id, token=None):
                     data.extend(chunk)
     except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(502, "Preview artifact download failed") from error
+    if artifact_kind == 'node_postgres':
+        return node_dependency_snapshot(data)
+    if artifact_kind != 'static':
+        raise HTTPException(422, 'Unsupported preview artifact type')
     return artifact_snapshot(data)
 
 
@@ -237,11 +287,12 @@ def zip_runner_credentials(db, *, write=False, repository=None):
     return name, preview_app_token(name, selected["app"], write=write)
 
 
-def dispatch_zip(repository, token, *, request_id, snapshot_token, source_origin):
+def dispatch_zip(repository, token, *, request_id, snapshot_token, source_origin, artifact_kind='static'):
     github._api(
         "POST", f"/repos/{repository}/actions/workflows/{ZIP_WORKFLOW}/dispatches",
         token=token, json={"ref": "main", "inputs": {
             "request_id": request_id.hex, "snapshot_token": snapshot_token,
             "source_origin": source_origin,
+            **({"artifact_kind": artifact_kind} if artifact_kind != "static" else {}),
         }},
     )
