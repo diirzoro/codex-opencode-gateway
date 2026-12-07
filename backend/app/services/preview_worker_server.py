@@ -127,7 +127,7 @@ class WorkerServer(ThreadingHTTPServer):
         if job.get('database_id'):
             self.provisioner.stop(job['database_id'], job_id)
             job['database_id'] = None
-        if job.get('artifact_root') or job.get('family')=='react_build' or job.get('sandbox') or job.get('node_offline'):
+        if job.get('prepared_monotonic') is not None or job.get('artifact_root') or job.get('family')=='react_build' or job.get('sandbox') or job.get('node_offline'):
             self.cleanup_static_snapshot(job_id)
         job.update(state='stopped', container_id=None, stop_reason=reason)
 
@@ -175,11 +175,11 @@ class WorkerServer(ThreadingHTTPServer):
                         LOGGER.warning('Expired preview cleanup pending')
                     continue
                 if not job.get('container_id') and not job.get('database_id'):
-                    if job.get('node_postgres') and job.get('state') in {'ready','stopping'}:
+                    if job.get('prepared_monotonic') is not None and job.get('state') in {'ready','stopping'}:
                         prepared = job.get('prepared_monotonic')
-                        if job.get('state') == 'stopping' or prepared is None or now-prepared >= POSTGRES_IDLE_SECONDS:
+                        if job.get('state') == 'stopping' or now-prepared >= (POSTGRES_IDLE_SECONDS if job.get('node_postgres') else DYNAMIC_IDLE_TIMEOUT_SECONDS):
                             try:self.stop_job(job_id,job,'unused_preview_expired')
-                            except (OSError,ValueError):LOGGER.warning('Unused PostgreSQL preview cleanup pending')
+                            except (OSError,ValueError):LOGGER.warning('Unused preview cleanup pending')
                         continue
                     if job.get('artifact_root') and job.get('state') in {'running','stopping'}:
                         started=job.get('started_monotonic')
@@ -212,7 +212,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.reaper.join(timeout=20)
         with LOCK:
             for job_id, job in self.jobs.items():
-                if job.get('container_id') or job.get('database_id') or (job.get('node_postgres') and job.get('state') in {'ready','stopping'}):
+                if job.get('container_id') or job.get('database_id') or (job.get('prepared_monotonic') is not None and job.get('state') in {'ready','stopping'}):
                     try:
                         self.stop_job(job_id, job, 'worker_shutdown')
                     except PreviewProvisioningError:
@@ -307,7 +307,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 selected = request.get("entrypoint")
                 from . import preview_node_postgres
                 node_postgres = framework == 'node' and request.get('node_postgres') is True
-                if node_postgres and (sandbox or not isinstance(selected, str) or len(selected) > 200 or not preview_node_postgres.ENTRY.fullmatch(selected)):
+                if node_postgres and (sandbox or not isinstance(selected, str) or selected.startswith('-') or len(selected) > 200 or not preview_node_postgres.ENTRY.fullmatch(selected)):
                     self.reply(400, {"error": "unsupported_framework"})
                     return
                 if node_postgres and not re.fullmatch(r"sha256:[0-9a-f]{64}", os.environ.get("PREVIEW_IMAGE_POSTGRES", "")):
@@ -342,6 +342,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             raise ValueError('Expired preview resource grant')
                     max_bytes = (resource['preview_mb'] if resource else 50) * 1024 * 1024
                     memory = resource['ram_mb'] if resource else None
+                    if node_postgres and memory is not None:
+                        if memory < 512:
+                            self.reply(400, {'error':'postgres_memory_limit'})
+                            return
+                        memory -= POSTGRES_DB_RAM_MB
                     if len(snapshot) > max_bytes:
                         raise ValueError("oversized snapshot")
                     packages = request.get('packages', [])
@@ -387,6 +392,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             elif path.is_file():
                                 path.chmod(0o644)
                         source.chmod(0o755)
+                        (root/STATIC_MARKER).write_text('temporary-preview-v1\n')
                         if sandbox:
                             backend = source/'backend'/'server.py'
                             requirements = source/'backend'/'requirements.txt'
@@ -435,7 +441,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.server.jobs[job_id]['node_postgres'] = node_postgres
                     if node_postgres:
                         self.server.jobs[job_id]['sandbox'] = True
-                        self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
+                    self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
                     self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"node_postgres": True} if node_postgres else {})})
