@@ -413,6 +413,15 @@ def workspace_preview_status(workspace_id: uuid.UUID,user: User=Depends(require_
     return status(db, user, manager.owned(db,Workspace,workspace_id,user.id))
 
 
+@router.get("/workspaces/{workspace_id}/preview/package-approval")
+def workspace_preview_package_approval(workspace_id: uuid.UUID,
+                                       source_digest: str = Query(pattern=r"^[a-f0-9]{64}$"),
+                                       user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from ..services import preview_package_approval
+    workspace = manager.owned(db, Workspace, workspace_id, user.id)
+    return preview_package_approval.state(workspace, source_digest)
+
+
 @router.post("/workspaces/{workspace_id}/preview/start")
 def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False,external_approved: bool=False):
     from ..services.github_preview_jobs import start
