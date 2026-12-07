@@ -154,7 +154,7 @@ async def browser_boundary(request: Request, call_next):
         # an owned preview; authentication/errors and every other page deny it.
         if "X-Frame-Options" in response.headers:
             del response.headers["X-Frame-Options"]
-        response.headers["Content-Security-Policy"] = "sandbox allow-scripts; frame-ancestors 'self'"
+        response.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-forms; form-action 'none'; frame-ancestors 'self'"
         response.headers["Referrer-Policy"] = "no-referrer"
     else:
         response.headers["X-Frame-Options"] = "DENY"
