@@ -24,6 +24,21 @@ class UnsafeContainerSpec(ValueError):
     pass
 
 
+
+def app_memory_mb(spec: ContainerSpec) -> int:
+    """One memory budget for both admission and Docker enforcement."""
+    memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
+    if type(memory) is not int or not 256 <= memory <= 768:
+        raise UnsafeContainerSpec('Invalid preview memory limit')
+    return memory
+
+POSTGRES_MEMORY_MB = 256
+MONGO_MEMORY_MB = 512
+
+def total_memory_mb(spec: ContainerSpec) -> int:
+    return app_memory_mb(spec) + {'postgres': POSTGRES_MEMORY_MB, 'mongo': MONGO_MEMORY_MB}.get(spec.database, 0)
+
+
 def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
     """Fixed Docker arguments; no shell, user-supplied flags, ports or mounts."""
     if not isinstance(spec.image, str) or re.fullmatch(
@@ -41,9 +56,7 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         raise UnsafeContainerSpec('Invalid offline Node profile')
     if type(spec.shared_packages) is not bool or (spec.shared_packages and not (spec.build_only or spec.offline_node)):
         raise UnsafeContainerSpec('Invalid shared package profile')
-    memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
-    if type(memory) is not int or not 256 <= memory <= 768:
-        raise UnsafeContainerSpec('Invalid preview memory limit')
+    memory = app_memory_mb(spec)
     # This is a *configuration contract*, not a complete sandbox security proof.
     # No -p, --privileged, host namespaces, Docker socket or secret volumes.
     return (
