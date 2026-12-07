@@ -40,6 +40,10 @@ LOCK = RLock()
 JOBS = {}
 LOGGER = logging.getLogger('preview.worker')
 MAX_RUNTIME_SECONDS = 900
+POSTGRES_RUNTIME_SECONDS = 600
+POSTGRES_IDLE_SECONDS = 180
+POSTGRES_DB_RAM_MB = 256
+POSTGRES_APP_DEFAULT_MB = 384
 STATIC_CACHE_TTL_SECONDS = 900
 JOB_ROOT = Path("/var/lib/preview-worker/jobs")
 STATIC_MARKER = ".prebuilt-static"
@@ -73,16 +77,17 @@ class WorkerServer(ThreadingHTTPServer):
         self.jobs = JOBS if jobs is None else jobs
         self.clock = clock
         self.admission = admission or self._host_admission
+        self.custom_admission = admission is not None
         self.reconciled = False
         self.reaper_stop = Event()
         self.reaper = Thread(target=self._reap_loop, name='preview-expiry', daemon=True)
         self.reaper.start()
 
-    def _host_admission(self):
+    def _host_admission(self, *, preview_ram_mb=None):
         try:
             telemetry = read_host_telemetry(storage=Path('/var/lib/preview-worker/jobs'),
                                            active_previews=0, trusted_collector=True)
-            return permit_preview(telemetry)['admitted']
+            return permit_preview(telemetry, **({'preview_ram_mb': preview_ram_mb} if preview_ram_mb is not None else {}))['admitted']
         except (OSError, ValueError):
             return False
 
@@ -178,8 +183,8 @@ class WorkerServer(ThreadingHTTPServer):
                     continue
                 started = job.get('started_monotonic')
                 active = job.get('activity_monotonic')
-                reason = ('runtime_limit' if started is None or now-started >= MAX_RUNTIME_SECONDS
-                          else 'idle_timeout' if active is None or now-active >= DYNAMIC_IDLE_TIMEOUT_SECONDS
+                reason = ('runtime_limit' if started is None or now-started >= (POSTGRES_RUNTIME_SECONDS if job.get('node_postgres') else MAX_RUNTIME_SECONDS)
+                          else 'idle_timeout' if active is None or now-active >= (POSTGRES_IDLE_SECONDS if job.get('node_postgres') else DYNAMIC_IDLE_TIMEOUT_SECONDS)
                           else None)
                 if reason or job.get('state') == 'stopping':
                     try:
@@ -414,7 +419,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             image = os.environ.get('PREVIEW_IMAGE_' + ('NODE' if profile.family=='react_build' else profile.family.upper()), '')
                             if not image:
                                 raise ValueError('Worker runtime image is not configured')
-                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory,offline_node=node_offline,database='postgres' if node_postgres else ''),
+                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=(memory if memory is not None else POSTGRES_APP_DEFAULT_MB) if node_postgres else memory,offline_node=node_offline,database='postgres' if node_postgres else ''),
                                             "container_id": None, "state": "ready", "family": profile.family,
                                             "source_digest":hashlib.sha256(snapshot).hexdigest()}
                     except Exception:
@@ -461,7 +466,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     if any(item.get('container_id') or item.get('database_id') for item in self.server.jobs.values()):
                         self.reply(409, {'error': 'preview_capacity_reached'})
                         return
-                    if not self.server.admission():
+                    admitted = (self.server._host_admission(preview_ram_mb=job['spec'].memory_mb + POSTGRES_DB_RAM_MB)
+                                if job.get('node_postgres') and not self.server.custom_admission else self.server.admission())
+                    if not admitted:
                         self.reply(503, {'error': 'preview_host_headroom_insufficient'})
                         return
                     job["state"] = "launching"
