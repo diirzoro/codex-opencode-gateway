@@ -10,6 +10,7 @@ import stat
 import tarfile
 from fastapi import HTTPException
 from . import workspaces
+from .preview_worker_archive import public_vendor_path
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_FILES = 10000
@@ -54,7 +55,13 @@ def export(workspace, output, *, source_subdir=None, max_bytes=MAX_BYTES):
                         entries += 1
                         if entries > MAX_ENTRIES:
                             raise HTTPException(413, 'Preview source has too many entries')
-                        if private(name): continue
+                        relative = prefix + name
+                        parts = relative.split('/')
+                        vendor_tree = any(part.lower() == 'vendor' for part in parts)
+                        if private(name) and not (name.lower() == 'vendor' and public_vendor_path(parts,directory=True)):
+                            continue
+                        if vendor_tree and not public_vendor_path(parts,directory=entry.is_dir(follow_symlinks=False)):
+                            continue
                         if name in {'.', '..'} or '/' in name or '\\' in name:
                             raise HTTPException(403, 'Unsafe preview source name')
                         fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=directory)
