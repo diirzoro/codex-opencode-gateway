@@ -294,9 +294,22 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.reply(400, {"error":"unsupported_framework"})
                     return
                 selected = request.get("entrypoint")
-                node_offline = framework == 'node' and request.get('node_offline') is True and selected in {'server.js','index.js'}
+                from . import preview_node_postgres
+                node_postgres = framework == 'node' and request.get('node_postgres') is True
+                if node_postgres and (sandbox or not isinstance(selected, str) or not preview_node_postgres.ENTRY.fullmatch(selected)):
+                    self.reply(400, {"error": "unsupported_framework"})
+                    return
+                if node_postgres and not re.fullmatch(r"sha256:[0-9a-f]{64}", os.environ.get("PREVIEW_IMAGE_POSTGRES", "")):
+                    self.reply(503, {"error": "postgres_runtime_not_configured"})
+                    return
+                node_offline = framework == 'node' and request.get('node_offline') is True and (selected in {'server.js','index.js'} or node_postgres)
+                if node_postgres and not node_offline:
+                    self.reply(400, {"error": "unsupported_framework"})
+                    return
                 if framework == "python" and selected in ("main.py", "app.py"):
                     profile = LaunchProfile("python", ("python", "-m", "uvicorn", selected[:-3] + ":app", "--host", "0.0.0.0", "--port", "8080"))
+                elif node_postgres:
+                    profile = LaunchProfile("node", ("node",))
                 elif framework == "node" and selected in ("server.js", "index.js"):
                     profile = LaunchProfile("node", ('node','-e',preview_react_build.node_runtime_script(selected)) if node_offline else ('node',selected))
                 elif framework == "php" and selected == "index.php":
@@ -386,6 +399,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 'family':'static','artifact_root':preview_static_artifact.artifact_root(source),
                                 'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
                         else:
+                            if node_postgres:
+                                config = preview_node_postgres.from_source(source)
+                                if not config or config['start'] != selected:
+                                    raise ValueError('Invalid Node PostgreSQL manifest')
+                                profile = LaunchProfile('node', ('node','-e',preview_node_postgres.runtime_script(config)))
                             if node_offline:
                                 if not (source/'package.json').is_file() or not any((source/name).is_file() for name in ('package-lock.json','yarn.lock')):
                                     raise ValueError('Node runtime requires manifest and lockfile')
@@ -396,15 +414,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             image = os.environ.get('PREVIEW_IMAGE_' + ('NODE' if profile.family=='react_build' else profile.family.upper()), '')
                             if not image:
                                 raise ValueError('Worker runtime image is not configured')
-                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory,offline_node=node_offline),
+                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory,offline_node=node_offline,database='postgres' if node_postgres else ''),
                                             "container_id": None, "state": "ready", "family": profile.family,
                                             "source_digest":hashlib.sha256(snapshot).hexdigest()}
                     except Exception:
                         shutil.rmtree(root)
                         raise
+                    self.server.jobs[job_id]['node_postgres'] = node_postgres
+                    if node_postgres:
+                        self.server.jobs[job_id]['sandbox'] = True
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
-                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline})
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, "node_postgres": node_postgres})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
@@ -445,7 +466,21 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     job["state"] = "launching"
                     try:
-                        if job.get('sandbox') and job['spec'].database == 'mongo':
+                        if job.get('node_postgres'):
+                            job['database_id'] = self.server.provisioner.launch_postgres(job_id, os.environ.get('PREVIEW_IMAGE_POSTGRES',''))
+                            job['started_monotonic'] = job['activity_monotonic'] = self.server.clock()
+                            deadline = time.monotonic()+30
+                            while True:
+                                try:
+                                    if self.server.provisioner.postgres_ready(job['database_id'],job_id):
+                                        break
+                                except PreviewProvisioningError:
+                                    pass
+                                if time.monotonic() >= deadline:
+                                    raise PreviewProvisioningError('Isolated PostgreSQL did not become ready')
+                                time.sleep(1)
+                            cid = self.server.provisioner.launch_smoke(job_id, job["spec"], database_id=job['database_id'])
+                        elif job.get('sandbox') and job['spec'].database == 'mongo':
                             job['database_id'] = self.server.provisioner.launch_database(job_id, os.environ.get('PREVIEW_IMAGE_MONGO',''))
                             job['started_monotonic'] = job['activity_monotonic'] = self.server.clock()
                             deadline = time.monotonic()+20
@@ -477,8 +512,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     # app has started. Gate the iframe URL on a real response.
                     ready = False
                     relay_failure = None
-                    readiness_deadline = time.monotonic() + (50 if job.get('node_offline') else 30 if job['family']=='java' else 10)
-                    for _ in range(90 if job.get('node_offline') else 30 if job['family']=='java' else 12):
+                    readiness_deadline = time.monotonic() + (155 if job.get('node_postgres') else 50 if job.get('node_offline') else 30 if job['family']=='java' else 10)
+                    for _ in range(310 if job.get('node_postgres') else 90 if job.get('node_offline') else 30 if job['family']=='java' else 12):
                         if time.monotonic() >= readiness_deadline:
                             break
                         try:
@@ -488,6 +523,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             response = self.server.provisioner.fetch(
                                 cid, job_id, job["family"], "/api/health" if job.get('sandbox') else "/")
                             ready = 200 <= response["status"] < (300 if job.get('sandbox') else 500)
+                            if ready and job.get("node_postgres"):
+                                ready = 200 <= self.server.provisioner.fetch(cid, job_id, "node", "/")["status"] < 300
                             if ready:
                                 break
                         except (PreviewProvisioningError, OSError, ValueError) as exc:
@@ -554,7 +591,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 job['sandbox_cookie_jar']=jar
                             result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,cookie_jar=jar,
                                 encoded=request.get('request_body',''),content_type=request.get('content_type',''),
-                                authorization=request.get('authorization',''))
+                                authorization=request.get('authorization',''), **({'family':'node'} if job.get('node_postgres') else {}))
                     elif method=='HEAD' and not job.get('artifact_root'):
                         result=self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/'))
                     else:
