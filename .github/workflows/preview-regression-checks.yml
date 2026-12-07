@@ -1,0 +1,47 @@
+name: Preview | Isolated regression checks
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'backend/app/services/preview*.py'
+      - 'backend/app/services/github_preview*.py'
+      - 'backend/app/routes/admin.py'
+      - 'backend/app/routes/workspaces.py'
+      - 'backend/tests/test_preview*.py'
+      - 'dashboards.js'
+      - 'management.js'
+      - '.github/workflows/preview-regression-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: postgresql+psycopg://preview:preview@127.0.0.1:5432/preview_validation
+      OPENCODE_RUNTIME_MODE: disabled
+      WORKSPACE_ROOT: ${{ runner.temp }}/preview-test-workspaces
+      RUNTIME_ROOT: ${{ runner.temp }}/preview-test-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Check browser script syntax
+        run: |
+          node --check dashboards.js
+          node --check management.js
+      - name: Check preview regressions without production credentials
+        working-directory: backend
+        run: |
+          python -m compileall -q app tests
+          python -m pytest -q tests/test_preview_autobuild.py tests/test_preview_node_postgres.py tests/test_preview_java.py tests/test_preview_resource_guards.py tests/test_preview_static_artifact.py tests/test_preview_ticket_security.py tests/test_preview_package_approval.py
