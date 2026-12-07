@@ -34,9 +34,9 @@ async def browser_asset(ticket: str, asset_path: str, request: Request, db: Sess
         relay_prefix='/preview/'+ticket+'/',browser_lease=lease,method=request.method,
         request_body=bytes(body),content_type=content_type,authorization=authorization)
     _, origin = preview_access.origins()
-    policy = "sandbox allow-scripts; frame-ancestors "+gateway
+    policy = "sandbox allow-scripts allow-forms; form-action 'none'; frame-ancestors "+gateway
     if response.headers.get('X-Preview-Sandbox')=='1':
-        policy += "; default-src 'none'; script-src "+origin+" 'unsafe-inline' 'unsafe-eval' blob:; style-src "+origin+" 'unsafe-inline'; img-src "+origin+" data: blob:; font-src "+origin+" data:; connect-src "+origin+"; worker-src blob:; base-uri "+origin+"; form-action 'none'; object-src 'none'"
+        policy += "; default-src 'none'; script-src "+origin+" 'unsafe-inline' 'unsafe-eval' blob:; style-src "+origin+" 'unsafe-inline'; img-src "+origin+" data: blob:; font-src "+origin+" data:; connect-src "+origin+"; worker-src blob:; base-uri "+origin+"; object-src 'none'"
         del response.headers['X-Preview-Sandbox']
     response.headers['Content-Security-Policy']=policy
     response.headers['Referrer-Policy']='no-referrer'
