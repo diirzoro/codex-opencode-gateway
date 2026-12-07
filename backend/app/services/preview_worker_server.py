@@ -212,7 +212,7 @@ class WorkerServer(ThreadingHTTPServer):
         self.reaper.join(timeout=20)
         with LOCK:
             for job_id, job in self.jobs.items():
-                if job.get('container_id') or job.get('database_id'):
+                if job.get('container_id') or job.get('database_id') or (job.get('node_postgres') and job.get('state') in {'ready','stopping'}):
                     try:
                         self.stop_job(job_id, job, 'worker_shutdown')
                     except PreviewProvisioningError:
@@ -415,6 +415,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 if not config or config['start'] != selected:
                                     raise ValueError('Invalid Node PostgreSQL manifest')
                                 profile = LaunchProfile('node', ('node','-e',preview_node_postgres.runtime_script(config)))
+                                (root/STATIC_MARKER).write_text('node-postgres-temporary-v1\n')
                             if node_offline:
                                 if not (source/'package.json').is_file() or not any((source/name).is_file() for name in ('package-lock.json','yarn.lock')):
                                     raise ValueError('Node runtime requires manifest and lockfile')
