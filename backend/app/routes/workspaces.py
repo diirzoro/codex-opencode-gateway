@@ -469,9 +469,8 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
         raise HTTPException(402, "Workspace access requires an active plan")
 
     from ..services import github_preview_jobs
-    external = github_preview_jobs.enabled(db)
-    state = github_preview_jobs.status(db, login.user, workspace) if external else preview_runner.status(workspace)
-    if external and state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
+    state = github_preview_jobs.status(db, login.user, workspace)
+    if state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
         return {"state": state["state"], "mode": state["mode"]}
     if state["mode"] == "static":
         return {"state": "static_available", "mode": "static"}
@@ -482,8 +481,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
                     "frontend_only": frontend_only}
         try:
             limits = user_dependency_limits(db, login.user)
-            state = (github_preview_jobs.start(db, login.user, workspace, limits=limits)
-                     if external else preview_runner.start(workspace, limits=limits, resource_limits=__import__('app.services.storage_policy', fromlist=['preview_resource_limits']).preview_resource_limits(db, login.user)))
+            state = github_preview_jobs.start(db, login.user, workspace, limits=limits)
         except HTTPException as error:
             if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
                 return {"state": "blocked", "reason": "external_preview_consent_required",
