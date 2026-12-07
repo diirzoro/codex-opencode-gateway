@@ -152,16 +152,16 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False, limits=None, prebuilt=False, resource_limits=None):
+def start(workspace, *, fresh=False, limits=None, prebuilt=False, resource_limits=None, request_package_approval=True):
     info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
     if not (info.get('build_static') or info.get('node_offline')):
         return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits, resource_limits=resource_limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,info=info,fresh=fresh,limits=limits,resource_limits=resource_limits)
+    try:return _start(workspace,info=info,fresh=fresh,limits=limits,resource_limits=resource_limits,request_package_approval=request_package_approval)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
+def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None, request_package_approval=True):
     import base64
     import tempfile
     from .preview_snapshot import export
@@ -234,7 +234,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
                 from . import preview_package_approval
-                row = preview_package_approval.request(workspace, original_snapshot, info)
+                row = preview_package_approval.request(workspace, original_snapshot, info) if request_package_approval else None
                 raise HTTPException(422, {
                     'code': 'preview_packages_not_cached',
                     'message': str(exc),
@@ -243,7 +243,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages)>max_bytes:
-                raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
+                raise HTTPException(413, {'code': 'preview_combined_budget_exceeded', 'message': 'Combined preview source and packages exceed assigned limit'})
         if compare_static and client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
             raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         archive = base64.b64encode(snapshot).decode("ascii")
