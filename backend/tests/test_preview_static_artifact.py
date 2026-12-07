@@ -252,3 +252,37 @@ def test_preview_diagnostic_reports_asset_and_csp():
     script=static.sandbox_compatibility_bootstrap()
     assert 'script load failed:' in script and 'securitypolicyviolation' in script
     assert 'HTTP ' in script and 'safeAsset' in script
+
+
+def test_node_local_api_fetch_preserves_login_and_never_contacts_internet():
+    import shutil, subprocess
+    node=shutil.which('node')
+    if not node:
+        pytest.skip('Node is not installed')
+    bootstrap=static.sandbox_browser_bootstrap(simulate_external=False)
+    harness=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const calls=[];
+const context=vm.createContext({URL,Request,Response,Promise,document:{baseURI:'https://preview.example/preview/fixture/'},
+ window:{fetch:async (url,init)=>{calls.push([url,init]);return new Response(JSON.stringify({role:'admin'}));},addEventListener(){}},console});
+vm.runInContext(fs.readFileSync(0,'utf8'),context);
+(async()=>{
+ const login=await context.window.fetch('/api/auth/login',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:'{"email":"demo@example.invalid"}'});
+ assert.equal((await login.json()).role,'admin');
+ assert.equal(calls[0][0],'https://preview.example/preview/fixture/api/auth/login');
+ assert.equal(calls[0][1].method,'POST');
+ assert.equal(calls[0][1].credentials,'omit');
+ assert.equal(calls[0][1].body,'{"email":"demo@example.invalid"}');
+ await context.window.fetch('/api/auth/me');
+ assert.equal(calls[1][0],'https://preview.example/preview/fixture/api/auth/me');
+ for(const url of ['https://api.openai.com/v1/models','https://external.example/api/auth/me','http://127.0.0.1:4003/api/auth/me','https://preview.example/api/not-project/../admin']){
+  const response=await context.window.fetch(url);
+  if(url.includes('preview.example')){assert.equal(response.status,200);assert.ok(calls.at(-1)[0].startsWith('https://preview.example/preview/fixture/api/'));}
+  else {assert.equal(response.status,503);assert.equal((await response.json()).error.code,'preview_integration_unavailable');}
+ }
+ assert.equal(calls.length,3);
+})().catch(error=>{console.error(error);process.exitCode=1});
+'''
+    result=subprocess.run([node,'-e',harness],input=bootstrap.removeprefix('<script>').removesuffix('</script>'),
+                          text=True,capture_output=True,timeout=5)
+    assert result.returncode==0,result.stderr
