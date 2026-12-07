@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from ..database import get_db
-from ..services import preview_access, preview_runner
+from ..services import preview_access, preview_runner, preview_fonts
 
 router = APIRouter(tags=['preview-browser'])
 API_METHODS = {'GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'}
@@ -34,7 +34,15 @@ async def browser_asset(ticket: str, asset_path: str, request: Request, db: Sess
     # The preflight itself does not execute project code. A valid ticket and
     # opaque sandbox origin are still mandatory; the actual request goes
     # through the worker's independent API/lease checks.
-    if request.method == 'OPTIONS':
+    if path.startswith('/'+preview_fonts.PREFIX):
+        if request.method not in {'GET','HEAD'}:
+            raise HTTPException(403,'Shared fonts are read only')
+        try:
+            data, media_type = await run_in_threadpool(preview_fonts.fetch,path)
+            response = Response(data,media_type=media_type)
+        except (OSError, ValueError, OverflowError):
+            response = Response('Font asset not installed',status_code=404,media_type='text/plain')
+    elif request.method == 'OPTIONS':
         requested_method = request.headers.get('access-control-request-method','').upper()
         requested_headers = {name.strip().lower() for name in request.headers.get('access-control-request-headers','').split(',') if name.strip()}
         if requested_method not in API_METHODS - {'OPTIONS'} or not requested_headers <= {'content-type','authorization'}:
