@@ -567,3 +567,34 @@ def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp
         job = json.loads(path.read_text())
         assert job["uploaded"] == (route == "missing_workflow")
         assert calls == (["verify", "snapshot", "platform"] if job["uploaded"] else ["verify", "customer"])
+
+
+def test_migrated_library_never_reads_legacy_cache_or_downloads(tmp_path, monkeypatch):
+    from app import config
+    from app.services import preview_shared_library as shared
+    root = tmp_path/'central'
+    root.mkdir()
+    legacy = tmp_path/'workspaces'/'.preview-package-library'
+    legacy.mkdir(parents=True)
+    monkeypatch.setattr(shared, 'NPM', root)
+    monkeypatch.setattr(shared, 'ROOT', tmp_path)
+    monkeypatch.setattr(config, 'settings', SimpleNamespace(workspace_root=legacy.parent))
+    body = b'verified old archive'
+    checksum = integrity(body)
+    key = hashlib.sha256(cache.digest_for(checksum)).hexdigest()
+    (legacy/key).write_bytes(body)
+    lock = '# yarn lockfile v1\n\nfoo@1.0.0:\n  version "1.0.0"\n'
+    lock += '  resolved "https://registry.npmjs.org/foo/-/foo-1.0.0.tgz"\n'
+    lock += f'  integrity {checksum}\n'
+    snapshot = tgz({'yarn.lock':lock.encode()}, mode='w')
+    def forbidden(*args):
+        pytest.fail('Preview must not fetch missing central archives')
+    monkeypatch.setattr(cache, '_fetch', forbidden)
+    with pytest.raises(cache.PreviewPackagesNotCached):
+        cache.prepare(snapshot, references=True)
+    assert not (root/key).exists()
+    (root/key).write_bytes(body)
+    result = cache.prepare(snapshot, references=True)
+    assert len(result) == 1 and result[0]['integrity'] == checksum and result[0]['size'] == len(body)
+    assert 'body' not in result[0]
+    assert (legacy/key).is_file()
