@@ -296,7 +296,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 selected = request.get("entrypoint")
                 from . import preview_node_postgres
                 node_postgres = framework == 'node' and request.get('node_postgres') is True
-                if node_postgres and (sandbox or not isinstance(selected, str) or not preview_node_postgres.ENTRY.fullmatch(selected)):
+                if node_postgres and (sandbox or not isinstance(selected, str) or len(selected) > 200 or not preview_node_postgres.ENTRY.fullmatch(selected)):
                     self.reply(400, {"error": "unsupported_framework"})
                     return
                 if node_postgres and not re.fullmatch(r"sha256:[0-9a-f]{64}", os.environ.get("PREVIEW_IMAGE_POSTGRES", "")):
@@ -425,7 +425,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         self.server.jobs[job_id]['sandbox'] = True
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
-                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, "node_postgres": node_postgres})
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"node_postgres": True} if node_postgres else {})})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
@@ -477,7 +477,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 except PreviewProvisioningError:
                                     pass
                                 if time.monotonic() >= deadline:
-                                    raise PreviewProvisioningError('Isolated PostgreSQL did not become ready')
+                                    raise PreviewProvisioningError('Isolated PostgreSQL did not become ready', code='postgres_not_ready')
                                 time.sleep(1)
                             cid = self.server.provisioner.launch_smoke(job_id, job["spec"], database_id=job['database_id'])
                         elif job.get('sandbox') and job['spec'].database == 'mongo':
@@ -516,6 +516,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     for _ in range(310 if job.get('node_postgres') else 90 if job.get('node_offline') else 30 if job['family']=='java' else 12):
                         if time.monotonic() >= readiness_deadline:
                             break
+                        ready = False
                         try:
                             if self.server.provisioner.status(cid, job_id) != "running":
                                 job['failure_code'] = 'application_exited_early'
@@ -528,6 +529,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             if ready:
                                 break
                         except (PreviewProvisioningError, OSError, ValueError) as exc:
+                            ready = False
                             relay_failure = str(exc) if isinstance(exc, PreviewProvisioningError) else type(exc).__name__
                         time.sleep(0.5)
                     if not ready:
@@ -543,6 +545,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         except PreviewProvisioningError:
                             pass
                         self.reply(503, {"error": job.get('failure_code', 'application_not_ready')})
+                        return
+                    expires = (job.get("resource_limits") or {}).get("expires_at")
+                    if expires is not None and time.time() >= expires:
+                        self.server.stop_job(job_id, job, "resource_grant_expired")
+                        self.reply(409, {"error": "job_already_started"})
                         return
                     result = {"state": "running", "job_id": job_id, "container_id": cid, "url": None, "mode":"sandbox" if job.get("sandbox") else "dynamic"}
                 elif operation == "status":
