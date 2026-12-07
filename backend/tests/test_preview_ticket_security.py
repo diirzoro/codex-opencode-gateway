@@ -781,3 +781,28 @@ console.log('PASS');
         capture_output=True,text=True,timeout=5)
     assert result.returncode==0,result.stderr
     assert result.stdout.strip()=='PASS'
+
+
+@pytest.mark.parametrize('sandbox',[False,True])
+def test_preview_supports_submit_handlers_but_blocks_native_form_navigation(monkeypatch,sandbox):
+    import asyncio
+    from starlette.requests import Request
+    from starlette.responses import Response
+    from app.routes import preview_public
+    monkeypatch.setattr(preview_public.preview_access,'authorize',
+        lambda *args:(object(),'https://gateway.example','a'*64))
+    monkeypatch.setattr(preview_public.preview_access,'origins',
+        lambda:('https://gateway.example','https://preview.example'))
+    headers={'X-Preview-Sandbox':'1'} if sandbox else {}
+    monkeypatch.setattr(preview_public.preview_runner,'fetch_asset',
+        lambda *args,**kwargs:Response('<html></html>',media_type='text/html',headers=headers))
+    request=Request({'type':'http','method':'GET','scheme':'https',
+        'path':'/preview/example/','query_string':b'','headers':[(b'host',b'preview.example')]})
+    response=asyncio.run(preview_public.browser_asset('example','',request,db=None))
+    policy=response.headers['Content-Security-Policy']
+    assert 'sandbox allow-scripts allow-forms' in policy
+    assert "form-action 'none'" in policy
+    assert 'allow-same-origin' not in policy
+    assert 'frame-ancestors https://gateway.example' in policy
+    if sandbox:
+        assert 'connect-src https://preview.example' in policy
