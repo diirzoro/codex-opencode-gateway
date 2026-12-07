@@ -691,7 +691,6 @@ body:has(#workspacePage.active) #app-sidebar{display:none!important}
 :root #workspacePage .chat-questions label{display:flex;align-items:center;gap:8px;margin:7px 0;flex-wrap:wrap}
 :root #workspacePage .chat-questions label small{color:var(--muted)}
 :root #workspacePage .chat-questions input[type=text]{width:100%;font-size:14px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
-:root #workspacePage .workspace-preview iframe{width:100%;min-height:360px;height:60vh;resize:vertical;border:1px solid var(--line);border-radius:10px;background:white}
 :root #workspacePage .workspace-preview iframe:fullscreen{width:100vw;height:100vh;border:0;border-radius:0;background:white}
 /* Each workspace shows one project/repository root with its own files and changes. */
 #workspacePage .sidebar-project-root{flex:0 0 auto;min-width:0;margin:12px 0 16px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel)}
@@ -902,13 +901,20 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 @media(prefers-reduced-motion:reduce){:root #workspacePage .reference-workspace .activity-stage::before{animation:none!important}}
 
 /* Preview owns its available panel space; no nested floating status card. */
-:root #workspacePage #sessionSidebar .workspace-preview{flex:1 0 auto;min-height:calc(100dvh - 190px);margin-top:12px;padding:0;gap:0;border-radius:8px}
-:root #workspacePage #sessionSidebar .workspace-preview>h3{margin:0;padding:12px 14px}
-:root #workspacePage #sessionSidebar .workspace-preview .preview-toolbar{padding:10px 12px;border-bottom:1px solid var(--line)}
-:root #workspacePage #sessionSidebar .preview-canvas{display:flex;flex:1;flex-direction:column;min-height:300px;min-width:0}
-:root #workspacePage #sessionSidebar .preview-status{margin:0;padding:12px 14px;color:var(--muted);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
-:root #workspacePage #sessionSidebar .workspace-preview:not([data-state=ready]) .preview-status{margin:auto;text-align:center;max-width:42ch;padding:24px 18px}
-:root #workspacePage #sessionSidebar .preview-canvas iframe{flex:1;width:100%;height:60dvh;min-height:300px;resize:vertical;border:0;border-top:1px solid var(--line);border-radius:0;background:#fff}
+:root #workspacePage #sessionSidebar.preview-panel-active{overflow-y:auto;overflow-x:hidden;min-height:0}
+:root #workspacePage #sessionSidebar.preview-panel-active>.workspace-project-brand{padding-bottom:6px}
+:root #workspacePage #sessionSidebar .workspace-preview{flex:1 0 auto;min-height:0;margin-top:8px;padding:0;gap:0;border-radius:8px;overflow:visible}
+:root #workspacePage #sessionSidebar .workspace-preview>h3{margin:0;padding:8px 12px}
+:root #workspacePage #sessionSidebar .workspace-preview .preview-toolbar{padding:6px 8px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:4;background:var(--panel)}
+:root #workspacePage #sessionSidebar .preview-actions{flex-wrap:wrap;max-width:100%;min-width:0}
+:root #workspacePage #sessionSidebar .preview-canvas{display:flex;flex:1 0 auto;flex-direction:column;min-height:0;min-width:0}
+:root #workspacePage #sessionSidebar .preview-status{margin:0;padding:6px 10px;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+:root #workspacePage #sessionSidebar .workspace-preview:not([data-state=ready]) .preview-status{margin:0 auto;text-align:center;max-width:42ch;padding:16px 12px}
+:root #workspacePage #sessionSidebar .workspace-preview[data-state=ready] .preview-canvas iframe{order:-1}
+:root #workspacePage #sessionSidebar .preview-canvas iframe{display:block;flex:0 0 auto;width:100%;height:max(320px,calc(100dvh - 190px));min-height:240px;resize:vertical;border:0;border-bottom:1px solid var(--line);border-radius:0;background:#fff}
+:root #workspacePage #sessionSidebar .preview-canvas iframe:fullscreen{height:100vh;width:100vw;min-height:0;border:0;resize:none}
+:root #workspacePage #sessionSidebar .preview-compatibility-policy>summary{cursor:pointer;font-weight:600}
+:root #workspacePage #sessionSidebar .preview-project-identity{flex:none}
 :root #workspacePage #sessionSidebar .preview-actions .button:disabled{opacity:.4;cursor:not-allowed;background:transparent;color:var(--muted)}
 
 :root #workspacePage .message-activity .activity-command{display:block;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;padding:6px 0;font-size:12px;color:var(--text)}
