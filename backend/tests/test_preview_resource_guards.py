@@ -249,3 +249,57 @@ def test_sandbox_cleanup_stops_app_before_database(monkeypatch):
         assert docker.stopped==[('first','a'*64),('first','b'*64)]
         assert jobs['first']['database_id'] is None
     finally:server.server_close()
+
+
+def test_admission_matches_actual_container_memory_including_database():
+    from app.services.preview_container_spec import ContainerSpec, total_memory_mb, argv_for
+    from app.services.preview_host_gate import HostTelemetry, permit_preview
+    image='sha256:'+'a'*64
+    root='/var/lib/preview-worker/jobs/demo/src'
+    cases=[
+        (ContainerSpec(image,('node','server.js'),root,memory_mb=256),256),
+        (ContainerSpec(image,('node','server.js'),root),768),
+        (ContainerSpec(image,('python','server.py'),root,sandbox=True,database='mongo'),768),
+        (ContainerSpec(image,('node','server.js'),root,offline_node=True,database='postgres',memory_mb=384),640),
+    ]
+    for spec, expected in cases:
+        assert total_memory_mb(spec)==expected
+        args=argv_for(spec)
+        app=int(args[args.index('--memory')+1].removesuffix('m'))
+        assert app+({'mongo':512,'postgres':256}.get(spec.database,0))==expected
+        host=HostTelemetry(3890,1536+expected,79000,48000,0,True)
+        assert permit_preview(host,preview_ram_mb=expected)['admitted']
+        low=HostTelemetry(3890,1535+expected,79000,48000,0,True)
+        assert not permit_preview(low,preview_ram_mb=expected)['admitted']
+        busy=HostTelemetry(3890,3890,79000,48000,1,True)
+        assert not permit_preview(busy,preview_ram_mb=expected)['admitted']
+
+
+def test_worker_uses_specific_budget_instead_of_worst_case(monkeypatch):
+    import json, urllib.request, urllib.error
+    from threading import Thread
+    from app.services.preview_container_spec import ContainerSpec
+    from app.services import preview_worker_server as worker_module
+    from app.services.preview_host_gate import HostTelemetry
+    spec=ContainerSpec('sha256:'+'a'*64,('node','server.js'),
+                       '/var/lib/preview-worker/jobs/example/src',memory_mb=256)
+    jobs={'example':{'state':'ready','container_id':None,'family':'node','spec':spec}}
+    docker=FakeDocker()
+    attempted=[]
+    def launch(*args,**kwargs):
+        attempted.append(True)
+        raise PreviewProvisioningError('Controlled fixture')
+    docker.launch_smoke=launch
+    monkeypatch.setattr(worker_module,'read_host_telemetry',lambda **kwargs:HostTelemetry(3890,2000,79000,48000,0,True))
+    server=WorkerServer(('127.0.0.1',0),'x'*32,docker,jobs=jobs)
+    server.reconciled=True
+    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        request=urllib.request.Request(f'http://127.0.0.1:{server.server_address[1]}/v1/start',
+            data=b'{"job_id":"example"}',headers={'Authorization':'Bearer '+'x'*32})
+        try:urllib.request.urlopen(request)
+        except urllib.error.HTTPError as error:
+            assert json.load(error)['error']!='preview_host_headroom_insufficient'
+        assert attempted==[True]
+    finally:
+        server.shutdown();thread.join();server.server_close()
