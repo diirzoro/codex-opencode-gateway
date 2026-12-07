@@ -1748,6 +1748,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   // Project files and preview share the single persistent Project conversation.
   let sessionRows=[],sessionListPending=null,sessionCreating=null,sending=false,queuing=false,queueCount=0,queueSignature='',queueRevision=0,historyRevision=0,pendingSubmission=null,cancelRequested=false,statusPending=null;
   const submissionStatus=textElement('p','','muted-small');submissionStatus.setAttribute('role','status');q('promptForm').before(submissionStatus);
+  const piLiveActivity=textElement('p','','muted-small');piLiveActivity.id='piLiveActivity';piLiveActivity.hidden=true;submissionStatus.after(piLiveActivity);
   const recoverConversation=btn('recoverNativeConversation','Recover Conversation','استعادة المحادثة',async()=>{
     const id=activeSession?.id,owner=currentUser?.id;if(!id||!window.nativeSession?.active())return;
     recoverConversation.disabled=true;

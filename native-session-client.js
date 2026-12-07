@@ -481,7 +481,18 @@
     stop();const id=activeSession?.id,user=owner();if(!id)return;
     const row=await context(id);if(!current(id,user))return;
     await window.nativeDirectTest.ensureSession();
-    const source=new EventSource(url(row.workspace_id,'event'));stream=source;streamId=id;let timer,fileTimer,pending=false,lastMessageRead=0,opened=false,needsSnapshot=false;const eventIDs=new Set(),changedTools=new Set();
+    const source=new EventSource(url(row.workspace_id,'event'));stream=source;streamId=id;let timer,fileTimer,pending=false,lastMessageRead=0,opened=false,needsSnapshot=false;const eventIDs=new Set(),changedTools=new Set(),liveTools=new Map();
+    let began=0,lastActivity=0,stage='',disconnected=false;
+    function updateActivity(){
+      if(stream!==source||!current(id,user))return;
+      const line=document.getElementById('piLiveActivity');if(!line)return;
+      if(!began){line.hidden=true;return;}
+      const elapsed=Math.max(0,Math.floor((Date.now()-began)/1000));
+      const since=Math.max(0,Math.floor((Date.now()-lastActivity)/1000));
+      line.hidden=false;line.textContent=(disconnected?label('Connection interrupted; reconnecting','انقطع الاتصال؛ جارٍ إعادة الربط'):stage||label('Waiting for provider; no tool event received','انتظار المزود؛ لم يصل نشاط أدوات بعد'))+' · '+label('Elapsed','المدة')+': '+elapsed+'s · '+label('Last activity','آخر نشاط')+': '+since+'s'+(since>=30?' · '+label('No recent event; execution not confirmed','لا أحداث حديثة؛ استمرار التنفيذ غير مؤكد'):'');
+    }
+    function markActivity(value){if(!began)began=Date.now();lastActivity=Date.now();stage=value;updateActivity();}
+    const activityTimer=setInterval(updateActivity,1000);
     function filesChanged(){clearTimeout(fileTimer);fileTimer=setTimeout(()=>{if(stream===source&&current(id,user))window.refreshNativeFiles?.({workspaceId:row.workspace_id,owner:user});},400);}
     // Coalesce token/part bursts into bounded snapshots. The native SSE
     // transport stays immediate; only expensive full-history reads are paced.
@@ -536,6 +547,7 @@
         if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta){
           const status=document.getElementById("submissionStatus");
           if(status&&!status.dataset.piProviderError)status.textContent=label("Receiving model reply…","جارٍ استلام رد النموذج…");
+          markActivity(label("Receiving model reply","جارٍ استلام رد النموذج"));
           piReply(id,part.delta);
         }
         else if(part?.type==="text_end"&&typeof part.content==="string")piReply(id,part.content,true);
@@ -570,14 +582,17 @@
         }
         return;
       }
-      if(e.type==="pi.provider_error"){presentProviderFailure(id,p.kind||"provider_error");return;}
+      if(e.type==="pi.provider_error"){began=0;liveTools.clear();updateActivity();presentProviderFailure(id,p.kind||"provider_error");return;}
       if(/^pi\.tool_execution_(start|update|end)$/.test(e.type)){
         // Pi SDK is the authority. Do not infer tool usage from model prose.
         const tool=String(p.toolName||""),callId=String(p.toolCallId||"");
         const finished=e.type==="pi.tool_execution_end";
-        if(tool&&callId&&(e.type==="pi.tool_execution_start"||finished)){
+        if(tool&&callId){
           const args=p.args&&typeof p.args==="object"?p.args:{};
-          const file=relativeFile(args.path||args.filePath||"",row);
+          const file=relativeFile(args.path||args.filePath||"",row)||liveTools.get(callId)?.file||"";
+          if(!finished){liveTools.set(callId,{file});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
+          const names={read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),bash:label("Running command","جارٍ تشغيل أمر"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
+          markActivity((finished?(p.isError?label("Tool failed","تعذرت الأداة"):label("Tool completed","اكتملت الأداة")):(names[tool]||label("Running tool","جارٍ تشغيل أداة")))+ " · "+(file||tool));
           const operation=tool==="read"?"inspected":"changed";
           window.renderWorkspaceEventLine?.("activity",{
             native:true,workspace_id:row.workspace_id,
@@ -614,6 +629,7 @@
         return;
       }
       if(e.type==="pi.agent_start"){
+        began=0;liveTools.clear();markActivity(label("Request started; waiting for provider","بدأ الطلب؛ انتظار رد المزود"));
         statuses.set(id,"submitted");
         if(activeSession?.id===id){
           const status=document.getElementById("submissionStatus");
@@ -622,6 +638,7 @@
         return;
       }
       if(e.type==="pi.agent_settled"){
+        began=0;liveTools.clear();updateActivity();
         const finalState=statuses.get(id)==="failed"?"failed":"idle";
         statuses.set(id,finalState);statusEvents.set(id,(statusEvents.get(id)||0)+1);
         if(activeSession?.id===id){
@@ -704,12 +721,13 @@
       if(!current(id,user)||stream!==source)return;
       void synchronizeStatus(row,id,()=>current(id,user)&&stream===source)
         .catch(error=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent=error.message;});
+      disconnected=false;updateActivity();
       if(opened||location.hostname==='opencode-gateway.codes')filesChanged();
       needsSnapshot=opened||!histories.has(id);
       opened=true;dirty={messages:true,status:true,controls:true,todos:true};schedule();
     };
-    source.onerror=()=>{if(current(id,user)&&stream===source)$('#runtimeStatus').textContent=label('Pi reply stream disconnected; reconnecting…','انقطع بث رد Pi؛ جارٍ إعادة الاتصال…');};
-    const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);close();};
+    source.onerror=()=>{if(current(id,user)&&stream===source){disconnected=true;updateActivity();$('#runtimeStatus').textContent=label('Pi reply stream disconnected; reconnecting…','انقطع بث رد Pi؛ جارٍ إعادة الاتصال…');}};
+    const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);clearInterval(activityTimer);began=0;updateActivity();close();};
   }
   function stop(){stream?.close();stream=null;streamId='';}
   async function archives(id){
