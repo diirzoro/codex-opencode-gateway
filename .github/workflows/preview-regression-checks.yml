@@ -21,8 +21,8 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://preview:preview@127.0.0.1:5432/preview_validation
       OPENCODE_RUNTIME_MODE: disabled
-      WORKSPACE_ROOT: ${{ runner.temp }}/preview-test-workspaces
-      RUNTIME_ROOT: ${{ runner.temp }}/preview-test-runtime
+      WORKSPACE_ROOT: /tmp/gateway-preview-validation/workspaces
+      RUNTIME_ROOT: /tmp/gateway-preview-validation/runtime
     steps:
       - uses: actions/checkout@v4
         with:
