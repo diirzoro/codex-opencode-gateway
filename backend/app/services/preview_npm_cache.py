@@ -170,6 +170,9 @@ def _snapshot_packages(snapshot):
 
 def _cache_root():
     from ..config import settings
+    from . import preview_shared_library
+    if preview_shared_library.enabled():
+        return preview_shared_library.NPM
 
     library = settings.workspace_root / '.preview-package-library'
     library.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -214,9 +217,30 @@ def _fetch(item,root,deadline):
 
 
 def _store_archive(root, key, body):
+    from . import preview_shared_library as shared
+    if root == shared.NPM:
+        import fcntl
+        # Never evict a shared archive while an isolated reader may use it.
+        # The library budget is independent of the customer's package limit.
+        with (root / '.write.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            existing = root / key
+            if existing.is_file() and not existing.is_symlink():
+                if _cached(root,key,hashlib.sha512(body).digest()) is not None:
+                    return
+                raise PackagePreparationError('Shared package archive requires administrator repair')
+            files=[p for p in root.iterdir() if re.fullmatch('[0-9a-f]{64}',p.name)]
+            if len(files)>=shared.MAX_LIBRARY_FILES or sum(p.stat().st_size for p in files)+len(body)>shared.MAX_LIBRARY_BYTES:
+                raise PackagePreparationError('Central package library capacity reached; administrator maintenance required')
+            _write_archive(root,key,body,public=True)
+    else:
+        _write_archive(root,key,body)
+
+def _write_archive(root,key,body,*,public=False):
     fd,path=tempfile.mkstemp(prefix='part-',dir=root)
     try:
         with os.fdopen(fd,'wb') as stream:stream.write(body)
+        if public:os.chmod(path,0o644)
         os.replace(path,root/key)
     finally:Path(path).unlink(missing_ok=True)
 
@@ -263,7 +287,7 @@ def _read_cached_package(item, root, legacy_root):
     return integrity, body
 
 
-def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_download=False):
+def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_download=False, references=False):
     packages = _snapshot_packages(snapshot)
     package_limit, size_limit_mib = limits if limits is not None else dependency_limits(storage_mb)
     if len(packages) > package_limit:
@@ -271,9 +295,15 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
             f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
             metric='packages', limit=package_limit, required=len(packages))
     root = Path(cache_root) if cache_root is not None else _cache_root()
-    legacy_root = None if cache_root is not None else tuple(
-        path for path in (root.parent, Path(tempfile.gettempdir()) / 'pi-preview-public-npm-cache')
-        if not path.is_symlink() and path.is_dir())
+    from . import preview_shared_library as shared
+    if references and root != shared.NPM:
+        raise PackagePreparationError('Shared npm library is unavailable')
+    legacy_root = None
+    if cache_root is None:
+        from ..config import settings
+        old = settings.workspace_root / '.preview-package-library'
+        legacy_root = tuple(path for path in (old/'npm', old, Path(tempfile.gettempdir())/'pi-preview-public-npm-cache')
+                            if path != root and not path.is_symlink() and path.is_dir())
     try:
         result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
         def resolve(item):
@@ -284,9 +314,10 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
                     raise
                 return _fetch(item[:2], root, deadline)
 
-        with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-            for offset in range(0,len(packages),FETCH_WORKERS):
-                batch = packages[offset:offset+FETCH_WORKERS]
+        workers = 2 if root == shared.NPM else FETCH_WORKERS
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for offset in range(0,len(packages),workers):
+                batch = packages[offset:offset+workers]
                 fetched = pool.map(resolve, batch)
                 for (_, _, name), (integrity, body) in zip(batch, fetched, strict=True):
                     total+=len(body)
@@ -294,13 +325,15 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
                         raise PlanDependencyLimit(
                             f'Preview packages exceed your plan limit of {size_limit_mib} MiB.',
                             metric='mib', limit=size_limit_mib)
-                    record = {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')}
+                    record = ({'integrity':integrity,'size':len(body)} if references else
+                              {'integrity':integrity,'body':base64.b64encode(body).decode('ascii')})
                     if name is not None:
                         record['mirror_name'] = name
                     result.append(record)
         return result
     finally:
-        _prune_cache(root)
+        if root != shared.NPM:
+            _prune_cache(root)
 
 
 def _prune_cache(root):
