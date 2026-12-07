@@ -20,7 +20,7 @@ import time
 import signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import RLock, Event, Thread
+from threading import RLock, Event, Thread, Lock
 
 from .preview_docker_provisioner import DockerProvisioner, PreviewProvisioningError
 from .preview_worker_archive import extract_into_sandbox
@@ -33,7 +33,8 @@ from .preview_scheduling import DYNAMIC_IDLE_TIMEOUT_SECONDS
 from . import preview_static_artifact
 from . import preview_npm_cache, preview_react_build
 
-MAX_BODY = 72 * 1024 * 1024
+MAX_BODY = 136 * 1024 * 1024
+PREPARE_LOCK = Lock()
 JOB_NAME = re.compile(r'^[A-Za-z0-9_-]{1,64}' + chr(36))
 LOCK = RLock()
 JOBS = {}
@@ -219,7 +220,16 @@ class WorkerHandler(BaseHTTPRequestHandler):
         # RemoteDisconnected in the Gateway, with no actionable error code.
         # Log only the operation and exception class; never request payloads.
         try:
-            self._dispatch_post()
+            if self.path == '/v1/prepare':
+                if not PREPARE_LOCK.acquire(blocking=False):
+                    self.reply(429, {'error': 'preview_capacity_reached'})
+                    return
+                try:
+                    self._dispatch_post()
+                finally:
+                    PREPARE_LOCK.release()
+            else:
+                self._dispatch_post()
         except (BrokenPipeError, ConnectionResetError):
             LOGGER.warning("Preview worker client disconnected while replying")
         except Exception as exc:
@@ -289,7 +299,15 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 try:
                     encoded = request["archive"]
                     snapshot = base64.b64decode(encoded, validate=True)
-                    if len(snapshot) > 50 * 1024 * 1024:
+                    resource = request.get('resource_limits')
+                    if resource is not None:
+                        if (not isinstance(resource, dict) or set(resource) != {'preview_mb', 'ram_mb'} or
+                                type(resource['preview_mb']) is not int or not 1 <= resource['preview_mb'] <= 100 or
+                                type(resource['ram_mb']) is not int or not 256 <= resource['ram_mb'] <= 768):
+                            raise ValueError('Invalid resource limits')
+                    max_bytes = (resource['preview_mb'] if resource else 50) * 1024 * 1024
+                    memory = resource['ram_mb'] if resource else None
+                    if len(snapshot) > max_bytes:
                         raise ValueError("oversized snapshot")
                     if profile.family in {'static','react_build'} and shutil.disk_usage(JOB_ROOT).free < 5120*1024*1024+len(snapshot):
                         self.reply(503,{'error':'preview_disk_headroom_insufficient'})
@@ -318,7 +336,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     try:
                         source = root / "src"
                         source.mkdir(mode=0o700)
-                        extract_into_sandbox(tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:'), source)
+                        extract_into_sandbox(tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:'), source, max_bytes=max_bytes)
                         # Archive content is owned by the worker; the container
                         # runs under a different UID and requires read access.
                         if selected and not (source / selected).is_file():
@@ -339,7 +357,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             if not database:
                                 raise ValueError('Unsupported sandbox database')
                             image = os.environ.get('PREVIEW_IMAGE_SANDBOX','')
-                            spec = ContainerSpec(image, ('python','-m','uvicorn','server:app','--app-dir','/workspace/backend','--host','127.0.0.1','--port','8080'), str(source), database=database, sandbox=True)
+                            spec = ContainerSpec(image, ('python','-m','uvicorn','server:app','--app-dir','/workspace/backend','--host','127.0.0.1','--port','8080'), str(source), database=database, sandbox=True, memory_mb=memory)
                             from .preview_container_spec import argv_for
                             argv_for(spec)
                             (root/STATIC_MARKER).write_text('sandbox-v1\n')
@@ -358,13 +376,14 @@ class WorkerHandler(BaseHTTPRequestHandler):
                             image = os.environ.get('PREVIEW_IMAGE_' + ('NODE' if profile.family=='react_build' else profile.family.upper()), '')
                             if not image:
                                 raise ValueError('Worker runtime image is not configured')
-                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build'),
+                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory),
                                             "container_id": None, "state": "ready", "family": profile.family,
                                             "source_digest":hashlib.sha256(snapshot).hexdigest()}
                     except Exception:
                         shutil.rmtree(root)
                         raise
-                    self.reply(200, {"state": "ready", "job_id": job_id})
+                    self.server.jobs[job_id]['resource_limits'] = resource
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
@@ -472,7 +491,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     result = {"state": state, "job_id": job_id, "url": None, "stop_reason": job.get("stop_reason"),
                               "mode": 'sandbox' if job.get('sandbox') else 'built_static' if job.get('built_static') else 'prebuilt_static' if job.get('artifact_root') else 'offline_build' if job.get('family')=='react_build' else 'dynamic',
                               "failure_code":job.get('failure_code'),
-                              "source_digest":job.get('source_digest'),
+                              "source_digest":job.get('source_digest'), "resource_limits":job.get('resource_limits'),
                               "browser_lease": (job.get('artifact_lease') if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest() if cid else None) if state=='running' else None}
                 elif operation == "fetch":
                     # Enforce the deadline on the read itself, even between

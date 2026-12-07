@@ -123,7 +123,7 @@ class DockerProvisioner:
         script = (
             "const http=require('http');"
             "http.get({hostname:'127.0.0.1',port:Number(process.env.PORT||8080),path:process.argv[1],timeout:5000},"
-            "r=>{const chunks=[];let n=0;r.on('data',c=>{n+=c.length;if(n>262144){r.destroy();process.exit(3);}chunks.push(c)});"
+            "r=>{const chunks=[];let n=0;r.on('data',c=>{n+=c.length;if(n>2097152){r.destroy();process.exit(3);}chunks.push(c)});"
             "r.on('end',()=>{const b=Buffer.concat(chunks);"
             "process.stdout.write(JSON.stringify({status:r.statusCode,type:String(r.headers['content-type']||'application/octet-stream'),body:b.toString('base64')}))})}"
             ").on('error',()=>process.exit(4))"
@@ -131,8 +131,8 @@ class DockerProvisioner:
             "import sys,urllib.request,urllib.error,base64,json;"
             "u='http://127.0.0.1:8080'+sys.argv[1];"
             "exec(\"try:\\n r=urllib.request.build_opener(type(\'NoRedirect\', (urllib.request.HTTPRedirectHandler,), {\'redirect_request\': lambda *a, **k: None})()).open(u,timeout=5)\\nexcept urllib.error.HTTPError as e:\\n r=e\");"
-            "b=r.read(262145);"
-            "assert len(b)<=262144;"
+            "b=r.read(2097153);"
+            "assert len(b)<=2097152;"
             "print(json.dumps({'status':r.status,'type':r.headers.get('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode()}))"
         )
         if family == "php":
@@ -194,8 +194,8 @@ if p['cookie']:h['Cookie']=p['cookie']
 c=http.client.HTTPConnection('127.0.0.1',8080,timeout=5)
 c.request(p['method'],p['path'],body=base64.b64decode(p['body']),headers=h)
 r=c.getresponse()
-b=r.read(262145)
-assert len(b)<=262144
+b=r.read(2097153)
+assert len(b)<=2097152
 cookies=[v for k,v in r.getheaders() if k.lower()=='set-cookie' and len(v)<=4096][:16]
 print(json.dumps({'status':r.status,'type':r.getheader('Content-Type','application/octet-stream'),'body':base64.b64encode(b).decode(),'cookies':cookies}))
 """

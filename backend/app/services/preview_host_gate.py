@@ -10,7 +10,7 @@ from dataclasses import dataclass
 MAX_CONCURRENT_PREVIEWS = 1
 HOST_RAM_RESERVE_MB = 1536
 HOST_DISK_RESERVE_MB = 4096
-PREVIEW_RAM_MB = 768
+PREVIEW_RAM_MB = 768 + 512  # worst case app plus isolated database
 PREVIEW_DISK_MB = 1024
 
 @dataclass(frozen=True)

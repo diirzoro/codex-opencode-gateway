@@ -16,12 +16,14 @@ class UnsafePreviewArchive(ValueError):
     pass
 
 
-def validate_archive(archive: tarfile.TarFile) -> tuple[int, int]:
+def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES) -> tuple[int, int]:
     """Reject traversal, links, duplicate paths, special files and over-quota input.
 
     Seekable trusted-size-bounded spool required; caller must also enforce the
     *compressed/archive byte count* when receiving a snapshot.
     """
+    if type(max_bytes) is not int or not 0 < max_bytes <= 100 * 1024 * 1024:
+        raise UnsafePreviewArchive('Invalid archive limit')
     seen = set()
     total = 0
     count = 0
@@ -45,7 +47,7 @@ def validate_archive(archive: tarfile.TarFile) -> tuple[int, int]:
         seen.add(canonical)
         if not member.isfile() or member.issym() or member.islnk():
             raise UnsafePreviewArchive("Only regular files may enter Preview")
-        if member.size < 0 or member.size > MAX_UNPACKED_BYTES - total:
+        if member.size < 0 or member.size > max_bytes - total:
             raise UnsafePreviewArchive("Archive exceeds size limit")
         count += 1
         if count > MAX_FILES:
@@ -54,7 +56,7 @@ def validate_archive(archive: tarfile.TarFile) -> tuple[int, int]:
     return count, total
 
 
-def extract_into_sandbox(archive: tarfile.TarFile, destination: Path) -> tuple[int, int]:
+def extract_into_sandbox(archive: tarfile.TarFile, destination: Path, *, max_bytes=MAX_UNPACKED_BYTES) -> tuple[int, int]:
     """Extract only regular validated files into an empty, worker-owned directory.
 
     Only call inside an already isolated worker with an exclusively owned,
@@ -63,7 +65,7 @@ def extract_into_sandbox(archive: tarfile.TarFile, destination: Path) -> tuple[i
     """
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
         raise UnsafePreviewArchive("Secure sandbox extraction requires POSIX")
-    count, total = validate_archive(archive)
+    count, total = validate_archive(archive, max_bytes=max_bytes)
     destination = Path(destination)
     root_fd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

@@ -15,6 +15,7 @@ class ContainerSpec:
     build_only: bool = False
     database: str = ''
     sandbox: bool = False
+    memory_mb: int | None = None
 
 
 class UnsafeContainerSpec(ValueError):
@@ -33,6 +34,9 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         raise UnsafeContainerSpec("Invalid fixed worker launch contract")
     if spec.database not in {"", "mongo", "sqlite"} or (spec.database and not spec.sandbox) or (spec.sandbox and spec.build_only):
         raise UnsafeContainerSpec("Invalid sandbox database profile")
+    memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
+    if type(memory) is not int or not 256 <= memory <= 768:
+        raise UnsafeContainerSpec('Invalid preview memory limit')
     # This is a *configuration contract*, not a complete sandbox security proof.
     # No -p, --privileged, host namespaces, Docker socket or secret volumes.
     return (
@@ -40,7 +44,7 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         "--read-only", "--user", "10001:10001",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--security-opt", "apparmor=opencode-preview",
-        "--memory", "256m" if spec.sandbox else "768m", "--memory-swap", "256m" if spec.sandbox else "768m",
+        "--memory", f"{memory}m", "--memory-swap", f"{memory}m",
         "--cpus", "0.25" if spec.sandbox else "0.5", "--pids-limit", "64" if spec.sandbox else "128",
         "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m",
         *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if spec.build_only else ()),

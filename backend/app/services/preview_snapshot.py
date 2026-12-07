@@ -26,7 +26,7 @@ def private(name):
             lower.endswith(('.pem', '.key', '.p12', '.pfx')))
 
 
-def export(workspace, output, *, source_subdir=None):
+def export(workspace, output, *, source_subdir=None, max_bytes=MAX_BYTES):
     """POSIX descriptor-pinned export, fail closed on links/special files/races.
 
     Counts actual bytes read (not just stat); rejects changing files. Caller must
@@ -36,6 +36,8 @@ def export(workspace, output, *, source_subdir=None):
         raise HTTPException(503, 'Secure preview snapshot export is unavailable')
     if source_subdir not in {None, 'frontend', 'backend'}:
         raise ValueError('Unsupported preview source directory')
+    if type(max_bytes) is not int or not 0 < max_bytes <= 100 * 1024 * 1024:
+        raise ValueError('Invalid preview source limit')
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     count = total = entries = 0
     root = workspaces.root_for(workspace)
@@ -63,11 +65,11 @@ def export(workspace, output, *, source_subdir=None):
                                 walk(fd, relative + '/', depth + 1)
                             elif stat.S_ISREG(before.st_mode) and before.st_nlink == 1:
                                 count += 1
-                                if count > MAX_FILES or before.st_size > MAX_BYTES-total:
+                                if count > MAX_FILES or before.st_size > max_bytes-total:
                                     raise HTTPException(413, 'Preview source exceeds snapshot quota')
                                 # Bounded read detects growth without blocking on special files.
                                 with os.fdopen(os.dup(fd), 'rb') as source:
-                                    content = source.read(min(before.st_size + 1, MAX_BYTES-total + 1))
+                                    content = source.read(min(before.st_size + 1, max_bytes-total + 1))
                                 after = os.fstat(fd)
                                 if (len(content) != before.st_size or
                                         (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=

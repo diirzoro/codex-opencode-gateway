@@ -118,10 +118,13 @@ def external_fallback(error):
 
 
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
+    from .storage_policy import preview_resource_limits
+    resource = preview_resource_limits(db, user)
+    resource_kwargs = {'resource_limits': resource} if resource else {}
     if prebuilt:
-        return preview_runner.start(workspace, fresh=fresh, limits=limits, prebuilt=True)
+        return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs, prebuilt=True)
     if not enabled(db):
-        return preview_runner.start(workspace, fresh=fresh, limits=limits)
+        return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs)
     project = workspaces.owned(db, Project, workspace.project_id, user.id)
     with job_file(workspace) as path:
         if path.exists():
@@ -138,9 +141,9 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             digest = hashlib.sha256(source_bytes).hexdigest()
             cached = read_cache(path,digest)
             if cached is not None:
-                return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh)
+                return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
         try:
-            return preview_runner.start(workspace, fresh=fresh, limits=limits)
+            return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs)
         except HTTPException as error:
             if not external_fallback(error):
                 raise
@@ -183,6 +186,9 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
 
 
 def status(db, user, workspace):
+    from .storage_policy import preview_resource_limits
+    resource = preview_resource_limits(db, user)
+    resource_kwargs = {'resource_limits': resource} if resource else {}
     if not enabled(db):
         return preview_runner.status(workspace)
     with job_file(workspace) as path:
@@ -228,7 +234,7 @@ def status(db, user, workspace):
                 raise HTTPException(409,"Frontend changed during build; start preview again")
             if digest: store_cache(path,digest,snapshot)
             path.unlink(missing_ok=True)
-            result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest)
+            result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest, **resource_kwargs)
         except HTTPException as error:
             if error.status_code < 500:
                 path.unlink(missing_ok=True)

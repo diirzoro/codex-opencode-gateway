@@ -474,7 +474,7 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
         try:
             limits = user_dependency_limits(db, login.user)
             state = (github_preview_jobs.start(db, login.user, workspace, limits=limits)
-                     if external else preview_runner.start(workspace, limits=limits))
+                     if external else preview_runner.start(workspace, limits=limits, resource_limits=__import__('app.services.storage_policy', fromlist=['preview_resource_limits']).preview_resource_limits(db, login.user)))
         except HTTPException as error:
             if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
                 return {"state": "blocked", "reason": "external_preview_consent_required",

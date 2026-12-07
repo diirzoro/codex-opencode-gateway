@@ -140,24 +140,27 @@ def status(workspace):
             "reason": None if result else "No prepared Preview job is available"}
 
 
-def start(workspace, *, fresh=False, limits=None, prebuilt=False):
+def start(workspace, *, fresh=False, limits=None, prebuilt=False, resource_limits=None):
     info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
     if not info.get('build_static'):
-        return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits)
+        return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits, resource_limits=resource_limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
-    try:return _start(workspace,info=info,fresh=fresh,limits=limits)
+    try:return _start(workspace,info=info,fresh=fresh,limits=limits,resource_limits=resource_limits)
     finally:_PACKAGE_PREPARATION.release()
 
-def _start(workspace, *, info, fresh=False, limits=None):
+def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
     import base64
     import tempfile
     from .preview_snapshot import export
     from .preview_worker_client import PreviewWorkerUnavailable
+    max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
     framework = info["framework"]
     # Package-based frameworks require a preparation stage, and cannot be
     # declared running until dependencies and browser routing are available.
     if not info["profile_available"]:
+        if framework == "node" and workspaces.safe_path(workspace, "server/pg-app.js").is_file():
+            raise HTTPException(422, "This Node/PostgreSQL project requires an isolated PostgreSQL runtime and offline dependencies; no production database will be used.")
         raise HTTPException(422, "No executable Preview profile for this workspace")
     try:
         client = _worker()
@@ -166,6 +169,7 @@ def _start(workspace, *, info, fresh=False, limits=None):
         # Return the existing tenant-owned workspace relay instead.
         try:
             existing = client.request("status", {"job_id": _job_id(workspace), "user_activity": True})
+            fresh = fresh or existing.get('resource_limits') != resource_limits
             if existing.get('state')=='building' and not fresh:
                 return {'state':'building','mode':'offline_build','url':None}
             if existing.get('state')=='building' and fresh:
@@ -187,11 +191,13 @@ def _start(workspace, *, info, fresh=False, limits=None):
                 raise
         with tempfile.SpooledTemporaryFile(max_size=2 * 1024 * 1024) as spool:
             if info.get('source_subdir'):
-                export(workspace, spool, source_subdir=info['source_subdir'])
+                export(workspace, spool, source_subdir=info['source_subdir'], **({'max_bytes': max_bytes} if resource_limits else {}))
             else:
-                export(workspace, spool)
+                export(workspace, spool, **({'max_bytes': max_bytes} if resource_limits else {}))
             spool.seek(0)
             snapshot=spool.read()
+        if len(snapshot) > max_bytes:
+            raise HTTPException(413, 'Preview source exceeds assigned archive limit')
         if compare_static:
             import hashlib
             if existing.get('source_digest')==hashlib.sha256(snapshot).hexdigest():
@@ -210,11 +216,13 @@ def _start(workspace, *, info, fresh=False, limits=None):
                     'message': str(exc),
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
-            if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>50*1024*1024:
-                raise HTTPException(413,'Combined preview source and packages exceed 50 MiB')
+            if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>max_bytes:
+                raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
-        client.request("prepare", {"job_id": _job_id(workspace),
+        prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
                                    "framework": framework, "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+        if resource_limits and prepared.get("resource_limits") != resource_limits:
+            raise HTTPException(503, "Preview worker has not applied assigned resources; update worker before starting")
         response = client.request("start", {"job_id": _job_id(workspace)})
         if response.get('state')=='building':return {**response,'url':None}
         # No iframe URL is provided until dedicated browser routing exists.
@@ -225,7 +233,7 @@ def _start(workspace, *, info, fresh=False, limits=None):
         raise HTTPException(503, str(exc)) from exc
 
 
-def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=None, fresh=False):
+def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=None, fresh=False, resource_limits=None):
     """Serve compiled files using the existing read-only preview worker."""
     import base64
     from .preview_worker_client import PreviewWorkerUnavailable
@@ -234,11 +242,12 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
         client = _worker()
         job = {"job_id": _job_id(workspace)}
         import os, io, tarfile
+        max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
         sandbox = False
         if os.environ.get('PREVIEW_FULLSTACK_SANDBOX') == '1' and workspaces.safe_path(workspace,'backend/server.py').is_file() and workspaces.safe_path(workspace,'backend/requirements.txt').is_file():
             from .preview_snapshot import export, MAX_BYTES
             backend = io.BytesIO()
-            export(workspace,backend,source_subdir='backend')
+            export(workspace,backend,source_subdir='backend', **({'max_bytes':max_bytes} if resource_limits else {}))
             combined = io.BytesIO()
             with tarfile.open(fileobj=combined,mode='w') as output:
                 for data,prefix in ((snapshot,''),(backend.getvalue(),'backend/')):
@@ -248,22 +257,25 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
                             content=source.extractfile(member)
                             member.name=prefix+member.name
                             output.addfile(member,content)
-            if combined.tell()>MAX_BYTES:raise HTTPException(413,'Combined sandbox snapshot exceeds 50 MiB')
+            if combined.tell()>max_bytes:raise HTTPException(413,'Combined sandbox snapshot exceeds assigned limit')
             snapshot=combined.getvalue()
             sandbox=True
+        if len(snapshot)>max_bytes:raise HTTPException(413,'Compiled preview exceeds assigned limit')
         import hashlib
         source_digest=hashlib.sha256(snapshot).hexdigest()
         try:
             existing=client.request("status",{**job,"user_activity":True})
-            if existing.get("state")=="running" and existing.get("source_digest")==source_digest and not fresh:
+            if existing.get("state")=="running" and existing.get("source_digest")==source_digest and existing.get("resource_limits")==resource_limits and not fresh:
                 return {**existing,"reused":True,"url":"/api/workspaces/"+job["job_id"]+"/preview/live/"}
             if existing.get("state") in {"running","building","ready"}:
                 if client.request("stop",job).get("state")!="stopped":raise HTTPException(503,"Previous preview has not stopped")
         except PreviewWorkerUnavailable as error:
             if "unregistered_job" not in str(error):raise
-        client.request("prepare", {**job, "framework": framework, "build_static": False,
+        prepared = client.request("prepare", {**job, **({"resource_limits": resource_limits} if resource_limits else {}), "framework": framework, "build_static": False,
                                   "prebuilt_static": True, "packages": [], "sandbox":sandbox,
                                   "archive": base64.b64encode(snapshot).decode("ascii")})
+        if resource_limits and prepared.get("resource_limits") != resource_limits:
+            raise HTTPException(503, "Preview worker has not applied assigned resources; update worker before starting")
         result = client.request("start", job)
         if result.get("state") != "running":
             raise HTTPException(503, "Compiled preview could not be started")
@@ -297,7 +309,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             payload.update(method=method,request_body=base64.b64encode(request_body).decode('ascii'),content_type=content_type,authorization=authorization)
         result = _worker().request("fetch", payload)
         body = base64.b64decode(result["body"], validate=True)
-        if len(body) > (2*1024*1024 if result.get('mode')=='prebuilt_static' else 262144):
+        if len(body) > 2*1024*1024:
             raise ValueError("Oversized preview response")
         status_code = int(result["status"])
         if not 200 <= status_code <= 599:
@@ -336,7 +348,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             page = re.sub(r"""(\b(?:src|href)\s*=\s*["']?)/(?!/)""", rebase_attribute, page, flags=re.IGNORECASE)
             head = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
             bootstrap = ''
-            if relay_prefix and relay_prefix.startswith('/preview/') and (result.get('sandbox') is True or result.get('mode')=='prebuilt_static'):
+            if relay_prefix and relay_prefix.startswith('/preview/'):
                 from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
                 bootstrap = sandbox_compatibility_bootstrap()
                 if result.get('sandbox') is True:bootstrap += sandbox_browser_bootstrap()
