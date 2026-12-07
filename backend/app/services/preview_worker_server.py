@@ -350,9 +350,14 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     if len(snapshot) > max_bytes:
                         raise ValueError("oversized snapshot")
                     packages = request.get('packages', [])
-                    if not isinstance(packages, list) or any(not isinstance(item, dict) or not isinstance(item.get('body'), str) for item in packages):
+                    shared_packages = request.get('shared_packages') is True
+                    if shared_packages and not (node_offline or profile.family=='react_build'):
+                        raise ValueError('Unexpected shared packages')
+                    if not isinstance(packages, list) or any(not isinstance(item, dict) or
+                        (type(item.get('size')) is not int or not 0 < item['size'] <= preview_npm_cache.MAX_PACKAGE
+                         if shared_packages else not isinstance(item.get('body'), str)) for item in packages):
                         raise ValueError('Invalid preview packages')
-                    if len(snapshot) + sum(len(item['body'])*3//4 for item in packages) > max_bytes:
+                    if len(snapshot) + sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages) > max_bytes:
                         raise ValueError('Combined preview payload exceeds assigned limit')
                     if (profile.family in {'static','react_build'} or node_offline) and shutil.disk_usage(JOB_ROOT).free < 5120*1024*1024+len(snapshot):
                         self.reply(503,{'error':'preview_disk_headroom_insufficient'})
@@ -422,17 +427,19 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                     raise ValueError('Invalid Node PostgreSQL manifest')
                                 profile = LaunchProfile('node', ('node','-e',preview_node_postgres.runtime_script(config)))
                                 (root/STATIC_MARKER).write_text('node-postgres-temporary-v1\n')
+                            from . import preview_shared_library
+                            stage_packages = preview_shared_library.stage_references if shared_packages else preview_npm_cache.stage
                             if node_offline:
                                 if not (source/'package.json').is_file() or not any((source/name).is_file() for name in ('package-lock.json','yarn.lock')):
                                     raise ValueError('Node runtime requires manifest and lockfile')
-                                preview_npm_cache.stage(request.get('packages'),root/'packages')
+                                stage_packages(packages,root/'packages')
                             if profile.family=='react_build':
-                                preview_npm_cache.stage(request.get('packages'),root/'packages')
+                                stage_packages(packages,root/'packages')
                                 (root/STATIC_MARKER).write_text('react-build-v1\n')
                             image = os.environ.get('PREVIEW_IMAGE_' + ('NODE' if profile.family=='react_build' else profile.family.upper()), '')
                             if not image:
                                 raise ValueError('Worker runtime image is not configured')
-                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=(memory if memory is not None else POSTGRES_APP_DEFAULT_MB) if node_postgres else memory,offline_node=node_offline,database='postgres' if node_postgres else ''),
+                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=(memory if memory is not None else POSTGRES_APP_DEFAULT_MB) if node_postgres else memory,offline_node=node_offline,shared_packages=shared_packages,database='postgres' if node_postgres else ''),
                                             "container_id": None, "state": "ready", "family": profile.family,
                                             "source_digest":hashlib.sha256(snapshot).hexdigest()}
                     except Exception:
@@ -444,7 +451,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
-                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"node_postgres": True} if node_postgres else {})})
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"shared_packages":True} if shared_packages else {}), **({"node_postgres": True} if node_postgres else {})})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
