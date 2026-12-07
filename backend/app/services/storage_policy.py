@@ -90,4 +90,6 @@ def customer_resources(db, user):
 def preview_resource_limits(db, user):
     if not active_resource_grant(user):
         return None
-    return {"preview_mb": user.resource_preview_mb, "ram_mb": user.resource_ram_mb}
+    from .entitlements import aware
+    return {"preview_mb": user.resource_preview_mb, "ram_mb": user.resource_ram_mb,
+            "expires_at": int(aware(user.resource_ends_at).timestamp())}

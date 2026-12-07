@@ -122,7 +122,7 @@ class WorkerServer(ThreadingHTTPServer):
         if job.get('database_id'):
             self.provisioner.stop(job['database_id'], job_id)
             job['database_id'] = None
-        if job.get('artifact_root') or job.get('family')=='react_build' or job.get('sandbox'):
+        if job.get('artifact_root') or job.get('family')=='react_build' or job.get('sandbox') or job.get('node_offline'):
             self.cleanup_static_snapshot(job_id)
         job.update(state='stopped', container_id=None, stop_reason=reason)
 
@@ -162,6 +162,13 @@ class WorkerServer(ThreadingHTTPServer):
         with LOCK:
             now = self.clock()
             for job_id, job in self.jobs.items():
+                expires = (job.get('resource_limits') or {}).get('expires_at')
+                if expires is not None and time.time() >= expires and job.get('state') in {'ready','launching','building','running','stopping'}:
+                    try:
+                        self.stop_job(job_id, job, 'resource_grant_expired')
+                    except (PreviewProvisioningError, OSError, ValueError):
+                        LOGGER.warning('Expired preview cleanup pending')
+                    continue
                 if not job.get('container_id') and not job.get('database_id'):
                     if job.get('artifact_root') and job.get('state') in {'running','stopping'}:
                         started=job.get('started_monotonic')
@@ -302,14 +309,22 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     snapshot = base64.b64decode(encoded, validate=True)
                     resource = request.get('resource_limits')
                     if resource is not None:
-                        if (not isinstance(resource, dict) or set(resource) != {'preview_mb', 'ram_mb'} or
+                        if (not isinstance(resource, dict) or set(resource) not in ({'preview_mb', 'ram_mb'}, {'preview_mb', 'ram_mb', 'expires_at'}) or
                                 type(resource['preview_mb']) is not int or not 1 <= resource['preview_mb'] <= 100 or
                                 type(resource['ram_mb']) is not int or not 256 <= resource['ram_mb'] <= 768):
                             raise ValueError('Invalid resource limits')
+                        expires = resource.get('expires_at')
+                        if expires is not None and (type(expires) is not int or expires <= time.time()):
+                            raise ValueError('Expired preview resource grant')
                     max_bytes = (resource['preview_mb'] if resource else 50) * 1024 * 1024
                     memory = resource['ram_mb'] if resource else None
                     if len(snapshot) > max_bytes:
                         raise ValueError("oversized snapshot")
+                    packages = request.get('packages', [])
+                    if not isinstance(packages, list) or any(not isinstance(item, dict) or not isinstance(item.get('body'), str) for item in packages):
+                        raise ValueError('Invalid preview packages')
+                    if len(snapshot) + sum(len(item['body'])*3//4 for item in packages) > max_bytes:
+                        raise ValueError('Combined preview payload exceeds assigned limit')
                     if (profile.family in {'static','react_build'} or node_offline) and shutil.disk_usage(JOB_ROOT).free < 5120*1024*1024+len(snapshot):
                         self.reply(503,{'error':'preview_disk_headroom_insufficient'})
                         return
@@ -399,6 +414,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return
             try:
                 if operation == "start":
+                    expires = (job.get("resource_limits") or {}).get("expires_at")
+                    if expires is not None and time.time() >= expires:
+                        self.server.stop_job(job_id, job, "resource_grant_expired")
+                        self.reply(409, {"error": "job_already_started"})
+                        return
                     if job["state"] != "ready":
                         self.reply(409, {"error": "job_already_started"})
                         return
