@@ -20,7 +20,7 @@ def profile(manifest):
             if not value.endswith(suffix):
                 return None
             value = value[:-len(suffix)]
-        if len(value) > 200 or not ENTRY.fullmatch(value) or any(part in {".", ".."} for part in value.split("/")):
+        if value.startswith("-") or len(value) > 200 or not ENTRY.fullmatch(value) or any(part in {".", ".."} for part in value.split("/")):
             return None
         return value
     start = entry("start")
