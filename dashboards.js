@@ -2285,17 +2285,44 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   const previewActions=textElement('div','','preview-actions');
   const fullPreview=btn('expandWorkspacePreview','Full screen','تكبير للشاشة',async()=>{if(frame.hidden){toast(tr('Start the preview first.','ابدأ المعاينة أولًا.'));return;}await frame.requestFullscreen();});
-  const newTabPreview=btn('openWorkspacePreviewTab','Open in new tab','فتح في تبويب جديد',()=>{
+  const newTabPreview=btn('openWorkspacePreviewTab','Open in new tab','فتح في تبويب جديد',async()=>{
     if(frame.hidden){toast(tr('Start the preview first.','ابدأ المعاينة أولًا.'));return;}
-    const escapeAttr=value=>String(value).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    const path=frame.getAttribute('src');
-    // Always preserve the iframe sandbox in a new tab. Never navigate directly
-    // to customer-generated HTML under the Gateway origin.
-    const source=path?'src="'+escapeAttr(new URL(path,location.href).href)+'"':'srcdoc="'+escapeAttr(frame.srcdoc)+'"';
-    const html='<!doctype html><html><head><meta charset="utf-8"><title>Project preview</title><meta name="referrer" content="no-referrer"></head><body style="margin:0;height:100vh"><iframe title="Project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" style="width:100%;height:100%;border:0" '+source+'></iframe></body></html>';
-    const url=URL.createObjectURL(new Blob([html],{type:'text/html'})),link=document.createElement('a');
-    link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    const id=activeWorkspace?.id,revision=previewRevision;
+    const path=frame.getAttribute('src'),html=frame.srcdoc;
+    // Open synchronously during the click, before requesting a new short-lived
+    // grant. A trusted blank wrapper avoids blob-origin framing failures.
+    const tab=window.open('about:blank','_blank');
+    if(!tab){toast(tr('Allow pop-ups to open the preview.','اسمح بالنوافذ المنبثقة لفتح المعاينة.'));return;}
+    try{
+      tab.opener=null;
+      const doc=tab.document;
+      doc.title=tr('Project preview','معاينة المشروع');
+      const referrer=doc.createElement('meta');referrer.name='referrer';referrer.content='no-referrer';doc.head.append(referrer);
+      doc.body.style.cssText='margin:0;height:100vh';
+      doc.body.textContent=tr('Opening preview…','جارٍ فتح المعاينة…');
+      const isolated=doc.createElement('iframe');
+      isolated.title=doc.title;
+      isolated.setAttribute('sandbox','allow-scripts');
+      isolated.referrerPolicy='no-referrer';
+      isolated.style.cssText='display:block;width:100%;height:100%;border:0';
+      if(path){
+        const current=new URL(path,location.href),gateway=new URL(location.href);
+        if(current.origin===gateway.origin){
+          if(!id||!current.pathname.startsWith('/api/workspaces/'+id+'/preview/live/'))throw new Error(tr('Invalid preview link.','رابط المعاينة غير صالح.'));
+          isolated.src=current.href;
+        }else{
+          isolated.src=await previewBrowserURL(id);
+        }
+      }else{
+        isolated.srcdoc=html;
+      }
+      if(tab.closed)return;
+      if(activeWorkspace?.id!==id||previewRevision!==revision){tab.close();return;}
+      doc.body.replaceChildren(isolated);
+    }catch(error){
+      if(!tab.closed)try{tab.document.body.textContent=tr('Could not open preview. Refresh it in the workspace and try again.','تعذر فتح المعاينة. حدّثها داخل مساحة العمل ثم حاول مجدداً.');}catch(_){}
+      toast(error.message);
+    }
   });
   previewActions.append(btn('startWorkspacePreview','Start preview','ابدأ المعاينة',startPreview),btn('startBuiltWorkspacePreview','Preview built version','عاين النسخة المبنية',()=>startPreview({prebuilt:true})),btn('refreshWorkspacePreview','Refresh preview','حدّث المعاينة',refreshPreview),btn('stopWorkspacePreview','Stop preview','إيقاف المعاينة',stopPreview),fullPreview,newTabPreview);
   let chatPreviewPending=false;
