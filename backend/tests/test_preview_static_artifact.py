@@ -309,3 +309,58 @@ assert.equal(context.securityCategory({name:'TypeError',message:'secret'}),"");
 '''
     result=subprocess.run([node,'-e',harness],input=classifier,text=True,capture_output=True,timeout=5)
     assert result.returncode==0,result.stderr
+
+
+def test_public_vendor_assets_survive_snapshot_without_private_dependencies(tmp_path,monkeypatch):
+    import io,tarfile
+    from app.services import preview_snapshot,preview_worker_archive,workspaces
+    monkeypatch.setattr(workspaces,'root_for',lambda _:tmp_path)
+    for name in ('public/vendor/react.js','static/vendor/ui.css','assets/vendor/icon.svg',
+                 'vendor/composer/autoload.php','public/vendor/.env','public/vendor/private.php',
+                 'public/vendor/key.pem','node_modules/react/index.js'):
+        p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('fixture')
+    stream=io.BytesIO()
+    preview_snapshot.export(object(),stream)
+    with tarfile.open(fileobj=io.BytesIO(stream.getvalue())) as archive:
+        assert set(archive.getnames())=={'public/vendor/react.js','static/vendor/ui.css','assets/vendor/icon.svg'}
+        assert preview_worker_archive.validate_archive(archive)[0]==3
+    for name in ('vendor/composer/autoload.php','public/vendor/private.php','public/vendor/.env'):
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream,mode='w') as archive:
+            info=tarfile.TarInfo(name);info.size=1;archive.addfile(info,io.BytesIO(b'x'))
+        with tarfile.open(fileobj=io.BytesIO(stream.getvalue())) as archive:
+            with pytest.raises(preview_worker_archive.UnsafePreviewArchive):
+                preview_worker_archive.validate_archive(archive)
+
+
+def test_shared_fonts_are_local_bounded_and_family_scoped(tmp_path,monkeypatch):
+    from app.services import preview_fonts as fonts
+    monkeypatch.setattr(fonts,'FONT_ROOT',tmp_path)
+    family=tmp_path/'cairo';(family/'files').mkdir(parents=True)
+    (family/'index.css').write_text("@font-face{font-family:'Cairo';font-weight:400;src:url('./files/cairo-arabic-400-normal.woff2')}")
+    (family/'files/cairo-arabic-400-normal.woff2').write_bytes(b'wOF2fixture')
+    url='https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&amp;display=swap'
+    page=fonts.rewrite_google_fonts(url.encode(),'/preview/ticket/')
+    assert page==b'/preview/ticket/__gateway_fonts__/bundle.css?families=cairo'
+    sheet,mime=fonts.fetch('/__gateway_fonts__/bundle.css?families=cairo')
+    assert mime=='text/css' and b'./cairo/index.css' in sheet
+    assert fonts.fetch('/__gateway_fonts__/cairo/files/cairo-arabic-400-normal.woff2')==(b'wOF2fixture','font/woff2')
+    assert fonts.inline_google_fonts(url).startswith('data:text/css;base64,')
+    assert fonts.rewrite_google_fonts(b'https://external.invalid/css?family=Cairo','/preview/ticket/')==b'https://external.invalid/css?family=Cairo'
+    for path in ('/__gateway_fonts__/../secret','/__gateway_fonts__/cairo/LICENSE.txt','/__gateway_fonts__/cairo/files/%2e%2e.woff2'):
+        with pytest.raises((ValueError,OSError)):fonts.fetch(path)
+
+
+def test_font_rewrite_does_not_duplicate_ticket_in_html(monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from app.services import preview_runner as runner,preview_fonts as fonts
+    monkeypatch.setattr(fonts,'FONT_ROOT',tmp_path)
+    family=tmp_path/'cairo';family.mkdir();(family/'index.css').write_text('fixture')
+    class Client:
+        def request(self,*args):
+            return {'status':200,'type':'text/html','body':base64.b64encode(
+                b'<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo"></head><body></body></html>').decode()}
+    monkeypatch.setattr(runner,'_worker',lambda:Client())
+    response=runner.fetch_asset(SimpleNamespace(id='fixture'),'/',relay_prefix='/preview/ticket/',browser_lease='a'*64)
+    assert b'href="/preview/ticket/__gateway_fonts__/bundle.css?families=cairo"' in response.body
+    assert b'/preview/ticket/preview/ticket/' not in response.body
