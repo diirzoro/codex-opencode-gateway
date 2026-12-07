@@ -364,3 +364,16 @@ def test_font_rewrite_does_not_duplicate_ticket_in_html(monkeypatch,tmp_path):
     response=runner.fetch_asset(SimpleNamespace(id='fixture'),'/',relay_prefix='/preview/ticket/',browser_lease='a'*64)
     assert b'href="/preview/ticket/__gateway_fonts__/bundle.css?families=cairo"' in response.body
     assert b'/preview/ticket/preview/ticket/' not in response.body
+
+
+def test_font_provisioner_rebuilds_css_without_copying_external_urls():
+    import runpy
+    module=runpy.run_path(str(Path(__file__).resolve().parents[2]/'scripts/prepare-preview-fonts.py'))
+    entries={'400.css':b"@font-face{font-family:'Cairo';src:url(./files/cairo-arabic-400-normal.woff2) format('woff2');unicode-range:U+0600-06FF;}",
+             'files/cairo-arabic-400-normal.woff2':b'wOF2fixture','LICENSE':b'fixture license'}
+    result=module['prepare']('cairo','Cairo',entries)
+    assert b"font-family:'Cairo'" in result['index.css']
+    assert b'./files/cairo-arabic-400-normal.woff2' in result['index.css']
+    assert result['LICENSE.txt']==b'fixture license'
+    entries['400.css']=b"@font-face{src:url(https://external.invalid/font.woff2);}"
+    with pytest.raises(ValueError):module['prepare']('cairo','Cairo',entries)
