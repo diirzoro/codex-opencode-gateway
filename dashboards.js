@@ -2113,6 +2113,26 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             const launch=()=>api(endpoint+(query.size?'?'+query.toString():''),{method:'POST'});
             try{launched=await launch();}
             catch(error){
+              if(error.detail?.code==='preview_packages_not_cached'&&error.detail.approval_pending&&error.detail.source_digest){
+                if(stopControl)stopControl.disabled=false;
+                previewStatus.textContent=tr('Waiting for administrator approval of missing shared packages…','بانتظار موافقة المدير على المكتبات المشتركة الناقصة…');
+                const approvalEndpoint='/api/workspaces/'+id+'/preview/package-approval?source_digest='+encodeURIComponent(error.detail.source_digest);
+                const deadline=Date.now()+600000;
+                while(Date.now()<deadline){
+                  await new Promise(resolve=>setTimeout(resolve,5000));
+                  if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+                  const approval=await api(approvalEndpoint);
+                  if(activeWorkspace?.id!==id||previewRevision!==revision)return;
+                  if(approval.state==='approved'){
+                    await startPreview({fresh,prebuilt});
+                    return;
+                  }
+                  if(approval.state!=='pending')break;
+                }
+                setPreviewState('blocked');
+                previewStatus.textContent=tr('Package approval is still pending or expired. Retry Preview after the administrator approves it.','طلب المكتبات ما زال بانتظار الموافقة أو انتهت صلاحيته. أعد المعاينة بعد موافقة المدير.');
+                return;
+              }
               if(error.detail?.code!=='external_preview_consent_required')throw error;
               const approved=await requestExternalPreviewConsent();
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;
