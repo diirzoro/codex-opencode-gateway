@@ -1765,6 +1765,33 @@ window.renderGithubConfirmation=function(root,status,refresh){
     } catch (error) { apiMessage('adminUserMessage', error.message, true); }
   }
 
+  async function openCustomerResources(user) {
+    try {
+      const endpoint='/api/admin/users/'+user.id+'/resources';
+      const state=await api(endpoint), p=state.active?state.requested:{};
+      const e=state.effective;
+      const fields=[
+        {name:'storage_mb',type:'number',min:1,max:250,required:true,value:String(p.storage_mb??250),label:tr('Storage MiB','التخزين MiB')},
+        {name:'upload_mb',type:'number',min:1,max:250,required:true,value:String(p.upload_mb??150),label:tr('Upload MiB','الرفع MiB')},
+        {name:'preview_mb',type:'number',min:1,max:100,required:true,value:String(p.preview_mb??100),label:tr('Requested preview MiB (worker currently 50)','المعاينة المطلوبة MiB (العامل حالياً 50)')},
+        {name:'ram_mb',type:'number',min:256,max:768,required:true,value:String(p.ram_mb??768),label:tr('Requested RAM MiB (worker fixed)','الذاكرة المطلوبة MiB (العامل ثابت)')},
+        {name:'packages',type:'number',min:1,max:640,required:true,value:String(p.packages??500),label:tr('Package count','عدد المكتبات')},
+        {name:'days',type:'number',min:1,max:3650,required:true,value:'30',label:tr('Days from save','الأيام من تاريخ الحفظ')},
+        {name:'reason',value:state.reason||'paid',label:tr('Reason (record only, does not charge)','السبب (توثيق فقط دون تحصيل)'),options:[{value:'paid',label:tr('Paid upgrade','ترقية مدفوعة')},{value:'gift',label:tr('Gift','هدية')},{value:'test',label:tr('Test','تجربة')}]}
+      ];
+      const summary=tr('Effective storage / upload / preview: ','التخزين / الرفع / المعاينة الفعلية: ')+e.storage_mb+' / '+e.upload_mb+' / '+e.preview_mb+' MiB';
+      const result=await window.requestForm(tr('Manage resources','إدارة الموارد')+' · '+user.username+' · '+summary,fields,tr('Save grant','حفظ الترقية'));
+      if(!result)return;
+      for(const key of ['storage_mb','upload_mb','preview_mb','ram_mb','packages','days'])result[key]=Number(result[key]);
+      const updated=await api(endpoint,{method:'PUT',body:JSON.stringify(result)});
+      toast(tr('Grant saved. XFS and proxy still require verification; preview worker caps remain.','تم حفظ الترقية. يلزم التحقق من XFS وحد الرفع عبر Nginx؛ حدود عامل المعاينة باقية.'));
+      await gridUsers();
+    }catch(error){toast(error.message);}
+  }
+  async function revokeCustomerResources(user){
+    if(!await window.confirmAction(tr('Remove resource grant? Files will not be deleted.','إلغاء ترقية الموارد؟ لن تُحذف الملفات.')))return;
+    try{await api('/api/admin/users/'+user.id+'/resources',{method:'DELETE'});await gridUsers();toast(tr('Grant removed','أُلغيت الترقية'));}catch(error){toast(error.message);}
+  }
   async function openCustomerPlanForm(user) {
     try {
       const plans = (await api('/api/admin/plans')).filter(plan => plan.active);
@@ -1857,6 +1884,10 @@ window.renderGithubConfirmation=function(root,status,refresh){
           plan.type = 'button';
           plan.onclick = () => openCustomerPlanForm(u);
           actions.prepend(plan);
+          const resources=el('button','button small',tr('Manage resources','إدارة الموارد'));
+          resources.type='button';resources.onclick=()=>openCustomerResources(u);actions.prepend(resources);
+          const revoke=el('button','button ghost small',tr('Revoke resources','إلغاء ترقية الموارد'));
+          revoke.type='button';revoke.onclick=()=>revokeCustomerResources(u);actions.append(revoke);
         }
         return actions;
       },

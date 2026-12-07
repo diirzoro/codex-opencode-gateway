@@ -19,6 +19,8 @@ def quota_mb(db, user_id):
     # Admin capacity is explicitly capped, not unlimited or a second quota.
     if user.role in {"owner", "admin"}:
         return MAX_PLAN_MB
+    if active_resource_grant(user):
+        return user.resource_storage_mb
     plan = verified_storage_plan(db, user_id)
     return plan.storage_mb if plan else TRIAL_MB
 
@@ -54,3 +56,32 @@ def require_headroom(db, user_id, *, additional=0):
             "remove unused copies or upgrade your Gateway plan. "
             "AI model/API subscriptions are not included.")
     return limit - used
+
+
+def active_resource_grant(user, now=None):
+    from .entitlements import aware
+    return bool(user and user.role == "customer" and user.status == "active"
+                and user.resource_storage_mb is not None and user.resource_ends_at
+                and aware(user.resource_ends_at) > (now or datetime.now(timezone.utc)))
+
+
+def customer_resources(db, user):
+    """Explicit requested/effective distinction; never bypass worker hard limits."""
+    from .preview_npm_cache import dependency_limits, plan_dependency_limits, MAX_PACKAGES
+    active = active_resource_grant(user)
+    storage = quota_mb(db, user.id)
+    plan = verified_storage_plan(db, user.id)
+    count, dep_mib = plan_dependency_limits(plan) if plan else dependency_limits(storage)
+    requested = {key: getattr(user, "resource_" + key) for key in
+                 ("storage_mb", "upload_mb", "preview_mb", "ram_mb", "packages")}
+    effective = {"storage_mb": storage,
+                 "upload_mb": min(storage, requested["upload_mb"]) if active else storage,
+                 "preview_mb": min(50, requested["preview_mb"]) if active else 50,
+                 "ram_mb": 768,
+                 "sandbox_ram_mb": 256,
+                 "packages": min(MAX_PACKAGES, requested["packages"]) if active else count,
+                 "dependency_mib": dep_mib}
+    return {"active": active, "requested": requested, "effective": effective,
+            "ends_at": user.resource_ends_at, "reason": user.resource_reason,
+            "worker_limits_pending": bool(active and (requested["preview_mb"] > 50 or requested["ram_mb"] != 768)),
+            "upload_proxy_limit_verified": False, "xfs_sync_verified": False}

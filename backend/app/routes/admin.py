@@ -159,6 +159,58 @@ def set_customer_plan(user_id: _uuid.UUID, data: AdminPlanAssignment, actor: Use
     return {"admin_plan_id": user.admin_plan_id, "admin_plan_ends_at": user.admin_plan_ends_at}
 
 
+class CustomerResourceGrant(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    storage_mb: int = Field(ge=1, le=250)
+    upload_mb: int = Field(ge=1, le=250)
+    preview_mb: int = Field(ge=1, le=100)
+    ram_mb: int = Field(ge=256, le=768)
+    packages: int = Field(ge=1, le=MAX_PACKAGES)
+    days: int = Field(ge=1, le=3650)
+    reason: Literal["paid", "gift", "test"]
+
+
+@router.get("/users/{user_id}/resources")
+def get_customer_resources(user_id: _uuid.UUID, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services.storage_policy import customer_resources
+    user = db.get(User, user_id)
+    if not user or user.role != "customer":
+        raise HTTPException(404, "Customer not found")
+    return customer_resources(db, user)
+
+
+@router.put("/users/{user_id}/resources")
+def set_customer_resources(user_id: _uuid.UUID, data: CustomerResourceGrant, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services.storage_policy import customer_resources
+    from .management import audit
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if not user or user.role != "customer" or user.status != "active":
+        raise HTTPException(409, "Only active customers can receive resource grants")
+    if data.upload_mb > data.storage_mb or data.preview_mb > data.storage_mb:
+        raise HTTPException(422, "Upload and preview limits cannot exceed account storage")
+    for key in ("storage_mb", "upload_mb", "preview_mb", "ram_mb", "packages"):
+        setattr(user, "resource_" + key, getattr(data, key))
+    user.resource_reason = data.reason
+    user.resource_ends_at = datetime.now(timezone.utc) + timedelta(days=data.days)
+    audit(db, actor, "account.resource_grant_updated", user.id)
+    db.commit()
+    return customer_resources(db, user)
+
+
+@router.delete("/users/{user_id}/resources")
+def revoke_customer_resources(user_id: _uuid.UUID, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services.storage_policy import customer_resources
+    from .management import audit
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if not user or user.role != "customer":
+        raise HTTPException(404, "Customer not found")
+    for key in ("storage_mb", "upload_mb", "preview_mb", "ram_mb", "packages", "reason", "ends_at"):
+        setattr(user, "resource_" + key, None)
+    audit(db, actor, "account.resource_grant_revoked", user.id)
+    db.commit()
+    return customer_resources(db, user)
+
+
 @router.get("/users")
 def users(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(User).order_by(User.created_at.desc())))

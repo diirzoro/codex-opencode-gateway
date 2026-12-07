@@ -230,9 +230,12 @@ def plan_dependency_limits(plan):
 
 
 def user_dependency_limits(db, user):
-    from .storage_policy import MAX_PLAN_MB, TRIAL_MB, verified_storage_plan
+    from .storage_policy import MAX_PLAN_MB, TRIAL_MB, verified_storage_plan, active_resource_grant, customer_resources
     if user.role in {"admin", "owner"}:
         return dependency_limits(MAX_PLAN_MB)
+    if active_resource_grant(user):
+        effective = customer_resources(db, user)["effective"]
+        return effective["packages"], effective["dependency_mib"]
     plan = verified_storage_plan(db, user.id)
     return plan_dependency_limits(plan) if plan else dependency_limits(TRIAL_MB)
 

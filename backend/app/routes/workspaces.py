@@ -107,8 +107,10 @@ def import_project(request: Request, project_name: str = Form(...),
         raise HTTPException(422, "Invalid project name") from exc
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     headroom = manager.require_account_local_headroom(db, user.id)
-    if file.size is None or file.size > headroom:
-        raise HTTPException(413, "ZIP exceeds the available account storage")
+    from ..services.storage_policy import customer_resources, MIB
+    limit = customer_resources(db, user)["effective"]["upload_mb"] * MIB
+    if file.size is None or file.size > min(headroom, limit):
+        raise HTTPException(413, "ZIP exceeds the account upload limit or available storage")
     project, workspace = manager.create(db, user, data.project_name, "blank", archive=file.file)
     return {"project": manager.project_payload(project), "workspace": manager.workspace_payload(workspace)}
 
