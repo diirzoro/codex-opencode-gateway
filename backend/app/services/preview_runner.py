@@ -247,7 +247,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None, r
         if compare_static and client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
             raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         archive = base64.b64encode(snapshot).decode("ascii")
-        prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
+        prepared = client.request("prepare", {"job_id": _job_id(workspace), "account_id": str(workspace.user_id) if getattr(workspace,'user_id',None) else None, **({"resource_limits": resource_limits} if resource_limits else {}),
                                    "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, **({"shared_packages":True} if shared_packages else {}), "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
         if shared_packages and prepared.get('shared_packages') is not True:
             raise HTTPException(503, 'Preview worker does not support the shared package library')
@@ -305,7 +305,7 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
                 if client.request("stop",job).get("state")!="stopped":raise HTTPException(503,"Previous preview has not stopped")
         except PreviewWorkerUnavailable as error:
             if "unregistered_job" not in str(error):raise
-        prepared = client.request("prepare", {**job, **({"resource_limits": resource_limits} if resource_limits else {}), "framework": framework, "build_static": False,
+        prepared = client.request("prepare", {**job, "account_id": str(workspace.user_id) if getattr(workspace,'user_id',None) else None, **({"resource_limits": resource_limits} if resource_limits else {}), "framework": framework, "build_static": False,
                                   "prebuilt_static": True, "packages": [], "sandbox":sandbox,
                                   "archive": base64.b64encode(snapshot).decode("ascii")})
         if resource_limits and prepared.get("resource_limits") != resource_limits:
@@ -367,7 +367,7 @@ def start_external_node(workspace, source_snapshot, dependencies, *, fresh=False
             if 'unregistered_job' not in str(error):
                 raise
         prepared = client.request('prepare', {
-            **job, **({'resource_limits': resource_limits} if resource_limits else {}),
+            **job, 'account_id': str(workspace.user_id) if getattr(workspace,'user_id',None) else None, **({'resource_limits': resource_limits} if resource_limits else {}),
             'framework': 'node', 'node_offline': True, 'node_postgres': True,
             'prebuilt_node': True, 'packages': [], 'entrypoint': info['argv'][-1],
             'archive': base64.b64encode(snapshot).decode('ascii'),
@@ -449,7 +449,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             bootstrap = ''
             if relay_prefix and relay_prefix.startswith('/preview/'):
                 from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
-                bootstrap = sandbox_compatibility_bootstrap()
+                bootstrap = sandbox_compatibility_bootstrap(dynamic=result.get('dynamic_runtime') is True)
                 if result.get('sandbox') is True:
                     bootstrap += sandbox_browser_bootstrap(simulate_external=not result.get('local_api_only', False))
             page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
