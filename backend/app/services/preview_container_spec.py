@@ -16,6 +16,7 @@ class ContainerSpec:
     database: str = ''
     sandbox: bool = False
     memory_mb: int | None = None
+    offline_node: bool = False
 
 
 class UnsafeContainerSpec(ValueError):
@@ -34,6 +35,8 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         raise UnsafeContainerSpec("Invalid fixed worker launch contract")
     if spec.database not in {"", "mongo", "sqlite"} or (spec.database and not spec.sandbox) or (spec.sandbox and spec.build_only):
         raise UnsafeContainerSpec("Invalid sandbox database profile")
+    if spec.offline_node and (spec.sandbox or spec.build_only or spec.database):
+        raise UnsafeContainerSpec('Invalid offline Node profile')
     memory = spec.memory_mb if spec.memory_mb is not None else (256 if spec.sandbox else 768)
     if type(memory) is not int or not 256 <= memory <= 768:
         raise UnsafeContainerSpec('Invalid preview memory limit')
@@ -47,9 +50,9 @@ def argv_for(spec: ContainerSpec) -> tuple[str, ...]:
         "--memory", f"{memory}m", "--memory-swap", f"{memory}m",
         "--cpus", "0.25" if spec.sandbox else "0.5", "--pids-limit", "64" if spec.sandbox else "128",
         "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m",
-        *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if spec.build_only else ()),
+        *(("--tmpfs","/build:rw,nosuid,nodev,exec,size=384m,mode=1777") if (spec.build_only or spec.offline_node) else ()),
         "--mount", f"type=bind,src={spec.project_mount},dst=/workspace,readonly",
-        *(("--mount",f"type=bind,src={spec.project_mount[:-4]}/packages,dst=/preview-packages,readonly") if spec.build_only else ()),
+        *(("--mount",f"type=bind,src={spec.project_mount[:-4]}/packages,dst=/preview-packages,readonly") if (spec.build_only or spec.offline_node) else ()),
         "--workdir", "/workspace/backend" if spec.sandbox else "/workspace", "--env", "PORT=8080",
         "--env", "HOST=0.0.0.0",
         *(( "--env", "PREVIEW_SANDBOX=1", "--env", "SANDBOX_MODE=1", "--env", "ORION_OWNER_EMAIL=preview-owner@example.invalid", "--env", "CORS_ORIGINS=null", "--env", "DB_NAME=preview_demo", "--env", "MONGO_URL=mongodb://127.0.0.1:27017", "--env", "DATABASE_URL=sqlite:////tmp/preview.db", "--env", "PYTHONDONTWRITEBYTECODE=1") if spec.sandbox else ()),

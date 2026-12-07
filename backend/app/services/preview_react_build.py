@@ -9,7 +9,7 @@ BUILD_SECONDS = 120
 
 # The only executable driver is installed with the worker code. Project scripts
 # and Vite configuration execute only inside the network-none sandbox.
-BUILD_SCRIPT = r'''
+INSTALL_SCRIPT = r'''
 const fs=require('fs'),cp=require('child_process'),path=require('path');
 const root='/build/project',cache='/build/npm-cache';
 fs.mkdirSync('/build/home',{recursive:true});fs.mkdirSync('/build/tmp',{recursive:true});
@@ -46,6 +46,10 @@ if(fs.existsSync(path.join(root,'package-lock.json'))){
  run(['install','--offline','--ignore-scripts','--frozen-lockfile','--non-interactive',
       '--cache-folder','/build/yarn-cache'],'yarn');
 }
+'''.replace('\n',' ')
+
+# Reuse exactly the same verified cache, offline install and lifecycle restrictions.
+BUILD_SCRIPT = INSTALL_SCRIPT + r'''
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 if(typeof manifest.scripts?.build!=='string'){
  process.stderr.write('A build script that produces dist/index.html is required');process.exit(2);
@@ -90,3 +94,9 @@ def extract_artifact(raw,destination):
     with tarfile.open(fileobj=normalized,mode='r:') as archive:extract_into_sandbox(archive,destination)
     if not (destination/'index.html').is_file():raise UnsafePreviewArchive('Build did not produce dist/index.html')
     for file in destination.rglob('*'):file.chmod(0o755 if file.is_dir() else 0o644)
+
+
+def node_runtime_script(entry):
+    if entry not in {'server.js', 'index.js'}:
+        raise ValueError('Unsupported Node entry point')
+    return INSTALL_SCRIPT + r'''const child=cp.spawn('node',[ENTRY],{cwd:root,env:{...env,PORT:'8080',HOST:'0.0.0.0'},stdio:'inherit'});child.on('error',()=>process.exit(1));child.on('exit',code=>process.exit(code===0?0:1));'''.replace('ENTRY',repr(entry))

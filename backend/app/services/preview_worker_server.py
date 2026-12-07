@@ -287,10 +287,11 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.reply(400, {"error":"unsupported_framework"})
                     return
                 selected = request.get("entrypoint")
+                node_offline = framework == 'node' and request.get('node_offline') is True and selected in {'server.js','index.js'}
                 if framework == "python" and selected in ("main.py", "app.py"):
                     profile = LaunchProfile("python", ("python", "-m", "uvicorn", selected[:-3] + ":app", "--host", "0.0.0.0", "--port", "8080"))
                 elif framework == "node" and selected in ("server.js", "index.js"):
-                    profile = LaunchProfile("node", ("node", selected))
+                    profile = LaunchProfile("node", ('node','-e',preview_react_build.node_runtime_script(selected)) if node_offline else ('node',selected))
                 elif framework == "php" and selected == "index.php":
                     profile = LaunchProfile("php", ("php", "-S", "0.0.0.0:8080"))
                 if profile is None or not isinstance(request.get("archive"), str):
@@ -309,7 +310,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     memory = resource['ram_mb'] if resource else None
                     if len(snapshot) > max_bytes:
                         raise ValueError("oversized snapshot")
-                    if profile.family in {'static','react_build'} and shutil.disk_usage(JOB_ROOT).free < 5120*1024*1024+len(snapshot):
+                    if (profile.family in {'static','react_build'} or node_offline) and shutil.disk_usage(JOB_ROOT).free < 5120*1024*1024+len(snapshot):
                         self.reply(503,{'error':'preview_disk_headroom_insufficient'})
                         return
                     root = JOB_ROOT / job_id
@@ -370,20 +371,25 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 'family':'static','artifact_root':preview_static_artifact.artifact_root(source),
                                 'artifact_lease':uuid.uuid4().hex+uuid.uuid4().hex,'source_digest':hashlib.sha256(snapshot).hexdigest()}
                         else:
+                            if node_offline:
+                                if not (source/'package.json').is_file() or not any((source/name).is_file() for name in ('package-lock.json','yarn.lock')):
+                                    raise ValueError('Node runtime requires manifest and lockfile')
+                                preview_npm_cache.stage(request.get('packages'),root/'packages')
                             if profile.family=='react_build':
                                 preview_npm_cache.stage(request.get('packages'),root/'packages')
                                 (root/STATIC_MARKER).write_text('react-build-v1\n')
                             image = os.environ.get('PREVIEW_IMAGE_' + ('NODE' if profile.family=='react_build' else profile.family.upper()), '')
                             if not image:
                                 raise ValueError('Worker runtime image is not configured')
-                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory),
+                            self.server.jobs[job_id] = {"spec": ContainerSpec(image, profile.argv, str(source),build_only=profile.family=='react_build',memory_mb=memory,offline_node=node_offline),
                                             "container_id": None, "state": "ready", "family": profile.family,
                                             "source_digest":hashlib.sha256(snapshot).hexdigest()}
                     except Exception:
                         shutil.rmtree(root)
                         raise
+                    self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
-                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource})
+                    self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
                 return
@@ -451,8 +457,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     # app has started. Gate the iframe URL on a real response.
                     ready = False
                     relay_failure = None
-                    readiness_deadline = time.monotonic() + (30 if job['family']=='java' else 10)
-                    for _ in range(30 if job['family']=='java' else 12):
+                    readiness_deadline = time.monotonic() + (50 if job.get('node_offline') else 30 if job['family']=='java' else 10)
+                    for _ in range(90 if job.get('node_offline') else 30 if job['family']=='java' else 12):
                         if time.monotonic() >= readiness_deadline:
                             break
                         try:

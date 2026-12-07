@@ -82,6 +82,7 @@ def launch_options(workspace, *, prebuilt=False):
                 break
     if framework == 'php' and workspaces.safe_path(workspace, 'index.php').is_file():
         profile = LaunchProfile('php', ('php', '-S', '0.0.0.0:8080'))
+    node_offline = framework == 'node' and profile is not None and workspaces.safe_path(workspace, 'package.json').is_file() and (workspaces.safe_path(workspace, 'package-lock.json').is_file() or workspaces.safe_path(workspace, 'yarn.lock').is_file())
     prebuilt_static=False
     import os
     build_static=framework in {'vite','react'} and os.environ.get('PREVIEW_REACT_BUILD_ENABLED')=='1'
@@ -98,7 +99,7 @@ def launch_options(workspace, *, prebuilt=False):
         build_static = False
     elif build_static:
         profile = LaunchProfile('react_build', ('node',))
-    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'profile_available': profile is not None,
+    return {'framework': framework, 'source_subdir': source_subdir, 'prebuilt_static':prebuilt_static, 'build_static':build_static, 'node_offline':node_offline, 'profile_available': profile is not None,
             'runtime_family': profile.family if profile else None,
             'argv': list(profile.argv) if profile else [],
             'internal_port': profile.internal_port if profile else None,
@@ -142,7 +143,7 @@ def status(workspace):
 
 def start(workspace, *, fresh=False, limits=None, prebuilt=False, resource_limits=None):
     info = launch_options(workspace, prebuilt=True) if prebuilt else launch_options(workspace)
-    if not info.get('build_static'):
+    if not (info.get('build_static') or info.get('node_offline')):
         return _start(workspace, info=info, fresh=fresh or prebuilt, limits=limits, resource_limits=resource_limits)
     if not _PACKAGE_PREPARATION.acquire(blocking=False):
         raise HTTPException(429,'Another preview dependency preparation is in progress; retry shortly')
@@ -206,7 +207,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             if client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
-        if info.get('build_static'):
+        if info.get('build_static') or info.get('node_offline'):
             from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
             try:packages=prepare(snapshot, storage_mb=50, limits=limits)
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
@@ -220,7 +221,9 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
-                                   "framework": framework, "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+                                   "framework": framework, "node_offline":info.get('node_offline',False), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+        if info.get('node_offline') and prepared.get('node_offline') is not True:
+            raise HTTPException(503, 'Update the Preview worker to enable offline Node dependencies')
         if resource_limits and prepared.get("resource_limits") != resource_limits:
             raise HTTPException(503, "Preview worker has not applied assigned resources; update worker before starting")
         response = client.request("start", {"job_id": _job_id(workspace)})
