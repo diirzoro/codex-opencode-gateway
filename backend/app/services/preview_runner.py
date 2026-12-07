@@ -232,7 +232,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
-                                   "framework": framework, "node_offline":info.get('node_offline',False), "node_postgres":info.get('node_postgres',False), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+                                   "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
         if info.get('node_postgres') and prepared.get('node_postgres') is not True:
             raise HTTPException(503, 'Update the Preview worker to enable isolated PostgreSQL')
         if info.get('node_offline') and prepared.get('node_offline') is not True:
