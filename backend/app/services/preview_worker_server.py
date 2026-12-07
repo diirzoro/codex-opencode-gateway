@@ -24,7 +24,7 @@ from threading import RLock, Event, Thread, Lock
 
 from .preview_docker_provisioner import DockerProvisioner, PreviewProvisioningError
 from .preview_worker_archive import extract_into_sandbox
-from .preview_container_spec import ContainerSpec
+from .preview_container_spec import ContainerSpec, total_memory_mb, POSTGRES_MEMORY_MB
 from .preview_launch_profiles import PROFILES, LaunchProfile
 from .preview_diagnostics import MESSAGES
 from .preview_host_probe import read_host_telemetry
@@ -42,7 +42,7 @@ LOGGER = logging.getLogger('preview.worker')
 MAX_RUNTIME_SECONDS = 900
 POSTGRES_RUNTIME_SECONDS = 600
 POSTGRES_IDLE_SECONDS = 180
-POSTGRES_DB_RAM_MB = 256
+POSTGRES_DB_RAM_MB = POSTGRES_MEMORY_MB
 POSTGRES_APP_DEFAULT_MB = 384
 STATIC_CACHE_TTL_SECONDS = 900
 JOB_ROOT = Path("/var/lib/preview-worker/jobs")
@@ -495,8 +495,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     if any(item.get('container_id') or item.get('database_id') for item in self.server.jobs.values()):
                         self.reply(409, {'error': 'preview_capacity_reached'})
                         return
-                    admitted = (self.server._host_admission(preview_ram_mb=job['spec'].memory_mb + POSTGRES_DB_RAM_MB)
-                                if job.get('node_postgres') and not self.server.custom_admission else self.server.admission())
+                    admitted = (self.server.admission() if self.server.custom_admission
+                                else self.server._host_admission(preview_ram_mb=total_memory_mb(job['spec'])))
                     if not admitted:
                         self.reply(503, {'error': 'preview_host_headroom_insufficient'})
                         return
