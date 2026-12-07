@@ -220,9 +220,12 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
             if client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
         packages=[]
+        shared_packages=False
         if info.get('build_static') or info.get('node_offline'):
             from .preview_npm_cache import prepare, PackagePreparationError, PlanDependencyLimit, PreviewPackagesNotCached
-            try:packages=prepare(snapshot, storage_mb=50, limits=limits)
+            from . import preview_shared_library
+            shared_packages=preview_shared_library.enabled()
+            try:packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
                 raise HTTPException(422, {
@@ -230,11 +233,13 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                     'message': str(exc),
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
-            if len(snapshot)+sum(len(item['body'])*3//4 for item in packages)>max_bytes:
+            if len(snapshot)+sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages)>max_bytes:
                 raise HTTPException(413,'Combined preview source and packages exceed assigned limit')
         archive = base64.b64encode(snapshot).decode("ascii")
         prepared = client.request("prepare", {"job_id": _job_id(workspace), **({"resource_limits": resource_limits} if resource_limits else {}),
-                                   "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+                                   "framework": framework, "node_offline":info.get('node_offline',False), **({"node_postgres": True} if info.get("node_postgres") else {}), "build_static":info.get('build_static',False),"packages":packages, **({"shared_packages":True} if shared_packages else {}), "prebuilt_static": info.get('prebuilt_static',False), "entrypoint": info["argv"][-1] if framework in {"node","java"} else ("main.py" if "main:app" in info["argv"] else "app.py" if "app:app" in info["argv"] else "index.php" if framework == "php" else None), "archive": archive})
+        if shared_packages and prepared.get('shared_packages') is not True:
+            raise HTTPException(503, 'Preview worker does not support the shared package library')
         if info.get('node_postgres') and prepared.get('node_postgres') is not True:
             raise HTTPException(503, 'Update the Preview worker to enable isolated PostgreSQL')
         if info.get('node_offline') and prepared.get('node_offline') is not True:
