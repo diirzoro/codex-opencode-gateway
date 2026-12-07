@@ -2041,7 +2041,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       svg.setAttribute('class','ui-icon');svg.setAttribute('aria-hidden','true');use.setAttribute('href','#icon-github');svg.append(use);
       heading.append(svg,textElement('span',tr('Preview via GitHub','المعاينة عبر GitHub')));
       const note=textElement('p',tr('Your project contains dependencies beyond the available local build capabilities.','يحتوي مشروعك على مكتبات تتجاوز إمكانيات البناء المحلي.'));
-      const question=textElement('p',tr('Do you agree to prepare the preview via GitHub Actions using a temporary copy of the required build files? Your original project files remain in Gateway.','هل توافق على تجهيز المعاينة عبر GitHub Actions باستخدام نسخة مؤقتة من ملفات البناء اللازمة؟ ستبقى ملفات مشروعك الأصلية محفوظة في Gateway.'));
+      const question=textElement('p',tr('Do you agree to prepare the preview via GitHub Actions? If your repository cannot run the approved preview workflow, a temporary copy of the required build files may be sent to Gateway’s private build repository. Your original files remain in Gateway.','هل توافق على تجهيز المعاينة عبر GitHub Actions؟ إذا تعذر تشغيل قالب المعاينة المعتمد في مستودعك، فقد تُرسل نسخة مؤقتة من ملفات البناء اللازمة إلى مستودع البناء الخاص بالمنصة. ستبقى ملفاتك الأصلية محفوظة في Gateway.'));
       const actions=textElement('div','','preview-consent-actions');
       const proceed=textElement('button',tr('Continue preview','متابعة المعاينة'),'button preview-consent-continue');
       const cancel=textElement('button',tr('Cancel','إلغاء'),'button ghost preview-consent-cancel');
