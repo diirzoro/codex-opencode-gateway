@@ -37,7 +37,7 @@ class PreviewWorkerClient:
                      "Content-Type": "application/json"}, method="POST")
         # A snapshot transfer and an application readiness check take longer
         # than a status ping. The previous 8s global timeout hid both failures.
-        timeout = {"prepare": 60.0, "start": 75.0, "fetch": 20.0}.get(operation, self.timeout)
+        timeout = {"prepare": 60.0, "start": 240.0, "fetch": 20.0, "stop": 75.0}.get(operation, self.timeout)
         limit = 3*1024*1024 if operation == "fetch" else 65536
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
