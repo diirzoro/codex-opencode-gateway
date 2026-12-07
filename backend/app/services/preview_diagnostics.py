@@ -1,5 +1,6 @@
 """Finite, credential-free Preview failure codes shared by worker and Gateway."""
 MESSAGES = {
+    'postgres_memory_limit': 'PostgreSQL preview requires at least 512 MiB total RAM including its temporary database',
     'postgres_runtime_not_configured': 'The administrator must configure an immutable local PostgreSQL image',
     'postgres_not_ready': 'The isolated temporary PostgreSQL database did not become ready',
     'worker_operation_failed': 'Preview worker operation failed; run the TEST worker diagnostic',
