@@ -598,3 +598,36 @@ def test_migrated_library_never_reads_legacy_cache_or_downloads(tmp_path, monkey
     assert len(result) == 1 and result[0]['integrity'] == checksum and result[0]['size'] == len(body)
     assert 'body' not in result[0]
     assert (legacy/key).is_file()
+
+
+def test_preview_toolbar_tracks_all_six_controls():
+    import shutil
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is not installed')
+    script = r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const ids=['startWorkspacePreview','startBuiltWorkspacePreview','refreshWorkspacePreview',
+'stopWorkspacePreview','expandWorkspacePreview','openWorkspacePreviewTab'];
+const buttons=Object.fromEntries(ids.map(id=>[id,{disabled:false}]));
+const context=vm.createContext({
+ previewActions:{querySelector:s=>buttons[s.slice(1)]},
+ previewPanel:{dataset:{},setAttribute(){}}
+});
+vm.runInContext(source.slice(source.indexOf('  function setPreviewState('),
+ source.indexOf('  let pendingPreviewConsent=')),context);
+function state(value){vm.runInContext('setPreviewState('+JSON.stringify(value)+')',context);}
+state('idle');assert.equal(buttons.startWorkspacePreview.disabled,false);
+assert.equal(buttons.openWorkspacePreviewTab.disabled,true);
+state('loading');assert.equal(buttons.startWorkspacePreview.disabled,true);
+assert.equal(buttons.stopWorkspacePreview.disabled,false);
+state('ready');assert.equal(buttons.openWorkspacePreviewTab.disabled,false);
+assert.equal(buttons.expandWorkspacePreview.disabled,false);
+state('blocked');assert.equal(buttons.startWorkspacePreview.disabled,false);
+assert.equal(buttons.refreshWorkspacePreview.disabled,false);
+assert.equal(buttons.openWorkspacePreviewTab.disabled,true);
+'''
+    result = subprocess.run([node,'-e',script,str(Path(__file__).resolve().parents[2]/'dashboards.js')],
+        capture_output=True,text=True,timeout=5)
+    assert result.returncode == 0, result.stderr
