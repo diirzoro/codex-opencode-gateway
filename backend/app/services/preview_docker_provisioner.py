@@ -108,15 +108,15 @@ class DockerProvisioner:
             "--network", "none", "--read-only", "--user", "70:70",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--security-opt", "apparmor=opencode-preview",
-            "--memory", "512m", "--memory-swap", "512m", "--cpus", "0.25", "--pids-limit", "128",
+            "--memory", "256m", "--memory-swap", "256m", "--cpus", "0.20", "--pids-limit", "64",
             "--shm-size", "32m",
-            "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=256m,uid=70,gid=70,mode=0700",
+            "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=128m,uid=70,gid=70,mode=0700",
             "--tmpfs", "/var/run/postgresql:rw,nosuid,nodev,noexec,size=8m,uid=70,gid=70,mode=0775",
             "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
             "--env", "POSTGRES_USER=preview", "--env", "POSTGRES_DB=preview",
             "--env", "POSTGRES_PASSWORD=preview_only", "--env", "PGPASSWORD=preview_only",
             image, "postgres", "-c", "listen_addresses=127.0.0.1", "-c", "shared_buffers=32MB",
-            "-c", "max_connections=20"), timeout=30)
+            "-c", "max_connections=12", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=16MB", "-c", "max_parallel_workers=0"), timeout=30)
         self._require_owned(cid, job_id)
         return cid
 
