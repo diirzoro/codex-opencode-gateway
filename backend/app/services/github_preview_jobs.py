@@ -1,4 +1,4 @@
-"""Coordinate repository-local builds for previews that exceed the local package budget."""
+"""GitHub-first builds; only explicitly small local frontend builds use the VPS."""
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -118,14 +118,29 @@ def external_fallback(error):
         or (error.status_code == 413 and error.detail.get('code') == 'preview_combined_budget_exceeded')))
 
 
+
+# A conservative policy for the one-core VPS, not a customer plan limit.
+SMALL_LOCAL_PACKAGES = 20
+SMALL_LOCAL_MIB = 5
+
+def small_local_build(snapshot):
+    """Read a bounded lockfile only; never resolve dependencies over the network."""
+    import tarfile
+    from . import preview_npm_cache as packages
+    if len(snapshot) > SMALL_LOCAL_MIB * 1024 * 1024:
+        return False
+    try:
+        return len(packages._snapshot_packages(snapshot)) <= SMALL_LOCAL_PACKAGES
+    except (packages.PackagePreparationError, tarfile.TarError, ValueError, OSError, KeyError, TypeError):
+        return False
+
+
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
     from .storage_policy import preview_resource_limits
     resource = preview_resource_limits(db, user)
     resource_kwargs = {'resource_limits': resource} if resource else {}
     if prebuilt:
         return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs, prebuilt=True)
-    if not enabled(db):
-        return preview_runner.start(workspace, fresh=fresh, limits=limits, **resource_kwargs)
     project = workspaces.owned(db, Project, workspace.project_id, user.id)
     with job_file(workspace) as path:
         if path.exists():
@@ -138,38 +153,37 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         source_bytes = None
         digest = None
         github_node = info.get('node_postgres') and info.get('node_offline')
-        if github_node or (info.get('build_static') and info['framework'] in {'vite','react'}):
-            source_bytes = frontend_snapshot(workspace,info['source_subdir'])
-            digest = hashlib.sha256(source_bytes).hexdigest()
-            cached = read_cache(path, ('node-' if github_node else '') + digest)
-            if cached is not None:
-                if github_node:
-                    return preview_runner.start_external_node(workspace,source_bytes,cached,fresh=fresh, **resource_kwargs)
-                return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
-        try:
-            # GitHub is the fallback for static builds; do not queue local downloads.
-            github_static = info.get('build_static') and info['framework'] in {'vite', 'react'}
-            return preview_runner.start(workspace, fresh=fresh, limits=limits,
-                                        **({'request_package_approval': False} if github_static or github_node else {}),
-                                        **resource_kwargs)
-        except HTTPException as error:
-            # Only frontend builds can move their CPU/RAM work off this VPS.
-            # Dynamic applications still require admission for their runtime.
-            offload_busy_build = github_static and error.status_code == 503 and (
-                error.detail in (
+        github_static = info.get('build_static') and info['framework'] in {'vite', 'react'}
+        supported_build = github_node or github_static
+        if not supported_build:
+            return preview_runner.start(workspace, fresh=fresh, limits=limits, request_package_approval=False, **resource_kwargs)
+        source_bytes = frontend_snapshot(workspace, info['source_subdir'])
+        digest = hashlib.sha256(source_bytes).hexdigest()
+        small_local = (not github_node and project.source_type != 'github'
+                       and small_local_build(source_bytes))
+        if github_node and resource and resource['ram_mb'] < 512:
+            raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM')
+        cached = read_cache(path, ('node-' if github_node else '') + digest) if enabled(db) else None
+        if cached is not None:
+            if github_node:
+                return preview_runner.start_external_node(workspace,source_bytes,cached,fresh=fresh, **resource_kwargs)
+            return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
+        if small_local:
+            # Local builds are deliberately bounded, even when a plan allows
+            # hundreds of packages. Preparation can read verified archives only.
+            local_limits = (min(limits[0], SMALL_LOCAL_PACKAGES), min(limits[1], SMALL_LOCAL_MIB)) if limits else (SMALL_LOCAL_PACKAGES, SMALL_LOCAL_MIB)
+            try:
+                return preview_runner.start(workspace, fresh=fresh, limits=local_limits,
+                                            request_package_approval=False, **resource_kwargs)
+            except HTTPException as error:
+                offload_busy_build = error.status_code == 503 and error.detail in (
                     'Preview worker start failed: preview_host_headroom_insufficient',
                     'Preview worker start failed: preview_capacity_reached',
-                ))
-            if not external_fallback(error) and not offload_busy_build:
-                raise
-            local_error = error
-        info = preview_runner.launch_options(workspace)
-        if not github_node and (not info.get("build_static") or info["framework"] not in {"vite", "react"}):
-            # Do not hide the dynamic project's actionable dependency approval
-            # request or resource limit behind an unrelated static build error.
-            raise local_error
-        if github_node and resource and resource['ram_mb'] < 512:
-            raise local_error
+                )
+                if not external_fallback(error) and not offload_busy_build:
+                    raise
+        if not enabled(db):
+            raise HTTPException(503, 'GitHub build is required for this project but is not configured; local heavy builds are disabled')
         if not external_approved:
             raise HTTPException(409, {"code": "external_preview_consent_required",
                                       "message": "External preview requires approval"})
