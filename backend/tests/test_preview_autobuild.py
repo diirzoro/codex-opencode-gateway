@@ -268,8 +268,9 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
         assert identifier == workspace_id and owner == user_id
         return workspace
 
-    def start(current, *, limits, resource_limits):
-        assert current is workspace and limits == (300, 20) and resource_limits is None
+    def start(current_db, current_user, current, *, limits):
+        assert current_db is db and current_user is login.user
+        assert current is workspace and limits == (300, 20)
         calls.append('start')
         return {'state': 'running', 'mode': 'built_static', 'url': 'private'}
 
@@ -282,7 +283,7 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
     monkeypatch.setattr(runner, 'status', lambda current: {
         'state': 'blocked', 'mode': 'isolated_runner_required',
         'launch': {'source_subdir': 'frontend', 'profile_available': True}})
-    monkeypatch.setattr(runner, 'start', start)
+    monkeypatch.setattr(github_preview_jobs, 'start', start)
     monkeypatch.setattr(runner, 'fetch_asset', lambda current, path: Response('private application'))
     expires = int(time.time()) + 30
     request_body = route.AgentPreviewRequest(login_id=login_id, operation='start', expires=expires)
