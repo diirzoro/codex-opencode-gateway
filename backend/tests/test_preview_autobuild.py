@@ -452,6 +452,8 @@ def test_customer_preview_reuses_only_verified_local_archives(tmp_path, monkeypa
     (402, "package limit", True),
     (422, {"code": "preview_packages_not_cached"}, True),
     (422, {"code": "invalid_source"}, False),
+    (413, {"code": "preview_combined_budget_exceeded"}, True),
+    (413, "oversized source", False),
     (422, "invalid source", False),
     (403, "forbidden", False),
     (503, "worker unavailable", False),
@@ -530,6 +532,7 @@ def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp
     def job_file(workspace):
         yield path
     def local(*args, **kwargs):
+        assert kwargs.get("request_package_approval") is False
         raise HTTPException(422, {"code": "preview_packages_not_cached"})
     def target(*args, **kwargs):
         calls.append("verify")
