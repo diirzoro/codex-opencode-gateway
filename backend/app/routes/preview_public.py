@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, Request, HTTPException
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, Response
 from ..database import get_db
 from ..services import preview_access, preview_runner
 
@@ -30,9 +31,26 @@ async def browser_asset(ticket: str, asset_path: str, request: Request, db: Sess
         async for chunk in request.stream():
             if len(body)+len(chunk)>MAX_REQUEST:raise HTTPException(413,'Sandbox request too large')
             body.extend(chunk)
-    response = await run_in_threadpool(preview_runner.fetch_asset,workspace,path,
-        relay_prefix='/preview/'+ticket+'/',browser_lease=lease,method=request.method,
-        request_body=bytes(body),content_type=content_type,authorization=authorization)
+    # The preflight itself does not execute project code. A valid ticket and
+    # opaque sandbox origin are still mandatory; the actual request goes
+    # through the worker's independent API/lease checks.
+    if request.method == 'OPTIONS':
+        requested_method = request.headers.get('access-control-request-method','').upper()
+        requested_headers = {name.strip().lower() for name in request.headers.get('access-control-request-headers','').split(',') if name.strip()}
+        if requested_method not in API_METHODS - {'OPTIONS'} or not requested_headers <= {'content-type','authorization'}:
+            raise HTTPException(403,'Unsupported sandbox API preflight')
+        response = Response(status_code=204)
+    else:
+        try:
+            response = await run_in_threadpool(preview_runner.fetch_asset,workspace,path,
+                relay_prefix='/preview/'+ticket+'/',browser_lease=lease,method=request.method,
+                request_body=bytes(body),content_type=content_type,authorization=authorization)
+        except HTTPException as error:
+            # Authorized relay errors must reach the application as a bounded
+            # HTTP response rather than being hidden by CORS as Failed to fetch.
+            if not api_path:
+                raise
+            response = JSONResponse({'detail':error.detail},status_code=error.status_code)
     _, origin = preview_access.origins()
     policy = "sandbox allow-scripts allow-forms; form-action 'none'; frame-ancestors "+gateway
     # Every browser preview may read its isolated relay origin, never internet APIs.
