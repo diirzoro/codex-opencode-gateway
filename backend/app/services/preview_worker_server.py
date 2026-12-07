@@ -642,6 +642,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                   if job.get('artifact_root') else self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/')))
                     if job.get('sandbox'):
                         result['sandbox'] = True
+                    if job.get('node_postgres'):
+                        result['local_api_only'] = True
                 elif operation == "logs":
                     cid = job["container_id"]
                     result = {"logs": self.server.provisioner.logs(cid, job_id) if cid else job.get("failure_logs", "")}
