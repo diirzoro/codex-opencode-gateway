@@ -171,9 +171,12 @@ def _snapshot_packages(snapshot):
 def _cache_root():
     from ..config import settings
 
-    root = settings.workspace_root / '.preview-package-library'
-    root.mkdir(mode=0o700,parents=True,exist_ok=True)
-    if root.is_symlink() or not root.is_dir():raise PackagePreparationError('Public package cache is unavailable')
+    library = settings.workspace_root / '.preview-package-library'
+    library.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if library.is_symlink() or not library.is_dir():raise PackagePreparationError('Public package cache is unavailable')
+    root = library / 'npm'
+    root.mkdir(mode=0o700,exist_ok=True)
+    if root.is_symlink() or not root.is_dir():raise PackagePreparationError('Public npm package cache is unavailable')
     return root
 
 def _cached(root,key,expected):
@@ -246,9 +249,13 @@ def _read_cached_package(item, root, legacy_root):
     key = hashlib.sha256(expected).hexdigest()
     body = _cached(root, key, expected)
     if body is None and legacy_root is not None:
-        body = _cached(legacy_root, key, expected)
-        if body is not None:
-            _store_archive(root, key, body)
+        for previous in legacy_root if isinstance(legacy_root, tuple) else (legacy_root,):
+            body = _cached(previous, key, expected)
+            if body is not None:
+                # Keep old storage intact until the operator verifies migration.
+                # No network or re-download is needed for existing archives.
+                _store_archive(root, key, body)
+                break
     if body is None:
         raise PreviewPackagesNotCached(
             'This preview needs a package that has not been prepared in the shared cache.'
@@ -264,9 +271,9 @@ def prepare(snapshot, *, cache_root=None, storage_mb=250, limits=None, allow_dow
             f'Your plan supports up to {package_limit} preview packages. This project needs {len(packages)}.',
             metric='packages', limit=package_limit, required=len(packages))
     root = Path(cache_root) if cache_root is not None else _cache_root()
-    legacy_root = None if cache_root is not None else Path(tempfile.gettempdir()) / 'pi-preview-public-npm-cache'
-    if legacy_root and (legacy_root.is_symlink() or not legacy_root.is_dir()):
-        legacy_root = None
+    legacy_root = None if cache_root is not None else tuple(
+        path for path in (root.parent, Path(tempfile.gettempdir()) / 'pi-preview-public-npm-cache')
+        if not path.is_symlink() and path.is_dir())
     try:
         result=[];total=0;deadline=time.monotonic()+FETCH_SECONDS
         def resolve(item):
