@@ -347,6 +347,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 try:
                     encoded = request["archive"]
                     snapshot = base64.b64decode(encoded, validate=True)
+                    account_id = request.get('account_id')
+                    if account_id is not None and (not isinstance(account_id,str) or not re.fullmatch(r'[0-9a-f-]{36}',account_id)):
+                        raise ValueError('Invalid trusted preview owner')
                     resource = request.get('resource_limits')
                     if resource is not None:
                         if (not isinstance(resource, dict) or set(resource) not in ({'preview_mb', 'ram_mb'}, {'preview_mb', 'ram_mb', 'expires_at'}) or
@@ -473,6 +476,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                     self.server.jobs[job_id]['prepared_monotonic'] = self.server.clock()
                     self.server.jobs[job_id]['node_offline'] = node_offline
                     self.server.jobs[job_id]['resource_limits'] = resource
+                    self.server.jobs[job_id]['account_id'] = account_id
                     self.reply(200, {"state": "ready", "job_id": job_id, "resource_limits": resource, "node_offline": node_offline, **({"shared_packages":True} if shared_packages else {}), **({"node_postgres": True} if node_postgres else {}), **({"prebuilt_node": True} if prebuilt_node else {})})
                 except (ValueError, tarfile.TarError, OSError):
                     self.reply(400, {"error": "invalid_snapshot"})
@@ -506,6 +510,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         return
                     self.server.reconcile_orphans()
                     self.server.reap_expired()
+                    owner = job.get('account_id')
+                    if owner and any(item is not job and item.get('account_id') == owner and (item.get('container_id') or item.get('database_id') or item.get('state') == 'launching') for item in self.server.jobs.values()):
+                        self.reply(409, {'error':'preview_account_runtime_busy'})
+                        return
                     active, reserved = self.server._active_reservations()
                     if reserved is None:
                         self.reply(409, {'error': 'preview_capacity_reached'})
@@ -677,6 +685,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         result['sandbox'] = True
                     if job.get('node_postgres'):
                         result['local_api_only'] = True
+                    result['dynamic_runtime'] = bool(cid)
                 elif operation == "logs":
                     cid = job["container_id"]
                     result = {"logs": self.server.provisioner.logs(cid, job_id) if cid else job.get("failure_logs", "")}
