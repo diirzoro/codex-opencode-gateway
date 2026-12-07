@@ -498,3 +498,69 @@ def test_external_preview_enabled_by_saved_admin_configuration(monkeypatch):
     assert github_preview_jobs.enabled(None)
     monkeypatch.setenv("GATEWAY_GITHUB_HEAVY_PREVIEW", "0")
     assert not github_preview_jobs.enabled(None)
+
+
+@pytest.mark.parametrize("status", [403, 404, 502])
+def test_customer_workflow_missing_is_distinct_from_other_failures(monkeypatch, status):
+    from fastapi import HTTPException
+    from app.services import github_app_config, github_preview_build as build
+    project = SimpleNamespace(repository="owner/project", remote_branch="main")
+    monkeypatch.setattr(github_app_config, "read", lambda db: {
+        "preview_repository": {"template_sha": "a" * 40}})
+    monkeypatch.setattr(build.github, "installation_token", lambda connection: "fixture")
+    def fail(*args, **kwargs):
+        raise HTTPException(status, "fixture failure")
+    monkeypatch.setattr(build.github, "_api", fail)
+    with pytest.raises(HTTPException) as caught:
+        build.verify_workspace_workflow(None, object(), project)
+    assert isinstance(caught.value, build.CustomerWorkflowUnavailable) == (status == 404)
+
+
+@pytest.mark.parametrize("route", ["customer", "missing_workflow", "denied", "no_consent"])
+def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp_path, route):
+    from contextlib import contextmanager
+    from fastapi import HTTPException
+    from app.services import github_preview_jobs as jobs, storage_policy
+    project = SimpleNamespace(source_type="github", repository="owner/project", remote_branch="main")
+    workspace = SimpleNamespace(id="fixture", project_id="project")
+    user = SimpleNamespace(id="owner")
+    path = tmp_path / "job.json"
+    calls = []
+    @contextmanager
+    def job_file(workspace):
+        yield path
+    def local(*args, **kwargs):
+        raise HTTPException(422, {"code": "preview_packages_not_cached"})
+    def target(*args, **kwargs):
+        calls.append("verify")
+        if route == "missing_workflow":
+            raise jobs.build.CustomerWorkflowUnavailable()
+        if route == "denied":
+            raise HTTPException(403, "denied")
+        return object()
+    monkeypatch.setattr(jobs, "enabled", lambda db: True)
+    monkeypatch.setattr(storage_policy, "preview_resource_limits", lambda db, user: None)
+    monkeypatch.setattr(jobs.workspaces, "owned", lambda *args: project)
+    monkeypatch.setattr(jobs, "job_file", job_file)
+    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: b"fixture")
+    monkeypatch.setattr(jobs, "read_cache", lambda *args: None)
+    monkeypatch.setattr(jobs, "revision", lambda workspace: "a" * 40)
+    monkeypatch.setattr(jobs.preview_runner, "launch_options", lambda workspace: {
+        "build_static": True, "framework": "vite", "source_subdir": None})
+    monkeypatch.setattr(jobs.preview_runner, "start", local)
+    monkeypatch.setattr(jobs.build, "build_target", target)
+    monkeypatch.setattr(jobs.build, "dispatch", lambda *args, **kwargs: calls.append("customer"))
+    monkeypatch.setattr(jobs.build, "zip_runner_credentials", lambda *args, **kwargs: ("platform/build", "fixture"))
+    monkeypatch.setattr(jobs.preview_snapshot_delivery, "create", lambda *args: calls.append("snapshot") or "fixture")
+    monkeypatch.setattr(jobs.build, "dispatch_zip", lambda *args, **kwargs: calls.append("platform"))
+    if route in ("no_consent", "denied"):
+        with pytest.raises(HTTPException) as caught:
+            jobs.start(None, user, workspace, external_approved=route != "no_consent")
+        assert caught.value.status_code == (409 if route == "no_consent" else 403)
+        assert calls == ([] if route == "no_consent" else ["verify"])
+        assert not path.exists()
+    else:
+        assert jobs.start(None, user, workspace, external_approved=True)["state"] == "building"
+        job = json.loads(path.read_text())
+        assert job["uploaded"] == (route == "missing_workflow")
+        assert calls == (["verify", "snapshot", "platform"] if job["uploaded"] else ["verify", "customer"])
