@@ -44,6 +44,26 @@ def _locked():
         yield root
 
 
+@contextmanager
+def _approval_lock():
+    root = _root()
+    fd = os.open(root / ".approval.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb+") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise HTTPException(429, "Another package approval is being prepared") from exc
+        yield
+
+
+def state(workspace, source_digest):
+    with _locked() as root:
+        row = _load(root / (str(UUID(str(workspace.id))) + ".json"))
+    if not row or row["user_id"] != str(workspace.user_id) or row["source_digest"] != source_digest:
+        return {"state": "expired"}
+    return {"state": row["state"]}
+
+
 def _load(path):
     try:
         if path.is_symlink() or path.stat().st_size > MAX_RECORD_BYTES:
@@ -118,7 +138,7 @@ def request(workspace, snapshot, info):
     with _locked() as root:
         path = root / (workspace_id + ".json")
         existing = _load(path)
-        if existing and existing["source_digest"] == digest:
+        if existing and existing["source_digest"] == digest and existing["state"] == "pending":
             return existing
         pending = 0
         for entry in root.glob("*.json"):
@@ -156,13 +176,14 @@ def approve(db, actor, workspace_id, source_digest):
     if shutil.disk_usage(library.NPM).free < 5 * 1024**3:
         raise HTTPException(503, "Insufficient disk headroom for package preparation")
     workspace_id = UUID(str(workspace_id))
-    with _locked() as root:
-        path = root / (str(workspace_id) + ".json")
-        row = _load(path)
-        if not row or row["source_digest"] != source_digest:
-            raise HTTPException(409, "Package request changed or expired")
-        if row["state"] == "approved":
-            return row
+    with _approval_lock():
+        with _locked() as root:
+            path = root / (str(workspace_id) + ".json")
+            row = _load(path)
+            if not row or row["source_digest"] != source_digest:
+                raise HTTPException(409, "Package request changed or expired")
+            if row["state"] == "approved":
+                return row
         workspace = db.get(Workspace, workspace_id)
         if workspace is None or workspace.status != "ready" or str(workspace.user_id) != row["user_id"]:
             raise HTTPException(409, "Workspace is no longer eligible")
@@ -191,5 +212,9 @@ def approve(db, actor, workspace_id, source_digest):
             raise HTTPException(422, str(exc)) from exc
         row.update(state="approved", approved_by=str(actor.id), approved_at=time.time(),
                    verified_packages=len(packages))
-        _write(path, row)
+        with _locked():
+            current = _load(path)
+            if not current or current["source_digest"] != source_digest:
+                raise HTTPException(409, "Package request changed during preparation")
+            _write(path, row)
         return row
