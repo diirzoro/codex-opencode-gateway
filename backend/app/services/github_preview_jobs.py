@@ -137,26 +137,31 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         info = preview_runner.launch_options(workspace)
         source_bytes = None
         digest = None
-        if info.get('build_static') and info['framework'] in {'vite','react'}:
+        github_node = info.get('node_postgres') and info.get('node_offline')
+        if github_node or (info.get('build_static') and info['framework'] in {'vite','react'}):
             source_bytes = frontend_snapshot(workspace,info['source_subdir'])
             digest = hashlib.sha256(source_bytes).hexdigest()
-            cached = read_cache(path,digest)
+            cached = read_cache(path, ('node-' if github_node else '') + digest)
             if cached is not None:
+                if github_node:
+                    return preview_runner.start_external_node(workspace,source_bytes,cached,fresh=fresh, **resource_kwargs)
                 return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
         try:
             # GitHub is the fallback for static builds; do not queue local downloads.
             github_static = info.get('build_static') and info['framework'] in {'vite', 'react'}
             return preview_runner.start(workspace, fresh=fresh, limits=limits,
-                                        **({'request_package_approval': False} if github_static else {}),
+                                        **({'request_package_approval': False} if github_static or github_node else {}),
                                         **resource_kwargs)
         except HTTPException as error:
             if not external_fallback(error):
                 raise
             local_error = error
         info = preview_runner.launch_options(workspace)
-        if not info.get("build_static") or info["framework"] not in {"vite", "react"}:
+        if not github_node and (not info.get("build_static") or info["framework"] not in {"vite", "react"}):
             # Do not hide the dynamic project's actionable dependency approval
             # request or resource limit behind an unrelated static build error.
+            raise local_error
+        if github_node and resource and resource['ram_mb'] < 512:
             raise local_error
         if not external_approved:
             raise HTTPException(409, {"code": "external_preview_consent_required",
@@ -166,6 +171,14 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         job = {"request_id": request_id.hex, "created_at": time.time(),
                "source_directory": directory, "framework": info["framework"],
                "uploaded": project.source_type != "github", "frontend_digest": digest}
+        if github_node:
+            job['artifact_kind'] = 'node_postgres'
+            if not job['uploaded']:
+                sha = revision(workspace)
+                # The installed customer workflow only builds static frontends.
+                # Verify the linked repository and revision, then use the approved platform snapshot.
+                build.build_target(db, user, project, sha=sha, source_directory=directory, require_workflow=False)
+                job['uploaded'] = True
         if not job["uploaded"]:
             sha = revision(workspace)
             try:
@@ -183,6 +196,7 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             dispatch = lambda: build.dispatch_zip(
                 repository, token, request_id=request_id, snapshot_token=snapshot_token,
                 source_origin=settings.public_base_url,
+                **({'artifact_kind': 'node_postgres'} if github_node else {}),
             )
         else:
             dispatch = lambda: build.dispatch(connection, repository=project.repository,
@@ -241,15 +255,21 @@ def status(db, user, workspace):
             artifact = build.matching_artifact(connection, repository=repository,
                                                run_id=run["id"], request_id=request_id, token=token)
             snapshot = build.download_artifact(connection, repository=repository,
-                                               artifact_id=artifact["id"], token=token)
+                                               artifact_id=artifact["id"], token=token,
+                                               **({'artifact_kind': 'node_postgres'} if job.get('artifact_kind') == 'node_postgres' else {}))
             if sha and revision(workspace) != sha:
                 raise HTTPException(409, "Workspace changed during preview build")
             digest = job.get("frontend_digest")
-            if digest and hashlib.sha256(frontend_snapshot(workspace,job["source_directory"])).hexdigest()!=digest:
+            current_source = frontend_snapshot(workspace,job['source_directory']) if digest else None
+            if digest and hashlib.sha256(current_source).hexdigest()!=digest:
                 raise HTTPException(409,"Frontend changed during build; start preview again")
-            if digest: store_cache(path,digest,snapshot)
+            node_artifact = job.get('artifact_kind') == 'node_postgres'
+            if digest: store_cache(path,('node-' if node_artifact else '') + digest,snapshot)
             path.unlink(missing_ok=True)
-            result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest, **resource_kwargs)
+            if node_artifact:
+                result = preview_runner.start_external_node(workspace,current_source,snapshot, **resource_kwargs)
+            else:
+                result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest, **resource_kwargs)
         except HTTPException as error:
             if error.status_code < 500:
                 path.unlink(missing_ok=True)

@@ -319,6 +319,71 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
         raise HTTPException(503, str(error)) from error
 
 
+
+def start_external_node(workspace, source_snapshot, dependencies, *, fresh=False, resource_limits=None):
+    """Launch a ready Node/PostgreSQL artifact with no npm install on the worker."""
+    import base64, hashlib, io, tarfile
+    from .preview_worker_archive import validate_archive, UnsafePreviewArchive
+    from .preview_worker_client import PreviewWorkerUnavailable
+
+    info = launch_options(workspace)
+    if not info.get('node_postgres') or not info.get('node_offline'):
+        raise HTTPException(422, 'Unsupported prepared Node runtime')
+    if resource_limits and resource_limits['ram_mb'] < 512:
+        raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB RAM')
+    max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
+    if len(source_snapshot) + len(dependencies) > max_bytes:
+        raise HTTPException(413, 'Prepared Node runtime exceeds assigned archive limit')
+    combined = io.BytesIO()
+    try:
+        with tarfile.open(fileobj=combined, mode='w') as output:
+            for raw, dependency_archive in ((source_snapshot, False), (dependencies, True)):
+                with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as source:
+                    validate_archive(source, max_bytes=max_bytes, prebuilt_node=dependency_archive)
+                    for member in source.getmembers():
+                        if dependency_archive and not member.name.startswith('node_modules/'):
+                            raise UnsafePreviewArchive('Invalid prepared dependency path')
+                        with source.extractfile(member) as stream:
+                            output.addfile(member, stream)
+        if combined.tell() > max_bytes:
+            raise HTTPException(413, 'Prepared Node runtime exceeds assigned archive limit')
+        snapshot = combined.getvalue()
+        with tarfile.open(fileobj=io.BytesIO(snapshot), mode='r:') as archive:
+            validate_archive(archive, max_bytes=max_bytes, prebuilt_node=True)
+    except (UnsafePreviewArchive, tarfile.TarError, OSError) as error:
+        raise HTTPException(422, 'Invalid prepared Node runtime archive') from error
+    try:
+        client = _worker()
+        job = {'job_id': _job_id(workspace)}
+        digest = hashlib.sha256(snapshot).hexdigest()
+        try:
+            existing = client.request('status', {**job, 'user_activity': True})
+            if existing.get('state') == 'running' and existing.get('source_digest') == digest and existing.get('resource_limits') == resource_limits and not fresh:
+                return {**existing, 'reused': True, 'url': '/api/workspaces/' + job['job_id'] + '/preview/live/'}
+            if existing.get('state') in {'running','building','ready'}:
+                if client.request('stop', job).get('state') != 'stopped':
+                    raise HTTPException(503, 'Previous preview has not stopped')
+        except PreviewWorkerUnavailable as error:
+            if 'unregistered_job' not in str(error):
+                raise
+        prepared = client.request('prepare', {
+            **job, **({'resource_limits': resource_limits} if resource_limits else {}),
+            'framework': 'node', 'node_offline': True, 'node_postgres': True,
+            'prebuilt_node': True, 'packages': [], 'entrypoint': info['argv'][-1],
+            'archive': base64.b64encode(snapshot).decode('ascii'),
+        })
+        if prepared.get('prebuilt_node') is not True or prepared.get('node_postgres') is not True:
+            raise HTTPException(503, 'Update the Preview worker before starting prepared Node runtime')
+        if resource_limits and prepared.get('resource_limits') != resource_limits:
+            raise HTTPException(503, 'Preview worker has not applied assigned resources')
+        result = client.request('start', job)
+        if result.get('state') != 'running':
+            raise HTTPException(503, 'Prepared Node preview could not start')
+        return {**result, 'execution_enabled': True, 'url': '/api/workspaces/' + job['job_id'] + '/preview/live/'}
+    except PreviewWorkerUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+
+
 def stop(workspace):
     from .preview_worker_client import PreviewWorkerUnavailable
     try:

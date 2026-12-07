@@ -77,3 +77,92 @@ def test_existing_package_library_namespace_reuses_old_archive(tmp_path, monkeyp
     integrity="sha512-"+base64.b64encode(digest).decode()
     assert cache._read_cached_package(("unused",integrity),root,(old,))==(integrity,body)
     assert (root/key).read_bytes()==body
+
+
+def _node_zip(entries):
+    import io, zipfile
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as output:
+        for name, body in entries.items():
+            output.writestr(name, body)
+    return data.getvalue()
+
+
+def test_prepared_node_artifact_is_bounded_and_scoped(tmp_path):
+    import io, tarfile
+    from app.services.github_preview_build import node_dependency_snapshot
+    from app.services.preview_worker_archive import extract_into_sandbox, UnsafePreviewArchive
+    result = node_dependency_snapshot(_node_zip({
+        'node_modules/pg/package.json': '{"name":"pg"}',
+        'node_modules/pg/index.js': 'module.exports={};',
+    }))
+    with tarfile.open(fileobj=io.BytesIO(result), mode='r:') as archive:
+        with pytest.raises(UnsafePreviewArchive):
+            extract_into_sandbox(archive, tmp_path)
+    with tarfile.open(fileobj=io.BytesIO(result), mode='r:') as archive:
+        extract_into_sandbox(archive, tmp_path, prebuilt_node=True)
+    assert (tmp_path/'node_modules/pg/index.js').is_file()
+
+
+@pytest.mark.parametrize("bad_path", [
+    "../server.js", "server.js", "node_modules/pg/../../server.js",
+    "node_modules/pg/.env", "node_modules/pg/private.pem", "node_modules/pg/addon.node",
+])
+def test_prepared_node_artifact_rejects_unsafe_files(bad_path):
+    from fastapi import HTTPException
+    from app.services.github_preview_build import node_dependency_snapshot
+    with pytest.raises(HTTPException):
+        node_dependency_snapshot(_node_zip({'node_modules/pg/package.json': '{}', bad_path: 'bad'}))
+
+
+def test_prebuilt_postgres_driver_does_not_install_packages():
+    from app.services.preview_node_postgres import runtime_script
+    script = runtime_script({'start':'server.js','api':None,'migration':None}, prebuilt=True)
+    assert '/workspace' in script
+    assert 'npm' not in script
+    assert 'DATABASE_URL' in script
+    assert '127.0.0.1:5432' in script
+
+
+def test_node_github_fallback_requires_consent_and_checks_repository(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.services import github_preview_jobs as jobs, storage_policy
+    project = SimpleNamespace(source_type='github', repository='owner/project', remote_branch='main')
+    workspace = SimpleNamespace(id='fixture', project_id='project')
+    user = SimpleNamespace(id='owner')
+    path = tmp_path/'job.json'
+    calls = []
+    @contextmanager
+    def job_file(workspace):
+        yield path
+    def local(*args, **kwargs):
+        assert kwargs['request_package_approval'] is False
+        raise HTTPException(422, {'code':'preview_packages_not_cached'})
+    def verify(*args, **kwargs):
+        assert kwargs['require_workflow'] is False
+        calls.append('verify')
+    def dispatch(*args, **kwargs):
+        assert kwargs['artifact_kind'] == 'node_postgres'
+        calls.append('dispatch')
+    monkeypatch.setattr(jobs, 'enabled', lambda db: True)
+    monkeypatch.setattr(storage_policy, 'preview_resource_limits', lambda db,user: None)
+    monkeypatch.setattr(jobs.workspaces, 'owned', lambda *args: project)
+    monkeypatch.setattr(jobs, 'job_file', job_file)
+    monkeypatch.setattr(jobs, 'frontend_snapshot', lambda *args: b'fixture')
+    monkeypatch.setattr(jobs, 'read_cache', lambda *args: None)
+    monkeypatch.setattr(jobs, 'revision', lambda *args: 'a'*40)
+    monkeypatch.setattr(jobs.preview_runner, 'launch_options', lambda *args: {
+        'framework':'node','node_postgres':True,'node_offline':True,'source_subdir':None})
+    monkeypatch.setattr(jobs.preview_runner, 'start', local)
+    monkeypatch.setattr(jobs.build, 'build_target', verify)
+    monkeypatch.setattr(jobs.build, 'zip_runner_credentials', lambda *args, **kwargs: ('platform/build','fixture'))
+    monkeypatch.setattr(jobs.preview_snapshot_delivery, 'create', lambda *args: calls.append('snapshot') or 'fixture')
+    monkeypatch.setattr(jobs.build, 'dispatch_zip', dispatch)
+    with pytest.raises(HTTPException) as error:
+        jobs.start(None,user,workspace)
+    assert error.value.status_code == 409
+    assert not calls
+    assert jobs.start(None,user,workspace,external_approved=True)['state'] == 'building'
+    assert calls == ['verify','snapshot','dispatch']

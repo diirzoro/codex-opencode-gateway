@@ -16,7 +16,7 @@ class UnsafePreviewArchive(ValueError):
     pass
 
 
-def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES) -> tuple[int, int]:
+def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES, prebuilt_node=False) -> tuple[int, int]:
     """Reject traversal, links, duplicate paths, special files and over-quota input.
 
     Seekable trusted-size-bounded spool required; caller must also enforce the
@@ -36,11 +36,15 @@ def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES) 
             raise UnsafePreviewArchive("Unsafe archive member path")
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
             raise UnsafePreviewArchive("Archive path contains control characters")
-        if any(part.startswith(".env") or part in (".git", ".ssh", ".aws",
-                ".azure", ".config", "node_modules", ".venv", "venv",
+        if any(part.startswith(".env") or part.lower().endswith(('.pem', '.key', '.p12', '.pfx')) or part in (".git", ".ssh", ".aws",
+                ".azure", ".config", ".venv", "venv",
                 "__pycache__", ".next", "vendor", "opencode.json",
                 "opencode.jsonc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".netrc") for part in path.parts):
             raise UnsafePreviewArchive("Private or generated files cannot enter Preview")
+        if "node_modules" in path.parts and not (prebuilt_node is True and path.parts[0] == "node_modules" and len(path.parts) > 2 and not any(part.startswith(".") for part in path.parts[1:])):
+            raise UnsafePreviewArchive("Generated dependencies require a prebuilt Node artifact")
+        if prebuilt_node is True and path.parts[0] == "node_modules" and name.endswith(".node"):
+            raise UnsafePreviewArchive("Native Node addons require a matching runtime build profile")
         canonical = str(path)
         if canonical in seen:
             raise UnsafePreviewArchive("Duplicate archive member")
@@ -56,7 +60,7 @@ def validate_archive(archive: tarfile.TarFile, *, max_bytes=MAX_UNPACKED_BYTES) 
     return count, total
 
 
-def extract_into_sandbox(archive: tarfile.TarFile, destination: Path, *, max_bytes=MAX_UNPACKED_BYTES) -> tuple[int, int]:
+def extract_into_sandbox(archive: tarfile.TarFile, destination: Path, *, max_bytes=MAX_UNPACKED_BYTES, prebuilt_node=False) -> tuple[int, int]:
     """Extract only regular validated files into an empty, worker-owned directory.
 
     Only call inside an already isolated worker with an exclusively owned,
@@ -65,7 +69,7 @@ def extract_into_sandbox(archive: tarfile.TarFile, destination: Path, *, max_byt
     """
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
         raise UnsafePreviewArchive("Secure sandbox extraction requires POSIX")
-    count, total = validate_archive(archive, max_bytes=max_bytes)
+    count, total = validate_archive(archive, max_bytes=max_bytes, prebuilt_node=prebuilt_node)
     destination = Path(destination)
     root_fd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

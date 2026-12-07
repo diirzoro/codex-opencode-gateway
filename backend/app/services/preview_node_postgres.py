@@ -42,9 +42,10 @@ def from_source(root):
         return None
     return config
 
-def runtime_script(config):
+def runtime_script(config, *, prebuilt=False):
     from .preview_react_build import INSTALL_SCRIPT
-    return INSTALL_SCRIPT + "const previewConfig=" + json.dumps(config, separators=(",", ":")) + ";" + r'''
+    driver = "const cp=require('child_process');const root='/workspace';const env={PATH:process.env.PATH,HOME:'/tmp',TMPDIR:'/tmp',NODE_ENV:'production',NODE_OPTIONS:'--max-old-space-size=256'};" if prebuilt else INSTALL_SCRIPT
+    return driver + "const previewConfig=" + json.dumps(config, separators=(",", ":")) + ";" + r'''
 const runtimeEnv={...env,PORT:'8080',HOST:'0.0.0.0',PG_PORT:'4003',
  API_TARGET:'http://127.0.0.1:4003',PGHOST:'127.0.0.1',PGPORT:'5432',
  PGUSER:'preview',PGPASSWORD:'preview_only',PGDATABASE:'preview',
