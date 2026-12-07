@@ -290,6 +290,7 @@ def test_worker_uses_specific_budget_instead_of_worst_case(monkeypatch):
         attempted.append(True)
         raise PreviewProvisioningError('Controlled fixture')
     docker.launch_smoke=launch
+    monkeypatch.setattr(worker_module,'runtime_pool_mb',lambda:768)
     monkeypatch.setattr(worker_module,'read_host_telemetry',lambda **kwargs:HostTelemetry(3890,2000,79000,48000,0,True))
     server=WorkerServer(('127.0.0.1',0),'x'*32,docker,jobs=jobs)
     server.reconciled=True
@@ -301,5 +302,90 @@ def test_worker_uses_specific_budget_instead_of_worst_case(monkeypatch):
         except urllib.error.HTTPError as error:
             assert json.load(error)['error']!='preview_host_headroom_insufficient'
         assert attempted==[True]
+    finally:
+        server.shutdown();thread.join();server.server_close()
+
+
+def test_resource_pool_accepts_two_small_accounts_but_not_overbooking():
+    from app.services.preview_host_gate import HostTelemetry, permit_preview
+    host=HostTelemetry(3890,2400,79000,48000,1,True)
+    assert permit_preview(host,preview_ram_mb=384,reserved_ram_mb=384,pool_ram_mb=768)['admitted']
+    assert not permit_preview(host,preview_ram_mb=385,reserved_ram_mb=384,pool_ram_mb=768)['admitted']
+    assert not permit_preview(host,preview_ram_mb=384,reserved_ram_mb=0,pool_ram_mb=768)['admitted']
+    assert not permit_preview(HostTelemetry(3890,1800,79000,48000,1,True),
+                              preview_ram_mb=384,reserved_ram_mb=384,pool_ram_mb=768)['admitted']
+
+
+def test_idle_timeout_is_one_minute_for_all_dynamic_runtimes(monkeypatch):
+    for postgres in (False,True):
+        jobs={'first':dict(job(start=100,activity=100),node_postgres=postgres)}
+        server,docker=worker(jobs,now=159)
+        try:
+            monkeypatch.setattr(server,'cleanup_static_snapshot',lambda job_id:None)
+            server.reap_expired()
+            assert jobs['first']['state']=='running'
+            server.clock=lambda:160
+            server.reap_expired()
+            assert jobs['first']['state']=='stopped'
+            assert jobs['first']['stop_reason']=='idle_timeout'
+        finally:
+            server.server_close()
+
+
+def test_two_accounts_can_start_under_verified_pool_and_one_account_cannot_hoard(monkeypatch):
+    import json, urllib.request, urllib.error
+    from threading import Thread
+    from app.services.preview_container_spec import ContainerSpec
+    from app.services import preview_worker_server as worker_module
+    from app.services.preview_host_gate import HostTelemetry
+    spec=ContainerSpec('sha256:'+'a'*64,('node','server.js'),
+                       '/var/lib/preview-worker/jobs/example/src',memory_mb=384)
+    def ready(owner):
+        return {'state':'ready','container_id':None,'family':'node','spec':spec,'account_id':owner}
+    jobs={'first':ready('owner-a'),'second':ready('owner-b'),
+          'third':ready('owner-c'),'duplicate':ready('owner-a')}
+    docker=FakeDocker()
+    docker.launch_smoke=lambda name,spec: {'first':'a'*64,'second':'b'*64}[name]
+    docker.status=lambda cid,name:'running'
+    docker.fetch=lambda *args,**kwargs:{'status':200}
+    monkeypatch.setattr(worker_module,'runtime_pool_mb',lambda:768)
+    monkeypatch.setattr(worker_module,'read_host_telemetry',lambda **kw:HostTelemetry(3890,2600,79000,48000,kw['active_previews'],True))
+    server=WorkerServer(('127.0.0.1',0),'x'*32,docker,jobs=jobs,clock=lambda:100)
+    server.reconciled=True
+    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+    def start(name):
+        req=urllib.request.Request(f'http://127.0.0.1:{server.server_address[1]}/v1/start',
+             data=json.dumps({'job_id':name}).encode(),headers={'Authorization':'Bearer '+'x'*32})
+        try:
+            with urllib.request.urlopen(req) as response:return response.status,json.load(response)
+        except urllib.error.HTTPError as error:return error.code,json.load(error)
+    try:
+        assert start('first')[0]==200
+        assert start('duplicate')==(409,{'error':'preview_account_runtime_busy'})
+        assert start('second')[0]==200
+        assert start('third')==(409,{'error':'preview_capacity_reached'})
+        assert server._active_reservations()==(2,768)
+    finally:
+        server.shutdown();thread.join();server.server_close()
+
+
+def test_passive_requests_do_not_extend_idle_but_bound_activity_does():
+    import hashlib,json,urllib.request
+    from threading import Thread
+    jobs={'first':dict(job(start=100,activity=110),family='node',sandbox=True)}
+    server,docker=worker(jobs,now=120)
+    docker.fetch=lambda *args,**kwargs:{'status':200,'type':'text/plain','body':''}
+    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+    def fetch(path,method='GET'):
+        payload={'job_id':'first','path':path,'method':method,
+                 'browser_lease':hashlib.sha256(('a'*64).encode()).hexdigest()}
+        req=urllib.request.Request(f'http://127.0.0.1:{server.server_address[1]}/v1/fetch',
+             data=json.dumps(payload).encode(),headers={'Authorization':'Bearer '+'x'*32})
+        with urllib.request.urlopen(req) as response:return json.load(response)
+    try:
+        fetch('/index.html')
+        assert jobs['first']['activity_monotonic']==110
+        assert fetch('/api/__gateway_preview_activity__','POST')['status']==204
+        assert jobs['first']['activity_monotonic']==120
     finally:
         server.shutdown();thread.join();server.server_close()
