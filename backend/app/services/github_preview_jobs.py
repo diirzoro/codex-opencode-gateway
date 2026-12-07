@@ -153,7 +153,14 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                                         **({'request_package_approval': False} if github_static or github_node else {}),
                                         **resource_kwargs)
         except HTTPException as error:
-            if not external_fallback(error):
+            # Only frontend builds can move their CPU/RAM work off this VPS.
+            # Dynamic applications still require admission for their runtime.
+            offload_busy_build = github_static and error.status_code == 503 and (
+                error.detail in (
+                    'Preview worker start failed: preview_host_headroom_insufficient',
+                    'Preview worker start failed: preview_capacity_reached',
+                ))
+            if not external_fallback(error) and not offload_busy_build:
                 raise
             local_error = error
         info = preview_runner.launch_options(workspace)
