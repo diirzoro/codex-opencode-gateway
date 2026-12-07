@@ -219,6 +219,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                         'url':'/api/workspaces/'+_job_id(workspace)+'/preview/live/'}
             if client.request('stop',{'job_id':_job_id(workspace)}).get('state')!='stopped':
                 raise PreviewWorkerUnavailable('Preview shutdown was not confirmed')
+        original_snapshot = snapshot
         packages=[]
         shared_packages=False
         if info.get('build_static') or info.get('node_offline'):
@@ -231,9 +232,13 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None):
                 packages=prepare(snapshot, storage_mb=50, limits=limits, **({'references':True} if shared_packages else {}))
             except PlanDependencyLimit as exc:raise HTTPException(402,exc.detail) from exc
             except PreviewPackagesNotCached as exc:
+                from . import preview_package_approval
+                row = preview_package_approval.request(workspace, original_snapshot, info)
                 raise HTTPException(422, {
                     'code': 'preview_packages_not_cached',
                     'message': str(exc),
+                    'approval_pending': bool(row and row.get("state") == "pending"),
+                    'source_digest': row["source_digest"] if row else None,
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc
             if len(snapshot)+sum(item['size'] if shared_packages else len(item['body'])*3//4 for item in packages)>max_bytes:
