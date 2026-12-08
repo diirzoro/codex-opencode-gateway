@@ -2688,6 +2688,8 @@ _NOTIFICATION_ACTIONS = {
     "ai.connected_catalog.updated": ("providers", "Connected provider catalog updated", "تم تحديث نماذج مزود مرتبط بحسابك", True),
     "ai.external_catalog.saved": ("providers", "Model catalog saved", "تم حفظ تحديث كتالوج النماذج", False),
     "ai.external_catalog.discovered": ("providers", "Model catalog checked", "تم فحص كتالوج النماذج", False),
+    "github.repository_linked": ("github", "Repository reconnected", "تم إعادة ربط المستودع", True),
+    "github.repository_detached": ("github", "Repository disconnected", "تم فصل المستودع فقط", True),
     "github.disconnected": ("github", "GitHub disconnected", "تم فصل GitHub", True),
     "role.changed": ("account", "Account role changed", "تغير دور الحساب", True),
     "account.admin_suspended": ("account", "Account suspended", "تم إيقاف الحساب", True),

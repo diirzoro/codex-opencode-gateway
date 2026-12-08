@@ -18,7 +18,7 @@ from ..database import get_db
 from ..models import User, Project, Workspace, AccountAudit
 from ..services import github
 from ..services.entitlements import require_advanced
-from .dependencies import require_user
+from .dependencies import require_user, require_admin
 
 router = APIRouter(prefix="/api/github", tags=["github"])
 
@@ -334,3 +334,82 @@ async def webhook(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(422, "Invalid webhook payload")
     github.handle_webhook(db, request.headers.get("x-github-event", ""), payload)
     return {"received": True}
+
+
+def _linked_repository_rows(db, owner_id=None):
+    query = select(Project).where(Project.repository.is_not(None))
+    if owner_id is not None:
+        query = query.where(Project.user_id == owner_id)
+    return [{"project_id": str(row.id), "user_id": str(row.user_id),
+             "repository": row.repository, "name": row.name,
+             "branch": row.remote_branch, "detached": row.repository_detached_at is not None,
+             "archived": row.archived_at is not None}
+            for row in db.scalars(query.order_by(Project.created_at.desc()))]
+
+
+@router.get("/linked-repositories")
+def linked_repositories(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    return _linked_repository_rows(db, user.id)
+
+
+@router.get("/admin/linked-repositories")
+def admin_linked_repositories(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return _linked_repository_rows(db)
+
+
+class RepositoryLinkState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    linked: bool
+
+
+def _change_repository_link(db, actor, owner, project_id, linked):
+    from .management import _ai_pi_invalidate
+    from . import workspaces as git_routes
+    from ..services import platform_locks
+    github.lock_owner(db, owner)
+    project = db.scalar(select(Project).where(Project.id == project_id,
+                          Project.user_id == owner.id).with_for_update())
+    if project is None or not project.repository:
+        raise HTTPException(404, "Linked repository not found")
+    if linked:
+        connection = github.connection_for(db, owner)
+        repo = github.authorized_repository(connection, project.repository)
+        if (str(repo["id"]) != str(project.github_repository_id) or
+                connection.installation_id != project.github_installation_id):
+            raise HTTPException(409, "Original repository identity or installation differs")
+    rows = list(db.scalars(select(Workspace).where(Workspace.project_id == project.id,
+                                                    Workspace.user_id == owner.id)))
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for row in sorted(rows, key=lambda item: str(item.id)):
+            stack.enter_context(platform_locks.workspace_lock(row))
+            git_routes._require_git_idle(db, row)
+        if linked:
+            project.repository_detached_at = None
+        elif project.repository_detached_at is None:
+            project.repository_detached_at = datetime.now(timezone.utc)
+        db.add(AccountAudit(actor_id=actor.id, subject_id=owner.id,
+                            action="github.repository_linked" if linked else "github.repository_detached"))
+        db.commit()
+    _ai_pi_invalidate(owner.id)
+    return {"project_id": str(project_id), "linked": linked, "files_preserved": True}
+
+
+@router.put("/linked-repositories/{project_id}")
+def set_repository_link(project_id: uuid.UUID, data: RepositoryLinkState,
+                        user: User = Depends(require_user), db: Session = Depends(get_db)):
+    return _change_repository_link(db, user, user, project_id, data.linked)
+
+
+@router.put("/admin/linked-repositories/{project_id}")
+def admin_set_repository_link(project_id: uuid.UUID, data: RepositoryLinkState,
+                              user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if data.linked:
+        raise HTTPException(403, "Repository owner must reauthorize the repository")
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    owner = db.get(User, project.user_id)
+    if owner is None:
+        raise HTTPException(404, "Owner not found")
+    return _change_repository_link(db, user, owner, project_id, False)

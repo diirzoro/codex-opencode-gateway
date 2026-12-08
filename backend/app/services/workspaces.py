@@ -48,6 +48,8 @@ def github_project_attached(db, user_id, project):
     """
     # A local project stays local even when its owner has previously
     # published it to a GitHub remote; unlinking GitHub cannot lock it.
+    if getattr(project, "repository_detached_at", None) is not None:
+        return False
     if project.source_type != 'github':
         return True
     if project.github_installation_id is None:
@@ -63,8 +65,9 @@ def visible_project_predicate(user_id):
         GithubConnection.user_id == user_id,
         GithubConnection.installation_id == Project.github_installation_id,
         GithubConnection.suspended.is_(False)))
-    return or_(Project.source_type != 'github',
-               and_(Project.source_type == 'github',Project.github_installation_id.is_not(None),connected))
+    return and_(Project.repository_detached_at.is_(None),
+                or_(Project.source_type != 'github',
+                    and_(Project.source_type == 'github',Project.github_installation_id.is_not(None),connected)))
 
 
 def owned(db, model, identifier, user_id):
@@ -627,7 +630,7 @@ def create(db, user, name, source_type, template=None, repository=None, branch=N
     return project, workspace
 
 def project_payload(row):
-    return {"id":str(row.id),"name":row.name,"source_type":row.source_type,"repository":row.repository,"branch":row.default_branch,"template":row.template,"remote_url":row.remote_url,"remote_branch":row.remote_branch,"archived":row.archived_at is not None,"created_at":row.created_at}
+    return {"id":str(row.id),"name":row.name,"source_type":row.source_type,"repository":row.repository,"branch":row.default_branch,"template":row.template,"remote_url":row.remote_url,"remote_branch":row.remote_branch,"repository_detached":getattr(row,"repository_detached_at",None) is not None,"archived":row.archived_at is not None,"created_at":row.created_at}
 
 def workspace_payload(row):
     from .workspace_cache import cache_payload

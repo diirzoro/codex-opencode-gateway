@@ -1180,6 +1180,17 @@
         await loadConnectionsGithub();
       }));
       try{
+        const linked=await api('/api/github/linked-repositories');if(owner!==currentUser?.id||render!==githubConnectionRender)return;
+        const list=textElement('div','','manage-card');list.append(textElement('h3',tr('Linked repositories','المستودعات المرتبطة')));
+        for(const entry of linked){
+          const line=textElement('div','','manage-actions');line.append(textElement('span',entry.repository+' · '+(entry.detached?tr('Detached','مفصول'):tr('Linked','مربوط'))));
+          line.append(btn('repository-link-'+entry.project_id,entry.detached?'Reconnect repository':'Disconnect repository',entry.detached?'إعادة ربط المستودع':'فصل المستودع',async()=>{
+            if(!await window.confirmAction(tr('Change repository link only? Files and GitHub account are preserved.','تغيير ربط هذا المستودع فقط؟ تبقى الملفات وحساب GitHub محفوظين.')))return;
+            await api('/api/github/linked-repositories/'+entry.project_id,{method:'PUT',body:JSON.stringify({linked:entry.detached})});
+            if(activeProject?.id===entry.project_id&&!entry.detached){stopEvents();activeProject=activeWorkspace=activeSession=null;}
+            await loadConnectionsGithub();await loadHome();
+          }));list.append(line);
+        }github.append(list);
         const repos=await api('/api/github/repositories');if(owner!==currentUser?.id||render!==githubConnectionRender)return;
         github.append(textElement('p',repos.length
           ?tr('Authorized repositories: ','المستودعات المصرح بها: ')+repos.length+tr('. Choose one explicitly to open a working copy.','. اختر مستودعًا صراحةً لفتح نسخة عمل.')
