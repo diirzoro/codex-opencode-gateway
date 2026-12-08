@@ -1,0 +1,1 @@
+Static SVG brand assets from https://github.com/lobehub/lobe-icons/tree/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons . MIT license included. Trademarks belong to their respective owners. No package installation, external requests or runtime library. Monochrome marks are given a static color where needed for contrast.
