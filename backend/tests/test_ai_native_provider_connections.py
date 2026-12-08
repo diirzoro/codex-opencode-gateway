@@ -577,3 +577,21 @@ def test_connected_provider_scope_uses_verified_active_account_links():
         assert "active" in statement.compile().params.values()
         return ["fixture", "fixture", "customer-provider"]
     assert management._ai_connected_provider_ids(SimpleNamespace(scalars=scalars)) == {"fixture", "customer-provider"}
+
+
+def test_single_external_save_delegates_only_requested_provider(monkeypatch):
+    def save(db, actor, *, provider_id=None):
+        assert provider_id == "fixture"
+        return {"database_verified": True}
+    monkeypatch.setattr(management, "_ai_save_connected_external_models", save)
+    assert management.ai_admin_save_one_external_provider("fixture", actor=None, db=None) == {"database_verified": True}
+
+
+def test_single_external_save_rejects_unlinked_before_fetch(monkeypatch):
+    monkeypatch.setattr(management, "_ai_schema", lambda db: None)
+    monkeypatch.setattr(management, "_ai_connected_provider_ids", lambda db: {"other"})
+    monkeypatch.setattr(management, "_ai_fetch_external_model_catalog", lambda: pytest.fail("Unlinked provider must not fetch"))
+    db = SimpleNamespace(execute=lambda *a, **kw: SimpleNamespace(scalar_one=lambda: True), rollback=lambda: None)
+    with pytest.raises(HTTPException) as exc:
+        management._ai_save_connected_external_models(db, None, provider_id="fixture")
+    assert exc.value.status_code == 404

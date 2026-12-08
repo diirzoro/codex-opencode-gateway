@@ -1213,7 +1213,7 @@
           const refreshModels=button(tr('Refresh models','تحديث النماذج'),async()=>{
             if(details.dataset.modelsLoaded==='loading')return;
             refreshModels.disabled=true;
-            status.textContent=tr('Refreshing this provider from Pi…','جارٍ تحديث هذا المزوّد من Pi…');
+            status.textContent=tr('Refreshing this provider…','جارٍ تحديث هذا المزوّد…');
             const pendingPlatform=new Map([...models.querySelectorAll('[data-platform-model]')]
               .filter(check=>check.checked!==check.defaultChecked)
               .map(check=>[check.dataset.platformModel,check.checked]));
@@ -1223,10 +1223,12 @@
               invalidateOwnedWorkspaceProviders();
               if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
               if(!alive()||!models.isConnected)return;
+              p.model_count=result.count;
               await renderModelPanel(p,models,countLabel,'',pendingPlatform);
+              await appendExternalCatalog(p,models);
               if(!p.personal_connected)countLabel.textContent=result.count+' '+tr('catalog models','نموذج في الفهرس');
               details.dataset.modelsLoaded='yes';
-              status.textContent=tr('Pi catalog refreshed: ','تم تحديث فهرس Pi: ')+result.count;
+              status.textContent=tr('Saved catalog models: ','النماذج المحفوظة في الفهرس: ')+result.count;
             }catch(error){
               status.textContent=tr('Could not refresh models. ','تعذّر تحديث النماذج. ')+(error.message||String(error));
             }finally{refreshModels.disabled=false;}
@@ -1241,7 +1243,7 @@
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
         else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
         const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>openModels(more);quick.append(more);
-        if(p.personal_connected){const refresh=button('',async()=>{refresh.classList.add('provider-refreshing');try{const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});if(!alive())return;window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});const updated=await accountCatalogRows();if(!alive())return;const fresh=updated.find(item=>item.id===p.id);if(fresh){Object.assign(p,fresh);countLabel.textContent=p.model_count+' '+tr('catalog models','نموذج محفوظ');breakdown.textContent='Pi: '+p.pi_model_count+' · '+tr('External: ','خارج Pi: ')+p.external_model_count;availableLabel.textContent=p.models.length+' '+tr('available to account','متاح للحساب');}connectedBox.onProviderVisibilityChanged?.();refresh.title=tr('Models refreshed: ','تم تحديث النماذج: ')+result.count;}finally{refresh.classList.remove('provider-refreshing');}});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
+        if(p.personal_connected||(platform&&admin()&&p.platform)){const refresh=button('',async()=>{refresh.classList.add('provider-refreshing');try{const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});if(platform&&admin()&&result.database_verified!==true)throw Error(tr('Database save not confirmed','لم يتأكد الحفظ في قاعدة البيانات'));if(platform&&admin()&&result.providers?.[0]?.status==='no_data')toast(tr('No external catalog for this provider; saved models retained','لا يوجد فهرس خارجي مطابق لهذا المزود؛ بقيت النماذج المحفوظة'));if(refreshInventoryCounts)await refreshInventoryCounts();if(!alive())return;window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});const updated=await accountCatalogRows();if(!alive())return;const fresh=updated.find(item=>item.id===p.id);if(fresh){Object.assign(p,fresh);countLabel.textContent=p.model_count+' '+tr('catalog models','نموذج محفوظ');breakdown.textContent='Pi: '+p.pi_model_count+' · '+tr('External: ','خارج Pi: ')+p.external_model_count;availableLabel.textContent=p.models.length+' '+tr('available to account','متاح للحساب');}connectedBox.onProviderVisibilityChanged?.();refresh.title=tr('Models refreshed: ','تم تحديث النماذج: ')+result.count;}finally{refresh.classList.remove('provider-refreshing');}});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
         details.append(summary);card.append(details,quick);grid.append(card);cards.push({p,card,visible});
         async function openModels(trigger){
           if(providerDrawer?.open&&providerDrawer.contains(content))return;
@@ -1279,7 +1281,19 @@
             const hint=button(tr('Manage models','إدارة النماذج'),()=>openCustomer());hint.classList.add('provider-manage-models');
             const arrow=node('span','⌄','provider-expand-chevron');
             arrow.setAttribute('aria-hidden','true');
-            label.append(count,hint);header.append(providerBrand({id:entry.provider_id,name:entry.provider_id}),info,label);
+            label.append(count,hint);
+            if(entry.enabled){
+              const refreshOne=button('⟳',async()=>{
+                const receipt=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(entry.provider_id)+'/external-save',{method:'POST'});
+                if(receipt.database_verified!==true)throw Error(tr('Database save not confirmed','لم يتأكد الحفظ في قاعدة البيانات'));
+                if(receipt.providers?.[0]?.status==='no_data')toast(tr('No matching external catalog','لا يوجد فهرس خارجي مطابق'));
+                if(refreshInventoryCounts)await refreshInventoryCounts();
+                await reload();
+              });
+              refreshOne.title=tr('Refresh this provider only','تحديث هذا المزود فقط');refreshOne.setAttribute('aria-label',refreshOne.title);
+              label.append(refreshOne);
+            }
+            header.append(providerBrand({id:entry.provider_id,name:entry.provider_id}),info,label);
             const content=node('div','','provider-connected-content');
             const actions=node('div','','manage-actions');
             const toggle=button(entry.enabled?

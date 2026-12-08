@@ -1700,6 +1700,10 @@ def ai_refresh_connection_models(provider_id: str, user: User = Depends(require_
         user.role in {"admin", "owner"} and provider_id in _ai_active_platform_defaults(db)
     ):
         raise HTTPException(404, "Verified connection not found")
+    if user.role in {"admin", "owner"}:
+        receipt = _ai_save_connected_external_models(db, user, provider_id=provider_id)
+        return {"provider_id": provider_id, "count": receipt["active_saved_count"],
+                **receipt}
     count = _ai_refresh_selected_provider(db, provider_id, online=True)
     return {"provider_id": provider_id, "count": count}
 
@@ -2094,9 +2098,18 @@ def _ai_connected_provider_ids(db):
 @router.post("/admin/ai-catalog/external-save")
 def ai_admin_save_external_models(actor: User = Depends(require_admin),
                                   db: Session = Depends(get_db)):
-    """Persist public models only for verified linked providers across accounts.
-    Existing unrelated catalog rows are retained, not refreshed or deleted.
-    """
+    return _ai_save_connected_external_models(db, actor)
+
+
+@router.post("/admin/ai-catalog/providers/{provider_id}/external-save")
+def ai_admin_save_one_external_provider(provider_id: str, actor: User = Depends(require_admin),
+                                        db: Session = Depends(get_db)):
+    return _ai_save_connected_external_models(db, actor, provider_id=provider_id)
+
+
+def _ai_save_connected_external_models(db, actor, *, provider_id=None):
+    """Persist public models for verified linked providers, optionally one only."""
+
     _ai_schema(db)
     for lock_id in (732062612, 732062611):
         if not db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
@@ -2104,6 +2117,11 @@ def ai_admin_save_external_models(actor: User = Depends(require_admin),
             db.rollback()
             raise HTTPException(409, "Catalog maintenance is already running")
     linked_ids = _ai_connected_provider_ids(db)
+    if provider_id is not None:
+        if provider_id not in linked_ids:
+            db.rollback()
+            raise HTTPException(404, "Provider has no active verified connection")
+        linked_ids = {provider_id}
     providers = {row.id: row for row in db.scalars(
         select(AiProviderCatalog).where(AiProviderCatalog.id.in_(linked_ids)))}
     if len(providers) > 2000:
