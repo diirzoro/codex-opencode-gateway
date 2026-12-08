@@ -455,8 +455,9 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             if relay_prefix and relay_prefix.startswith('/preview/'):
                 from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
                 bootstrap = sandbox_compatibility_bootstrap(dynamic=result.get('dynamic_runtime') is True)
-                if result.get('sandbox') is True:
-                    bootstrap += sandbox_browser_bootstrap(simulate_external=not result.get('local_api_only', False))
+                # Ticket-owned pages share the same local fetch routing and
+                # bounded browser-only mock contract, independent of framework.
+                bootstrap += sandbox_browser_bootstrap(simulate_external=True)
             page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')
