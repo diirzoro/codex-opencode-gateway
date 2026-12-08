@@ -192,6 +192,13 @@ def connection_status(db, user, auth_session_id=None) -> dict:
                 'reason':'GitHub App integration is not configured'}
     row = db.scalar(select(GithubConnection).where(GithubConnection.user_id == user.id))
     result = {'connected':False, 'available':True, 'configured':True}
+    if row and not row.suspended:
+        result.update(linked=True,github_login=row.github_user_login,account_login=row.account_login)
+        try:
+            installation_token(row)
+            result['renewal_available']=bool(row.refresh_token)
+        except HTTPException:
+            result['reauthorization_required']=True
     if row and not row.suspended and row.user_token and (not row.token_expires_at or _aware(row.token_expires_at)>datetime.now(timezone.utc)):
         result.update(connected=True, connection_id=str(row.id), account_login=row.account_login,
                       github_login=row.github_user_login, github_user_id=row.github_user_id,
@@ -203,9 +210,59 @@ def connection_status(db, user, auth_session_id=None) -> dict:
 def installation_token(connection: GithubConnection) -> str:
     # Every customer operation uses the customer's authorization, never the App's
     # broader installation token. Membership removal therefore takes effect at GitHub.
-    if not connection.user_token or (connection.token_expires_at and _aware(connection.token_expires_at)<=datetime.now(timezone.utc)):
-        raise HTTPException(403,'Reconnect GitHub: user authorization expired')
-    return credentials.decrypt(connection.user_token)
+    now=datetime.now(timezone.utc)
+    if connection.suspended:
+        raise HTTPException(403,'GitHub authorization suspended')
+    if connection.user_token and (not connection.token_expires_at or _aware(connection.token_expires_at)>now+timedelta(minutes=2)):
+        return credentials.decrypt(connection.user_token)
+    if connection.refresh_token:
+        return _renew_user_token(connection)
+    if connection.user_token and connection.token_expires_at and _aware(connection.token_expires_at)>now:
+        return credentials.decrypt(connection.user_token)
+    raise HTTPException(403,'Reconnect GitHub: user authorization expired')
+
+
+def _renew_user_token(connection):
+    # Serialize rotating refresh tokens across workers using the existing row.
+    # A separate short transaction never commits the caller's business changes.
+    from ..database import SessionLocal
+    with SessionLocal() as db:
+        row=db.scalar(select(GithubConnection).where(GithubConnection.id==connection.id,
+            GithubConnection.user_id==connection.user_id).with_for_update())
+        now=datetime.now(timezone.utc)
+        if row is None or row.suspended:
+            raise HTTPException(403,'Reconnect GitHub: user authorization expired')
+        if row.user_token and (not row.token_expires_at or _aware(row.token_expires_at)>now+timedelta(minutes=2)):
+            return credentials.decrypt(row.user_token)
+        if not row.refresh_token or (row.refresh_token_expires_at and _aware(row.refresh_token_expires_at)<=now):
+            raise HTTPException(403,'Reconnect GitHub: user authorization expired')
+        cfg=github_app_config.effective(settings,db)
+        require_configured(cfg)
+        try:
+            with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
+                response=client.post(cfg.github_web_base.rstrip('/')+'/login/oauth/access_token',
+                    headers={'Accept':'application/json'},data={'client_id':cfg.github_client_id,
+                    'client_secret':cfg.github_client_secret,'grant_type':'refresh_token',
+                    'refresh_token':credentials.decrypt(row.refresh_token)})
+                data=response.json()
+        except (httpx.HTTPError,ValueError):
+            raise HTTPException(502,'GitHub authorization renewal unavailable') from None
+        if response.status_code>=500:
+            raise HTTPException(502,'GitHub authorization renewal unavailable')
+        if response.status_code!=200 or not isinstance(data,dict) or not data.get('access_token') or not data.get('refresh_token'):
+            raise HTTPException(403,'Reconnect GitHub: user authorization expired')
+        try:
+            expiry=now+timedelta(seconds=int(data['expires_in']))
+            refresh_expiry=now+timedelta(seconds=int(data['refresh_token_expires_in']))
+            if expiry<=now or refresh_expiry<=now:raise ValueError()
+        except (KeyError,TypeError,ValueError,OverflowError):
+            raise HTTPException(502,'GitHub authorization renewal unavailable') from None
+        row.user_token=credentials.encrypt(data['access_token'])
+        row.refresh_token=credentials.encrypt(data['refresh_token'])
+        row.token_expires_at=expiry
+        row.refresh_token_expires_at=refresh_expiry
+        db.commit()
+        return data['access_token']
 
 def _aware(value): return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
@@ -283,6 +340,8 @@ def handle_callback(db, state, installation_id, setup_action, code=None, *, user
         # until a same-origin authenticated POST confirms this exact identity.
         payload={'identity':{'id':identity['id'],'login':identity['login']},
                  'installations':eligible,'token':token['access_token'],
+                 'refresh_token':token.get('refresh_token'),
+                 'refresh_expires_at':(datetime.now(timezone.utc)+timedelta(seconds=int(token['refresh_token_expires_in']))).isoformat() if token.get('refresh_token_expires_in') is not None else None,
                  'expires_at':(datetime.now(timezone.utc)+timedelta(seconds=int(token['expires_in']))).isoformat() if token.get('expires_in') is not None else None}
         record.pending_payload=credentials.encrypt(json.dumps(payload))
         db.commit()
@@ -541,7 +600,9 @@ def confirm_connection(db,user,auth_session_id,connection_id,github_user_id,inst
         account_login=(info.get('account') or {}).get('login') or payload['identity']['login'],
         account_type=(info.get('account') or {}).get('type') or 'User',target_type=info.get('target_type') or 'User',
         app_id=cfg.github_app_id,suspended=False,user_token=credentials.encrypt(payload['token']),
-        token_expires_at=datetime.fromisoformat(payload['expires_at']) if payload['expires_at'] else None)
+        token_expires_at=datetime.fromisoformat(payload['expires_at']) if payload['expires_at'] else None,
+        refresh_token=credentials.encrypt(payload['refresh_token']) if payload.get('refresh_token') else None,
+        refresh_token_expires_at=datetime.fromisoformat(payload['refresh_expires_at']) if payload.get('refresh_expires_at') else None)
     try:
         # Existing registry rows serialize reconnect/email updates. On a first
         # claim the PK plus the active-connection unique constraint reject races.
