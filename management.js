@@ -1032,7 +1032,38 @@
             const section=node('details','','provider-extra-controls');
             const status=item.status==='compared'?item.saved_count+' → '+item.external_count+' · +'+item.new_count:tr('No comparable external data','لا توجد بيانات خارجية قابلة للمقارنة');
             section.append(node('summary',item.provider_id+' · '+status));
-            for(const model of item.new_models||[])section.append(node('p',model.name+' · '+model.id));
+            const candidates=node('div');
+            const candidateRows=new Map();
+            for(const model of item.new_models||[]){
+              const line=node('p',model.name+' · '+model.id);
+              const state=node('small','','provider-model-tag');
+              line.append(state);candidates.append(line);candidateRows.set(model.id,state);
+            }
+            section.append(candidates);
+            if(candidateRows.size){
+              const reviewStatus=node('p','','provider-picker-help');
+              reviewStatus.setAttribute('role','status');
+              const review=button(tr('Check saved Pi compatibility','فحص التوافق مع فهرس Pi المحفوظ'),async()=>{
+                reviewStatus.textContent=tr('Checking saved catalog…','جارٍ فحص الفهرس المحفوظ…');
+                try{
+                  const data=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(item.provider_id)+'/models');
+                  if(!alive()||!dialog.open)return;
+                  const known=new Map((data.models||[]).map(model=>[model.id,model]));
+                  let matched=0;
+                  for(const [id,state] of candidateRows){
+                    const model=known.get(id);
+                    if(model)matched++;
+                    state.textContent=model
+                      ? ' · '+(model.selected?tr('In Pi catalog; allowed by selection','موجود في فهرس Pi؛ مسموح حسب التحديد'):tr('In Pi catalog; not selected','موجود في فهرس Pi؛ غير محدد'))
+                      : ' · '+tr('Not in saved Pi catalog','غير موجود في فهرس Pi المحفوظ');
+                  }
+                  reviewStatus.textContent=matched+' / '+candidateRows.size+' · '+tr('Metadata match only; no runtime or account verification. Use existing administrator model policy to curate compatible models.','مطابقة بيانات فقط، دون تحقق التشغيل أو الحساب. استخدم سياسة النماذج الحالية للإدارة لاعتماد المتوافق.');
+                }catch(error){
+                  if(alive()&&dialog.open)reviewStatus.textContent=tr('Compatibility check unavailable: ','تعذّر فحص التوافق: ')+(error.message||String(error));
+                }
+              });
+              section.append(review,reviewStatus);
+            }
             if(item.truncated)section.append(node('small',tr('First 100 candidates shown','عرض أول 100 نموذج مرشح')));
             if(item.status==='compared'){
               if(item.returning_count>0){
