@@ -20,9 +20,6 @@ jobs:
   billing-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      DATABASE_URL: postgresql+psycopg://billing:billing@127.0.0.1:5432/billing_validation
-      OPENCODE_RUNTIME_MODE: disabled
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
