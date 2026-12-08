@@ -78,6 +78,8 @@ class GithubConnection(Base):
     github_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True, unique=True)
     github_user_login: Mapped[str | None] = mapped_column(String(120), nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
