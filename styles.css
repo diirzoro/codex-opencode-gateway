@@ -2207,3 +2207,23 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-grid-card.expanded .provider-connected-summary{grid-template-columns:38px minmax(0,1fr) auto;}
 .provider-grid-card.expanded .provider-summary-action{grid-column:auto;}
 @media(max-width:600px){#connectionsPage .connections-tabs{gap:7px;margin:12px 0 16px;}#connectionsPage .connections-tabs button{padding:11px;}#connectionsPage .connections-tabs strong{font-size:13px;}#connectionsPage .connections-tabs small{font-size:11px;}#connectionsGithub.connections-github-card{padding:14px;}.provider-connected-grid,.provider-admin-customer-grid{grid-template-columns:1fr;}.provider-grid-card.expanded .provider-connected-summary{grid-template-columns:38px minmax(0,1fr);}.provider-grid-card.expanded .provider-summary-action{grid-column:1/-1;}}
+
+/* Compact density: keep controls readable and model lists independently scrollable. */
+.provider-connected-grid,.provider-admin-customer-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px;}
+.provider-grid-card>.provider-connected-detail>.provider-connected-summary{padding:10px;gap:8px;grid-template-columns:34px minmax(0,1fr);}
+.provider-brand-mark{width:34px;height:34px;border-radius:8px;}
+.provider-brand-mark img{width:26px;height:26px;}
+.provider-grid-card .provider-summary-info strong{font-size:14px;}
+.provider-grid-card .provider-summary-action{gap:5px;}
+.provider-grid-card .provider-expand-chevron{width:25px;height:25px;min-width:25px;}
+.provider-card-actions{padding:6px 8px;gap:4px;flex-wrap:wrap;}
+.provider-card-actions .button{width:32px;min-width:32px;height:32px;min-height:32px;padding:4px;}
+.provider-grid-card .provider-connected-content{padding:10px;}
+.provider-grid-card .provider-connected-models .provider-model-choice-list{max-height:min(48vh,440px);overflow:auto;overscroll-behavior:contain;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:7px;}
+.provider-grid-card .provider-model-toolbar{padding:8px;gap:6px;flex-wrap:wrap;}
+.provider-grid-card .provider-model-toolbar .button,.provider-grid-card .manage-actions .button:not(.provider-eye-action){font-size:12px;min-height:34px;}
+.provider-grid-card .provider-model-choice{min-height:64px;padding:8px;gap:6px;}
+.provider-grid-card .provider-model-choice .provider-eye-action{justify-self:end;}
+.provider-grid-card.expanded>.provider-connected-detail>.provider-connected-summary{grid-template-columns:34px minmax(0,1fr) auto;}
+.provider-grid-card.expanded .provider-summary-action{grid-column:auto;}
+@media(max-width:600px){.provider-connected-grid,.provider-admin-customer-grid{grid-template-columns:1fr;gap:8px;}.provider-grid-card.expanded>.provider-connected-detail>.provider-connected-summary{grid-template-columns:34px minmax(0,1fr);}.provider-grid-card.expanded .provider-summary-action{grid-column:1/-1;}.provider-card-actions .button{min-width:40px;min-height:40px;}.provider-grid-card .provider-connected-models .provider-model-choice-list{grid-template-columns:1fr;max-height:45vh;}.provider-grid-card .provider-model-search{font-size:16px;}}
