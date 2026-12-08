@@ -3452,7 +3452,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   window.refreshWorkspaceChoices=async(preferredProvider='',force=true)=>{if(activeWorkspace&&force)window.workspaceRuntime.invalidate(activeWorkspace.id);return refreshChoices(preferredProvider,force);};
   window.addEventListener('account-provider-changed',event=>{if(currentUser?.id===event.detail.owner&&activeWorkspace&&!sending&&!pendingSubmission)window.refreshWorkspaceChoices(chosenProvider,false).catch(()=>{});});
-  let providerCheckPending=false,lastNativePolicyCheck=0;
+  let providerCheckPending=false,lastNativePolicyCheck=0,lastNativeCatalogSignature=null;
   setInterval(async()=>{
     if(providerCheckPending||document.hidden||!currentUser||!activeWorkspace||sending||pendingSubmission||!q('workspacePage').classList.contains('active'))return;
     const id=activeWorkspace.id,owner=currentUser.id,previous=window.workspaceRuntime.peek(id);
@@ -3461,8 +3461,12 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(window.nativeSession?.active()){
         if(Date.now()-lastNativePolicyCheck<30000)return;
         lastNativePolicyCheck=Date.now();
-        const state=await api('/api/opencode/catalog/providers?connected_only=true');
-        if(currentUser?.id===owner&&activeWorkspace?.id===id)showBudgetModes(state.budget_modes);
+        const state=await api('/api/opencode/catalog/providers?connected_only=true&include_connected_models=true');
+        if(currentUser?.id===owner&&activeWorkspace?.id===id){
+          showBudgetModes(state.budget_modes);
+          const signature=JSON.stringify([owner,id,(state.all||[]).map(p=>[p.id,Object.keys(p.models||{}).sort(),p.platform_models])]);
+          if(signature!==lastNativeCatalogSignature){lastNativeCatalogSignature=signature;await window.refreshWorkspaceChoices(chosenProvider,true);}
+        }
         return;
       }
       if(!previous){await window.refreshWorkspaceChoices(chosenProvider,true);return;}

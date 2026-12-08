@@ -1081,6 +1081,9 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
                 "allowed": allowed,
                 "platform_locked": bool(shared),
                 "platform_models": sorted(shared["models"]) if shared else [],
+                "platform_model_names": {mid: value.get("name") or mid
+                    for mid, value in models_by_provider.get(provider.id, {}).items()
+                    if shared and mid in shared["models"]},
                 "credential_stored": False,
                 "credential_source": "platform" if shared and not record else "gateway" if record else "none",
                 "connection_fields": _ai_connection_fields(provider.id),
@@ -2263,10 +2266,43 @@ def _ai_save_connected_external_models(db, actor, *, provider_id=None):
     for pid, row in providers.items():
         row.model_count = sum(1 for (provider_id, _), model in existing.items()
                               if provider_id == pid and model.active)
-    # Existing shared publication is explicit: never silently publish paid or
-    # unpriced models against an administrator's key. Notify connected users
-    # that catalog updates are available, and retain all current permissions.
+    # Synchronize free additions on an existing published provider, never
+    # override explicit exclusions or publish unpriced/paid models implicitly.
     changed_providers = {r["provider_id"] for r in results if r["saved_external"] > 0}
+    db.flush()
+    from ..models import PlatformPolicy
+    _ai_get_policy(db)
+    policy_row = db.scalar(select(PlatformPolicy).where(PlatformPolicy.id == 1)
+                           .with_for_update().execution_options(populate_existing=True))
+    raw = json.loads(policy_row.allowed_providers or "[]")
+    published = raw.get("platform_defaults", {}) if isinstance(raw, dict) else {}
+    rules = _ai_policy(db)
+    synced = 0
+    for pid, config in published.items():
+        if pid not in providers or not isinstance(config, dict) or config.get("owner_id") != str(actor.id):
+            continue
+        selected = set(config.get("models", []))
+        if not selected:
+            continue
+        # Only official plan entries: administrator's existing shared plan
+        # explicitly covers these model IDs, irrespective of missing unit rates.
+        # Ordinary metered providers remain explicit-selection only.
+        if pid not in _AI_PLAN_CATALOG_DOCS:
+            continue
+        incoming = payload.get(pid, {}).get("models", {})
+        additions = {mid for mid, info in incoming.items()
+                     if isinstance(info, dict) and info.get("official_plan") is True
+                     and (pid, mid) in existing and existing[(pid, mid)].active
+                     and _ai_allowed(db, pid, mid, rules=rules)}
+        excluded = set(config.get("excluded_models", []))
+        additions -= selected | excluded
+        if additions:
+            config["models"] = sorted(selected | additions)
+            synced += len(additions)
+            changed_providers.add(pid)
+    if synced:
+        policy_row.allowed_providers = json.dumps(raw, separators=(",", ":"))
+        audit(db, actor, "ai.platform_models.published")
     if changed_providers:
         recipients = set(db.scalars(select(AiUserConnection.user_id).where(
             AiUserConnection.provider_id.in_(changed_providers),
@@ -2294,6 +2330,7 @@ def _ai_save_connected_external_models(db, actor, *, provider_id=None):
     _ai_pi_invalidate()
     return {"source": "models.dev", "saved_external": sum(r["saved_external"] for r in results),
             "providers": results, "runtime_verified": False,
+            "platform_models_synced": synced,
             "database_verified": verified, "active_saved_count": sum(map(len, saved.values())),
             "discovery": discovery}
 
@@ -2454,7 +2491,14 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
     if not isinstance(platform, dict):
         platform = {}
     if ids:
-        platform[provider_id] = {"owner_id": str(user.id), "models": sorted(ids)}
+        previous = platform.get(provider_id) or {}
+        # Persist manual exclusions, including previously published models
+        # turned off, so future official-plan refreshes cannot re-enable them.
+        all_ids = set(db.scalars(select(AiProviderModel.model_id).where(
+            AiProviderModel.provider_id == provider_id, AiProviderModel.active.is_(True))))
+        excluded = (set(previous.get("excluded_models", [])) | (all_ids - ids)) - ids
+        platform[provider_id] = {"owner_id": str(user.id), "models": sorted(ids),
+                                 "excluded_models": sorted(excluded)}
     else:
         platform.pop(provider_id, None)
     raw["platform_defaults"] = platform

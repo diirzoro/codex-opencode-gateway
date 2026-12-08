@@ -802,11 +802,17 @@
       const platformManager=platform&&admin()&&!isCustomerAdmin;
       if(!p.personal_connected&&!isCustomerAdmin){
         models.replaceChildren();
+        const fresh=await api('/api/opencode/catalog/providers?provider_id='+encodeURIComponent(p.id)+'&include_connected_models=true');
+        if(!alive()||!models.isConnected)return;
+        const updated=fresh.all?.find(item=>item.id===p.id);
+        if(updated)Object.assign(p,updated);
         const shared=p.platform_models||[];
-        if(!platform)countLabel.textContent=(p.model_count??shared.length)+' '+tr('catalog models','نموذج محفوظ');
+        if(!platform)countLabel.textContent=shared.length+' '+tr('available platform models','نموذج متاح من المنصة');
         for(const id of shared){
           const row=node('div','','provider-model-choice provider-locked-model');
-          row.append(node('span',id),node('span',tr('Platform default · locked','منصة · ثابت'),'provider-model-tag locked'),eyeButton(p.id,id));
+          const name=p.platform_model_names?.[id]||p.models?.[id]?.name||id;
+          const label=node('span',name);label.title=id;
+          row.append(label,node('span',tr('Platform default · locked','منصة · ثابت'),'provider-model-tag locked'),eyeButton(p.id,id));
           models.append(row);
         }
         if(shared.length){const controls=node('div','','manage-actions');controls.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>{setChatVisible(p.id,[undefined,...shared],true);return renderModelPanel(p,models,countLabel);}),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>{setChatVisible(p.id,shared,false);return renderModelPanel(p,models,countLabel);}));models.prepend(controls);}
