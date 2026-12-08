@@ -2263,6 +2263,16 @@ def _ai_save_connected_external_models(db, actor, *, provider_id=None):
     for pid, row in providers.items():
         row.model_count = sum(1 for (provider_id, _), model in existing.items()
                               if provider_id == pid and model.active)
+    # Existing shared publication is explicit: never silently publish paid or
+    # unpriced models against an administrator's key. Notify connected users
+    # that catalog updates are available, and retain all current permissions.
+    changed_providers = {r["provider_id"] for r in results if r["saved_external"] > 0}
+    if changed_providers:
+        recipients = set(db.scalars(select(AiUserConnection.user_id).where(
+            AiUserConnection.provider_id.in_(changed_providers),
+            AiUserConnection.auth_status == "verified").distinct()))
+        for recipient in recipients - {actor.id}:
+            audit(db, actor, "ai.connected_catalog.updated", subject=recipient)
     audit(db, actor, "ai.external_catalog.saved")
     db.commit()
     # Verify committed rows, not the in-memory insert list, against the exact
@@ -2449,6 +2459,7 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
         platform.pop(provider_id, None)
     raw["platform_defaults"] = platform
     policy.allowed_providers = json.dumps(raw, separators=(",", ":"))
+    audit(db, user, "ai.platform_models.published")
     db.commit()
     _ai_pi_invalidate()
     return {"provider_id": provider_id, "models": sorted(ids), "active": bool(ids)}
@@ -2673,6 +2684,8 @@ _NOTIFICATION_ACTIONS = {
     "ai.connection.disabled": ("providers", "Provider suspended", "تم إيقاف المزود", True),
     "ai.customer_models.updated": ("providers", "Model access updated", "تم تحديث صلاحيات النماذج", True),
     "ai.provider_models.curated": ("providers", "Provider model configuration updated", "تم تحديث إعدادات نماذج المزود", True),
+    "ai.platform_models.published": ("providers", "Platform model selection updated", "تم تحديث نماذج المنصة المتاحة", False),
+    "ai.connected_catalog.updated": ("providers", "Connected provider catalog updated", "تم تحديث نماذج مزود مرتبط بحسابك", True),
     "ai.external_catalog.saved": ("providers", "Model catalog saved", "تم حفظ تحديث كتالوج النماذج", False),
     "ai.external_catalog.discovered": ("providers", "Model catalog checked", "تم فحص كتالوج النماذج", False),
     "github.disconnected": ("github", "GitHub disconnected", "تم فصل GitHub", True),

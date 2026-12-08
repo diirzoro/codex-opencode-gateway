@@ -82,12 +82,26 @@ def _github_source(db,user,data):
     repo=github.authorized_repository(connection,data.repository)
     return {"clone_url":repo["clone_url"],"branch":data.branch,"token":github.installation_token(connection),"repository_id":repo["id"],"installation_id":connection.installation_id,"working_paths":paths}
 
+def _reject_duplicate_repository(db, user_id, repository_id, repository, *, exclude=None):
+    from sqlalchemy import or_, func
+    query = select(Project.id).where(
+        Project.user_id == user_id,
+        or_(Project.github_repository_id == repository_id,
+            func.lower(Project.repository) == repository.lower()))
+    if exclude is not None:
+        query = query.where(Project.id != exclude)
+    if db.scalar(query.limit(1)) is not None:
+        raise HTTPException(409, "Repository already linked to a project; open or restore the existing project")
+
+
 @router.post("/projects",status_code=201)
 def create_project(data: CreateProject,user: User=Depends(require_user),db: Session=Depends(get_db)):
     if data.working_paths and data.source_type!="github": raise HTTPException(422,"Selective working directories apply only to GitHub projects")
     github_source=_github_source(db,user,data) if data.source_type=="github" else None
     # Serialize this owner's simultaneous imports against the unified quota.
     db.scalar(select(User).where(User.id==user.id).with_for_update())
+    if github_source:
+        _reject_duplicate_repository(db, user.id, github_source["repository_id"], data.repository)
     manager.require_account_local_headroom(db,user.id)
     project,workspace=manager.create(db,user,data.project_name,data.source_type,data.template,data.repository,data.branch,github_source)
     if github_source:
@@ -338,6 +352,8 @@ def publish_project(project_id: uuid.UUID,data: PublishProject,user: User=Depend
     if not manager.valid_branch(branch):
         raise HTTPException(422,"A valid branch name is required")
     repo=github.authorized_repository(connection,data.repository)
+    db.scalar(select(User).where(User.id==user.id).with_for_update())
+    _reject_duplicate_repository(db, user.id, repo["id"], data.repository, exclude=project.id)
     project.repository=data.repository
     project.github_repository_id=repo["id"]
     project.github_installation_id=connection.installation_id

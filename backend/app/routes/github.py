@@ -306,7 +306,13 @@ def disconnect_copy(workspace_id: uuid.UUID,body: CopyDecision,
 @router.get("/repositories")
 def repositories(user: User = Depends(require_user), db: Session = Depends(get_db)):
     connection = github.connection_for(db, user)
-    return JSONResponse(github.list_repositories(connection),
+    repos = github.list_repositories(connection)
+    linked = list(db.scalars(select(Project).where(Project.user_id == user.id,
+                                                  Project.repository.is_not(None))))
+    ids = {str(p.github_repository_id) for p in linked if p.github_repository_id is not None}
+    names = {p.repository.lower() for p in linked}
+    return JSONResponse([{**repo, "already_linked": str(repo.get("id")) in ids or
+                          str(repo.get("full_name", "")).lower() in names} for repo in repos],
                         headers={"Cache-Control": "private, no-store"})
 
 @router.get("/branches")
