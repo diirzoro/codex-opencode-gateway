@@ -1026,12 +1026,27 @@
           const desc=node('p',tr('Source: models.dev. Discovery only; runtime compatibility is not verified.','المصدر: models.dev. اكتشاف فقط، ولم يتم التحقق من توافق التشغيل.'));
           const scroll=node('div','','provider-drawer-scroll');
           scroll.append(node('strong',result.compared_count+' / '+result.provider_count+' · '+result.new_count+' '+tr('new models','نموذج جديد')));
+          if(result.checked_at)scroll.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
+          scroll.append(node('p',tr('Saved models remain unchanged. Missing from this source does not mean discontinued.','النماذج المحفوظة لم تتغير. غياب نموذج عن هذا المصدر لا يعني إيقافه.')));
           for(const item of result.providers||[]){
             const section=node('details','','provider-extra-controls');
             const status=item.status==='compared'?item.saved_count+' → '+item.external_count+' · +'+item.new_count:tr('No comparable external data','لا توجد بيانات خارجية قابلة للمقارنة');
             section.append(node('summary',item.provider_id+' · '+status));
             for(const model of item.new_models||[])section.append(node('p',model.name+' · '+model.id));
             if(item.truncated)section.append(node('small',tr('First 100 candidates shown','عرض أول 100 نموذج مرشح')));
+            if(item.status==='compared'){
+              if(item.returning_count>0){
+                section.append(node('strong',tr('Previously saved, inactive: ','محفوظة سابقاً وغير نشطة: ')+item.returning_count));
+                for(const id of item.returning_models||[])section.append(node('p',id));
+                if(item.returning_truncated)section.append(node('small',tr('First 100 shown','عرض أول 100')));
+              }
+              if(item.missing_count===null)section.append(node('small',tr('Absence cannot be evaluated: incomplete source data.','لا يمكن تقييم الغياب: بيانات المصدر غير مكتملة.')));
+              else if(Number.isInteger(item.missing_count)&&item.missing_count>0){
+                section.append(node('strong',tr('Not listed by external source: ','غير مدرجة في المصدر الخارجي: ')+item.missing_count));
+                for(const id of item.missing_models||[])section.append(node('p',id));
+                if(item.missing_truncated)section.append(node('small',tr('First 100 shown','عرض أول 100')));
+              }
+            }
             scroll.append(section);
           }
           dialog.append(header,desc,scroll);document.body.append(dialog);

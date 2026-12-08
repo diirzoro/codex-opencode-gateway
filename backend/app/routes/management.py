@@ -1949,14 +1949,16 @@ def ai_admin_refresh_catalog(_: User = Depends(require_admin)):
                 "pi_refreshed": pi_ok}
 
 
-def _ai_compare_external_models(provider_ids, saved, payload):
+def _ai_compare_external_models(provider_ids, saved, payload, *, inactive=None):
     """Discovery only: external metadata cannot authorize or publish a Pi model."""
     if not isinstance(payload, dict):
         raise ValueError("Invalid external model catalog")
     results = []
+    inactive = inactive or {}
     for pid in sorted(provider_ids):
         item = payload.get(pid)
         known = saved.get(pid, set())
+        historical = inactive.get(pid, set()) - known
         if not isinstance(item, dict) or item.get("id") != pid or not isinstance(item.get("models"), dict):
             results.append({"provider_id": pid, "status": "not_listed", "saved_count": len(known),
                             "external_count": None, "new_count": None, "new_models": []})
@@ -1972,11 +1974,20 @@ def _ai_compare_external_models(provider_ids, saved, payload):
             results.append({"provider_id": pid, "status": "no_data", "saved_count": len(known),
                             "external_count": None, "new_count": None, "new_models": []})
             continue
-        new = sorted(ids - known)
+        new = sorted(ids - known - historical)
+        returning = sorted(ids & historical)
+        # Absence from a third-party catalog is not proof of retirement.
+        # Do not infer missing models from malformed/incomplete entries.
+        missing = sorted(known - ids) if len(ids) == len(incoming) else None
         results.append({"provider_id": pid, "status": "compared", "saved_count": len(known),
                         "external_count": len(ids), "new_count": len(new),
                         "new_models": [{"id": mid, "name": str(incoming[mid].get("name") or mid)[:300]}
-                                       for mid in new[:100]], "truncated": len(new) > 100})
+                                       for mid in new[:100]], "truncated": len(new) > 100,
+                        "returning_count": len(returning), "returning_models": returning[:100],
+                        "missing_count": len(missing) if missing is not None else None,
+                        "missing_models": missing[:100] if missing is not None else [],
+                        "returning_truncated": len(returning) > 100,
+                        "missing_truncated": missing is not None and len(missing) > 100})
     return results
 
 
@@ -1994,10 +2005,12 @@ def ai_admin_external_discovery(actor: User = Depends(require_admin),
     ids.update(db.scalars(select(AiUserConnection.provider_id).distinct()))
     if len(ids) > 2000:
         raise HTTPException(422, "Saved provider count exceeds discovery limit")
-    saved = {}
-    for pid, mid in db.execute(select(AiProviderModel.provider_id, AiProviderModel.model_id).where(
-            AiProviderModel.provider_id.in_(ids), AiProviderModel.active.is_(True))):
-        saved.setdefault(pid, set()).add(mid)
+    saved, inactive = {}, {}
+    for pid, mid, active in db.execute(select(
+            AiProviderModel.provider_id, AiProviderModel.model_id, AiProviderModel.active).where(
+            AiProviderModel.provider_id.in_(ids))):
+        target = saved if active else inactive
+        target.setdefault(pid, set()).add(mid)
     try:
         with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
             with client.stream("GET", "https://models.dev/api.json", headers={"Cache-Control": "no-cache"}) as response:
@@ -2007,7 +2020,7 @@ def ai_admin_external_discovery(actor: User = Depends(require_admin),
                     body.extend(chunk)
                     if len(body) > 32 * 1024 * 1024:
                         raise ValueError("External catalog exceeds size limit")
-        results = _ai_compare_external_models(ids, saved, json.loads(body))
+        results = _ai_compare_external_models(ids, saved, json.loads(body), inactive=inactive)
     except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
         db.rollback()
         raise HTTPException(503, "External model discovery unavailable; saved catalog unchanged") from None

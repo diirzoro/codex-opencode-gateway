@@ -470,3 +470,58 @@ def test_cloudflare_identifiers_are_preserved_with_encrypted_model_preferences(m
     connection.ciphertext = management._ai_seal_connection(opened_key, {"fixture-model"}, opened_fields)
     assert management._ai_connection_details(connection) == (key, {"fixture-model"}, fields)
     assert management._ai_connection_details(SimpleNamespace(ciphertext="test-envelope:" + key)) == (key, set(), {})
+
+
+def test_external_discovery_distinguishes_new_returning_and_missing_models():
+    result = management._ai_compare_external_models(
+        {"provider-a", "provider-b", "provider-c"},
+        {"provider-a": {"current", "absent"}},
+        {"provider-a": {"id": "provider-a", "models": {
+            mid: {"id": mid, "name": mid} for mid in ("current", "returning", "new")
+        }}, "provider-c": {"id": "provider-c", "models": {}}},
+        inactive={"provider-a": {"returning"}})
+    rows = {row["provider_id"]: row for row in result}
+    a = rows["provider-a"]
+    assert a["saved_count"] == 2 and a["external_count"] == 3
+    assert a["new_count"] == 1 and a["new_models"] == [{"id": "new", "name": "new"}]
+    assert a["returning_count"] == 1 and a["returning_models"] == ["returning"]
+    assert a["missing_count"] == 1 and a["missing_models"] == ["absent"]
+    assert rows["provider-b"]["status"] == "not_listed"
+    assert rows["provider-c"]["status"] == "no_data"
+
+
+def test_external_discovery_does_not_infer_absence_from_invalid_entries():
+    result = management._ai_compare_external_models(
+        {"fixture"}, {"fixture": {"saved"}},
+        {"fixture": {"id": "fixture", "models": {
+            "new": {"id": "new"}, "saved": {"id": "wrong"}
+        }}})
+    assert result[0]["missing_count"] is None
+    assert result[0]["missing_models"] == []
+    assert result[0]["new_count"] == 1
+
+
+def test_external_discovery_caps_candidate_lists():
+    ids = {f"m{i:03d}" for i in range(150)}
+    result = management._ai_compare_external_models(
+        {"fixture"}, {"fixture": {"old"}},
+        {"fixture": {"id": "fixture", "models": {mid: {"id": mid} for mid in ids}}})
+    assert result[0]["new_count"] == 150
+    assert len(result[0]["new_models"]) == 100
+    assert result[0]["truncated"] is True
+
+
+def test_external_discovery_requires_admin():
+    route = next(r for r in management.router.routes
+                 if r.path.endswith("/admin/ai-catalog/external-discovery"))
+    assert any(d.call is management.require_admin for d in route.dependant.dependencies)
+
+
+def test_external_discovery_busy_lock_prevents_network(monkeypatch):
+    monkeypatch.setattr(management, "_ai_schema", lambda db: None)
+    monkeypatch.setattr(management._ai_httpx, "Client",
+                        lambda **kw: pytest.fail("Busy discovery must not access network"))
+    db = SimpleNamespace(execute=lambda *a, **kw: SimpleNamespace(scalar_one=lambda: False))
+    with pytest.raises(HTTPException) as exc:
+        management.ai_admin_external_discovery(actor=None, db=db)
+    assert exc.value.status_code == 409
