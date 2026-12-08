@@ -757,6 +757,21 @@
     // One model panel for my own connection AND the administrator's customer
     // oversight. The server uses the same encrypted preference mutation for
     // both, but scopes each route to the authorized account.
+    async function appendExternalCatalog(p,models){
+      if(!platform||!admin()||!models.isConnected)return;
+      const data=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(p.id)+'/external-models');
+      if(!alive()||!models.isConnected)return;
+      const previous=models.querySelector('[data-external-catalog]');if(previous)previous.remove();
+      const section=node('details','','provider-extra-controls');section.dataset.externalCatalog='true';
+      section.append(node('summary',tr('Models outside Pi','نماذج خارج Pi')+' ('+data.count+')'));
+      section.append(node('p',tr('Saved catalog · runtime support pending. Prices are external estimates.','محفوظة في الكتالوج · دعم التشغيل معلق. الأسعار من المصدر الخارجي.')));
+      for(const m of data.models||[]){
+        const row=node('div','','provider-model-choice');
+        row.append(node('span',m.name+' · '+m.id),node('small',m.price_type==='free'?tr('Free per source','مجاني حسب المصدر'):m.price_type==='paid'?tr('Paid per source','مدفوع حسب المصدر'):tr('Price unknown','السعر غير معروف'),'provider-model-tag'));
+        section.append(row);
+      }
+      models.append(section);
+    }
     async function renderModelPanel(p,models,countLabel,customerId='',pendingPlatform=new Map()){
       const isCustomerAdmin=Boolean(customerId);
       if(!p.personal_connected&&!isCustomerAdmin){
@@ -1074,23 +1089,18 @@
           const footer=node('footer','','provider-drawer-footer');
           const applyStatus=node('p','','provider-picker-help');applyStatus.setAttribute('role','status');
           const apply=button(tr('Execute update for all new models','تنفيذ تحديث جميع النماذج الجديدة'),async()=>{
-            if(!await window.confirmAction(tr('Import only new models confirmed by Pi metadata? Existing models and administrator selection will remain unchanged. Unrestricted providers may expose imported models. No runtime test is performed.','إضافة النماذج الجديدة التي يؤكدها فهرس Pi فقط؟ لن تتغير النماذج القديمة أو اختيارات الإدارة. قد تظهر النماذج المضافة للمزود غير المقيّد. لا يتم اختبار التشغيل.')))return;
-            let added=0,failed=0,unavailable=0,done=0;
+            if(!await window.confirmAction(tr('Save all newly discovered models in the database? External models remain visible to administrators and are not executable until Pi confirms them.','حفظ جميع النماذج الجديدة المكتشفة في قاعدة البيانات؟ تظهر النماذج الخارجية للإدارة ولا تُشغّل حتى يؤكدها Pi.')))return;
+            applyStatus.textContent=tr('Saving external catalog…','جارٍ حفظ الفهرس الخارجي…');
+            const receipt=await api('/api/admin/ai-catalog/external-save',{method:'POST'});
+            if(!alive()||!dialog.open)return;
+            const byProvider=new Map((receipt.providers||[]).map(row=>[row.provider_id,row]));
             for(const entry of pending){
-              if(!alive()||!dialog.open)break;
-              applyStatus.textContent=tr('Updating ','جارٍ تحديث ')+(done+1)+' / '+pending.length;
-              try{
-                const data=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(entry.item.provider_id)+'/external-import',{
-                  method:'POST',body:JSON.stringify({model_ids:[...entry.modelRows.keys()]})
-                });
-                added+=(data.added||[]).length;unavailable+=(data.unavailable||[]).length;
-                const imported=new Set(data.added||[]),existing=new Set(data.unchanged||[]);
-                for(const [id,state] of entry.modelRows)state.textContent=' · '+(imported.has(id)?tr('Added','تمت الإضافة'):existing.has(id)?tr('Already saved','محفوظ سابقاً'):tr('Not confirmed by Pi','غير مؤكد في Pi'));
-                entry.outcome.textContent=tr('Saved models: ','النماذج المحفوظة: ')+data.saved_count;
-              }catch(error){failed++;entry.outcome.textContent=error.message||String(error);entry.item.failed=true;}
-              done++;
+              const row=byProvider.get(entry.item.provider_id);
+              entry.outcome.textContent=row?.status==='saved'
+                ?tr('Saved outside Pi: ','محفوظة خارج Pi: ')+row.saved_external
+                :tr('External source unavailable','المصدر الخارجي غير متاح');
             }
-            applyStatus.textContent=tr('Added: ','تمت الإضافة: ')+added+' · '+tr('Not confirmed: ','غير مؤكدة: ')+unavailable+' · '+tr('Failed providers: ','مزودون تعذر تحديثهم: ')+failed+' · '+done+'/'+pending.length;
+            applyStatus.textContent=tr('New models saved outside Pi: ','النماذج الجديدة المحفوظة خارج Pi: ')+receipt.saved_external;
             if(alive()&&dialog.open){
               window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();
               if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
@@ -1210,7 +1220,7 @@
           if(!dialog)return;
           details.dataset.modelsLoaded='loading';
           models.textContent=tr('Loading saved models…','جارٍ تحميل النماذج المحفوظة…');
-          try{await renderModelPanel(p,models,countLabel);details.dataset.modelsLoaded='yes';}
+          try{await renderModelPanel(p,models,countLabel);await appendExternalCatalog(p,models);details.dataset.modelsLoaded='yes';}
           catch(error){delete details.dataset.modelsLoaded;if(dialog.open)models.replaceChildren(node('p',error.message||String(error),'connection-error'),button(tr('Retry','إعادة المحاولة'),async()=>{dialog.close();await openModels(trigger);}));}
         }
 

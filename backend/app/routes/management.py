@@ -2000,6 +2000,99 @@ def _ai_compare_external_models(provider_ids, saved, payload, *, inactive=None):
     return results
 
 
+def _ai_fetch_external_model_catalog():
+    with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+        with client.stream("GET", "https://models.dev/api.json", headers={"Cache-Control": "no-cache"}) as response:
+            response.raise_for_status()
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > 32 * 1024 * 1024:
+                    raise ValueError("External catalog exceeds size limit")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid external catalog")
+    return payload
+
+
+def _ai_external_model_metadata(mid, info):
+    """Untrusted public metadata only; never copy endpoint, headers or credentials."""
+    cost = info.get("cost")
+    cost = cost if isinstance(cost, dict) else {}
+    rates = {key: value for key in ("input", "output", "cacheRead", "cacheWrite")
+             if type(value := cost.get(key)) in (int, float) and 0 <= value < float("inf")}
+    return {"id": mid, "name": str(info.get("name") or mid)[:300],
+            "cost": rates, "gateway_catalog_source": "models.dev",
+            "catalog_active": True, "runtime_verified": False}
+
+
+def _ai_is_external_candidate(model):
+    try:
+        data = json.loads(model.details_json or "{}")
+        return (not model.active and isinstance(data, dict) and
+                data.get("gateway_catalog_source") == "models.dev")
+    except (ValueError, TypeError):
+        return False
+
+
+@router.post("/admin/ai-catalog/external-save")
+def ai_admin_save_external_models(actor: User = Depends(require_admin),
+                                  db: Session = Depends(get_db)):
+    """Persist public candidates dynamically; Pi maintenance promotes exact IDs.
+    The existing active flag remains an execution guard, not catalog visibility.
+    """
+    _ai_schema(db)
+    for lock_id in (732062612, 732062611):
+        if not db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(:lock_id)"),
+                          {"lock_id": lock_id}).scalar_one():
+            db.rollback()
+            raise HTTPException(409, "Catalog maintenance is already running")
+    providers = {row.id: row for row in db.scalars(select(AiProviderCatalog))}
+    if len(providers) > 2000:
+        raise HTTPException(422, "Saved provider count exceeds discovery limit")
+    try:
+        payload = _ai_fetch_external_model_catalog()
+    except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
+        db.rollback()
+        raise HTTPException(503, "External catalog unavailable; nothing saved") from None
+    existing = {(m.provider_id, m.model_id) for m in db.scalars(
+        select(AiProviderModel).where(AiProviderModel.provider_id.in_(providers)))}
+    results = []
+    for pid in sorted(providers):
+        item = payload.get(pid)
+        incoming = item.get("models") if isinstance(item, dict) and item.get("id") == pid else None
+        if not isinstance(incoming, dict) or not incoming or len(incoming) > 10000:
+            results.append({"provider_id": pid, "status": "no_data", "saved_external": 0})
+            continue
+        added = 0
+        for mid, info in incoming.items():
+            if (not isinstance(mid, str) or not 0 < len(mid) <= 300 or
+                    not isinstance(info, dict) or info.get("id") != mid or (pid, mid) in existing):
+                continue
+            metadata = _ai_external_model_metadata(mid, info)
+            db.add(AiProviderModel(provider_id=pid, model_id=mid, name=metadata["name"],
+                                   details_json=json.dumps(metadata, separators=(",", ":")), active=False))
+            added += 1
+        results.append({"provider_id": pid, "status": "saved", "saved_external": added})
+    audit(db, actor, "ai.external_catalog.saved")
+    db.commit()
+    return {"source": "models.dev", "saved_external": sum(r["saved_external"] for r in results),
+            "providers": results, "runtime_verified": False}
+
+
+@router.get("/admin/ai-catalog/providers/{provider_id}/external-models")
+def ai_admin_saved_external_models(provider_id: str, _: User = Depends(require_admin),
+                                   db: Session = Depends(get_db)):
+    _ai_schema(db)
+    rows = db.scalars(select(AiProviderModel).where(
+        AiProviderModel.provider_id == provider_id, AiProviderModel.active.is_(False)
+    ).order_by(AiProviderModel.name).limit(10000))
+    models = [{"id": m.model_id, "name": m.name, **_ai_model_display_info(m),
+               "catalog_active": True, "runtime_supported": False}
+              for m in rows if _ai_is_external_candidate(m)]
+    return {"provider_id": provider_id, "count": len(models), "models": models}
+
+
 @router.post("/admin/ai-catalog/external-discovery")
 def ai_admin_external_discovery(actor: User = Depends(require_admin),
                                 db: Session = Depends(get_db)):
@@ -2021,15 +2114,7 @@ def ai_admin_external_discovery(actor: User = Depends(require_admin),
         target = saved if active else inactive
         target.setdefault(pid, set()).add(mid)
     try:
-        with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
-            with client.stream("GET", "https://models.dev/api.json", headers={"Cache-Control": "no-cache"}) as response:
-                response.raise_for_status()
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    body.extend(chunk)
-                    if len(body) > 32 * 1024 * 1024:
-                        raise ValueError("External catalog exceeds size limit")
-        results = _ai_compare_external_models(ids, saved, json.loads(body), inactive=inactive)
+        results = _ai_compare_external_models(ids, saved, _ai_fetch_external_model_catalog(), inactive=inactive)
     except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
         db.rollback()
         raise HTTPException(503, "External model discovery unavailable; saved catalog unchanged") from None

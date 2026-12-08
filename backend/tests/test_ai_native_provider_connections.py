@@ -542,3 +542,17 @@ def test_external_import_passes_only_explicit_candidates(monkeypatch):
         return {"added": ["new"]}
     monkeypatch.setattr(management, "_ai_refresh_selected_provider", refresh)
     assert management.ai_admin_import_external_models("fixture", management.AiExternalImportIn(model_ids=["new"]), actor=None, db=None) == {"added": ["new"]}
+
+
+def test_external_candidate_metadata_is_catalog_active_not_runtime():
+    import json
+    metadata = management._ai_external_model_metadata("new", {"name": "New", "cost": {"input": 0, "output": 0}, "api": "https://evil.invalid", "headers": {"secret": "x"}})
+    assert metadata["catalog_active"] is True and metadata["runtime_verified"] is False
+    assert "api" not in metadata and "headers" not in metadata
+    assert management._ai_is_external_candidate(SimpleNamespace(active=False, details_json=json.dumps(metadata)))
+    assert not management._ai_is_external_candidate(SimpleNamespace(active=True, details_json=json.dumps(metadata)))
+
+
+def test_external_saved_candidates_do_not_repeat_discovery():
+    result = management._ai_compare_external_models({"fixture"}, {}, {"fixture": {"id": "fixture", "models": {"new": {"id": "new"}}}}, inactive={"fixture": {"new"}})
+    assert result[0]["new_count"] == 0
