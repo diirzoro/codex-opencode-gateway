@@ -340,11 +340,27 @@ def _linked_repository_rows(db, owner_id=None):
     query = select(Project).where(Project.repository.is_not(None))
     if owner_id is not None:
         query = query.where(Project.user_id == owner_id)
-    return [{"project_id": str(row.id), "user_id": str(row.user_id),
-             "repository": row.repository, "name": row.name,
-             "branch": row.remote_branch, "detached": row.repository_detached_at is not None,
-             "archived": row.archived_at is not None}
-            for row in db.scalars(query.order_by(Project.created_at.desc()))]
+    return _group_repository_links(db.scalars(query.order_by(Project.created_at.asc(), Project.id.asc())))
+
+
+def _group_repository_links(rows):
+    """One active connection per owner/repository; retain all legacy project IDs."""
+    groups = {}
+    for row in rows:
+        key = (row.user_id, str(row.github_repository_id) if row.github_repository_id is not None
+               else row.repository.lower())
+        groups.setdefault(key, []).append(row)
+    result = []
+    for projects in groups.values():
+        active = [p for p in projects if p.repository_detached_at is None]
+        primary = (active or projects)[0]
+        result.append({"project_id": str(primary.id), "user_id": str(primary.user_id),
+                       "repository": primary.repository, "name": primary.name,
+                       "branch": primary.remote_branch, "detached": not active,
+                       "archived": primary.archived_at is not None,
+                       "project_count": len(projects),
+                       "project_ids": [str(p.id) for p in projects]})
+    return result
 
 
 @router.get("/linked-repositories")
@@ -364,7 +380,7 @@ class RepositoryLinkState(BaseModel):
 
 def _change_repository_link(db, actor, owner, project_id, linked):
     from .management import _ai_pi_invalidate
-    from . import workspaces as git_routes
+    from ..models import WorkspaceSession, PreviewRuntimeLease
     from ..services import platform_locks
     github.lock_owner(db, owner)
     project = db.scalar(select(Project).where(Project.id == project_id,
@@ -377,17 +393,40 @@ def _change_repository_link(db, actor, owner, project_id, linked):
         if (str(repo["id"]) != str(project.github_repository_id) or
                 connection.installation_id != project.github_installation_id):
             raise HTTPException(409, "Original repository identity or installation differs")
-    rows = list(db.scalars(select(Workspace).where(Workspace.project_id == project.id,
-                                                    Workspace.user_id == owner.id)))
+    # Legacy duplicates are disconnected together, not deleted. Reconnect
+    # only the selected preserved project, never recreate all old copies.
+    from sqlalchemy import func, or_
+    identity = func.lower(Project.repository) == project.repository.lower()
+    if project.github_repository_id is not None:
+        identity = or_(identity, Project.github_repository_id == project.github_repository_id)
+    siblings = list(db.scalars(select(Project).where(
+        Project.user_id == owner.id, identity).with_for_update()))
+    affected = [project] if linked else siblings
+    if linked and any(p.id != project.id and p.repository_detached_at is None for p in siblings):
+        raise HTTPException(409, "Repository is already linked to another preserved project")
+    rows = list(db.scalars(select(Workspace).where(
+        Workspace.project_id.in_([p.id for p in affected]), Workspace.user_id == owner.id)))
     from contextlib import ExitStack
     with ExitStack() as stack:
         for row in sorted(rows, key=lambda item: str(item.id)):
             stack.enter_context(platform_locks.workspace_lock(row))
-            git_routes._require_git_idle(db, row)
+            running = db.scalar(select(WorkspaceSession.id).where(
+                WorkspaceSession.workspace_id == row.id,
+                WorkspaceSession.user_id == owner.id,
+                WorkspaceSession.status.in_(["running", "streaming", "busy"])).limit(1))
+            preview = db.scalar(select(PreviewRuntimeLease.id).where(
+                PreviewRuntimeLease.workspace_id == row.id,
+                PreviewRuntimeLease.user_id == owner.id,
+                PreviewRuntimeLease.state.in_(["queued", "starting", "running"])).limit(1))
+            if running is not None or preview is not None:
+                raise HTTPException(409, "Stop execution and preview in this project before changing its repository link")
         if linked:
             project.repository_detached_at = None
-        elif project.repository_detached_at is None:
-            project.repository_detached_at = datetime.now(timezone.utc)
+        else:
+            stamp = datetime.now(timezone.utc)
+            for duplicate in affected:
+                if duplicate.repository_detached_at is None:
+                    duplicate.repository_detached_at = stamp
         db.add(AccountAudit(actor_id=actor.id, subject_id=owner.id,
                             action="github.repository_linked" if linked else "github.repository_detached"))
         db.commit()
