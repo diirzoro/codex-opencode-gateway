@@ -927,7 +927,7 @@
         const modelId=node('small',m.id,'provider-model-id');
         modelId.dir='ltr';modelId.title=m.id;
         modelName.append(title,modelId);
-        if(m.catalog_source==='external')modelName.append(node('small',tr('External catalog · Pi decides runtime acceptance','فهرس خارجي · Pi يحدد قبول التشغيل'),'provider-model-id'));
+        if(m.catalog_source==='external')modelName.append(node('small',tr('External catalog · Pi decides runtime acceptance','فهرس خارجي · Pi يحدد قبول التشغيل'),'provider-model-source'));
         const isOpenRouterFree=p.id==='openrouter'&&m.price_type==='free'&&m.id.endsWith(':free');
         const tag=m.platform_locked?node('span',tr('Platform default','منصة'),'provider-model-tag locked'):
           isOpenRouterFree?node('span',tr('OpenRouter FREE','مجاني OpenRouter'),'provider-model-tag free'):

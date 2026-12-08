@@ -2383,3 +2383,40 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 
 .provider-heading-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;}.provider-discovery-dialog .provider-extra-controls p{font-size:12px;overflow-wrap:anywhere;}.provider-discovery-dialog .provider-extra-controls summary{overflow-wrap:anywhere;}.provider-discovery-dialog .provider-drawer-header h2{font-size:18px;}
 @media(max-width:650px){.provider-reference-section .provider-page-heading{flex-wrap:wrap;}.provider-heading-actions{width:100%;justify-content:flex-start;}}
+
+/* Model drawer: keep intrinsic row height in the constrained scroll list. */
+.provider-drawer .provider-connected-models .provider-model-choice-list {
+  display:flex; flex-direction:column; align-items:stretch; gap:0;
+}
+.provider-drawer .provider-connected-models .provider-model-choice {
+  flex:0 0 auto; height:auto; min-height:58px; max-height:none;
+  grid-template-rows:minmax(min-content,auto); grid-auto-rows:max-content;
+  align-items:center; row-gap:6px; padding:10px 4px;
+}
+.provider-drawer .provider-connected-models .provider-model-choice > .provider-personal-model {
+  display:grid; grid-template-columns:19px minmax(0,1fr);
+  align-self:start; align-items:center; min-width:0; height:auto;
+}
+.provider-drawer .provider-connected-models .provider-model-label {
+  display:flex; flex-direction:column; align-items:stretch; gap:3px;
+  height:auto; max-height:none; overflow:visible;
+}
+.provider-drawer .provider-connected-models .provider-model-label .provider-model-title,
+.provider-drawer .provider-connected-models .provider-model-label .provider-model-id,
+.provider-drawer .provider-connected-models .provider-model-label .provider-model-source,
+.provider-drawer .provider-connected-models .provider-model-label .provider-model-restriction {
+  display:block; flex:0 0 auto; min-width:0; max-width:100%; height:auto;
+  white-space:normal; overflow-wrap:anywhere; word-break:normal;
+  overflow:visible; -webkit-line-clamp:unset; line-clamp:unset;
+  line-height:1.45; margin:0;
+}
+.provider-drawer .provider-connected-models .provider-model-label .provider-model-source {
+  font-size:10px; color:var(--muted); direction:inherit; text-align:start;
+}
+.provider-drawer .provider-connected-models .provider-model-choice > .provider-platform-choice {
+  grid-column:1/-1; grid-row:2; justify-self:start; align-self:center;
+  min-height:24px; height:auto; margin:0; padding-block:2px;
+}
+.provider-drawer .provider-connected-models .provider-locked-model > span:first-child {
+  grid-column:1; grid-row:1; overflow-wrap:anywhere;
+}
