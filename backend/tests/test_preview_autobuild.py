@@ -681,3 +681,26 @@ def test_build_routing_never_attempts_large_local_build(monkeypatch,tmp_path,sou
             jobs.start(None,user,workspace)
         assert error.value.status_code==(409 if configured else 503)
         assert not calls
+
+
+def test_small_node_runtime_preserves_administrator_approval(monkeypatch,tmp_path):
+    from contextlib import contextmanager
+    from app.services import github_preview_jobs as jobs, storage_policy
+    project=SimpleNamespace(source_type='local')
+    workspace=SimpleNamespace(id='fixture',project_id='fixture')
+    user=SimpleNamespace(id='owner')
+    @contextmanager
+    def job_file(workspace):
+        yield tmp_path/'job.json'
+    monkeypatch.setattr(storage_policy,'preview_resource_limits',lambda *args:None)
+    monkeypatch.setattr(jobs.workspaces,'owned',lambda *args:project)
+    monkeypatch.setattr(jobs,'job_file',job_file)
+    monkeypatch.setattr(jobs,'frontend_snapshot',lambda *args:b'fixture')
+    monkeypatch.setattr(jobs,'small_local_build',lambda snapshot:True)
+    monkeypatch.setattr(jobs.preview_runner,'launch_options',lambda *args:{'framework':'node','node_offline':True,'source_subdir':None})
+    def local(*args,**kwargs):
+        assert kwargs['request_package_approval'] is True
+        assert kwargs['limits']==(20,5)
+        return {'state':'running'}
+    monkeypatch.setattr(jobs.preview_runner,'start',local)
+    assert jobs.start(None,user,workspace)['state']=='running'
