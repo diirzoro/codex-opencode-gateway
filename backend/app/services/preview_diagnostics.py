@@ -16,6 +16,8 @@ MESSAGES = {
     'docker_operation_failed': 'Docker rejected the operation; inspect the dedicated TEST worker diagnostics',
     'invalid_container_spec': 'The fixed sandbox image, entrypoint or mount contract is invalid',
     'application_entrypoint_missing': 'The runtime image or prepared project lacks the application entrypoint',
+    'preview_loopback_unavailable': 'The isolated application did not answer the internal HTTP request',
+    'preview_asset_too_large': 'The preview resource exceeds the allowed response size',
     'application_not_ready': 'The application did not answer on internal port 8080 before the readiness deadline',
     'application_exited_early': 'The application container exited before answering on internal port 8080',
     'dependency_preparation_required': 'This framework requires isolated dependency preparation; no verified dependency stage is configured',
@@ -25,6 +27,10 @@ MESSAGES = {
 def docker_failure_code(stderr):
     """Classify locally; never expose raw daemon output, paths, commands or logs."""
     text = stderr.lower() if isinstance(stderr, str) else ''
+    if 'preview_loopback_unavailable' in text:
+        return 'preview_loopback_unavailable'
+    if 'preview_asset_too_large' in text:
+        return 'preview_asset_too_large'
     if 'permission denied' in text and ('docker.sock' in text or 'docker daemon socket' in text):
         return 'docker_socket_permission_denied'
     if 'cannot connect to the docker daemon' in text or 'is the docker daemon running' in text:

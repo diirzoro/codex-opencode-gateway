@@ -149,10 +149,10 @@ class DockerProvisioner:
         script = (
             "const http=require('http');"
             "http.get({hostname:'127.0.0.1',port:Number(process.env.PORT||8080),path:process.argv[1],timeout:5000},"
-            "r=>{const chunks=[];let n=0;r.on('data',c=>{n+=c.length;if(n>2097152){r.destroy();process.exit(3);}chunks.push(c)});"
+            "r=>{const chunks=[];let n=0;r.on('data',c=>{n+=c.length;if(n>2097152){r.destroy();process.stderr.write('preview_asset_too_large');process.exit(3);}chunks.push(c)});"
             "r.on('end',()=>{const b=Buffer.concat(chunks);"
             "process.stdout.write(JSON.stringify({status:r.statusCode,type:String(r.headers['content-type']||'application/octet-stream'),body:b.toString('base64')}))})}"
-            ").on('error',()=>process.exit(4))"
+            ").on('timeout',function(){this.destroy();}).on('error',()=>{process.stderr.write('preview_loopback_unavailable');process.exit(4)})"
         ) if family == "node" else (
             "import sys,urllib.request,urllib.error,base64,json;"
             "u='http://127.0.0.1:8080'+sys.argv[1];"

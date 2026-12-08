@@ -165,7 +165,9 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                 if project.source_type == 'github' or not small_local_build(snapshot):
                     raise HTTPException(422, 'GitHub build required; this Node runtime artifact profile is not yet supported')
                 limits = (min(limits[0], SMALL_LOCAL_PACKAGES), min(limits[1], SMALL_LOCAL_MIB)) if limits else (SMALL_LOCAL_PACKAGES, SMALL_LOCAL_MIB)
-            return preview_runner.start(workspace, fresh=fresh, limits=limits, request_package_approval=False, **resource_kwargs)
+            # Only the existing administrator queue can authorize missing packages.
+            # This path is already limited to small supported local runtimes.
+            return preview_runner.start(workspace, fresh=fresh, limits=limits, request_package_approval=True, **resource_kwargs)
         source_bytes = frontend_snapshot(workspace, info['source_subdir'])
         digest = hashlib.sha256(source_bytes).hexdigest()
         small_local = (not github_node and info.get('build_static')
