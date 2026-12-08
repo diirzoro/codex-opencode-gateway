@@ -1070,16 +1070,16 @@
   async function discovery(id,{force=false}={}){
     if(!force&&snapshots.has(id)&&Date.now()-snapshots.get(id).loadedAt<60000)return snapshots.get(id);
     if(discoveryReads.has(id))return discoveryReads.get(id);
-    const generation=epoch,user=owner(),job=loadDiscovery(id).then(value=>{if(generation!==epoch||user!==owner())throw Error('Authenticated account changed');snapshots.set(id,value);return value;});discoveryReads.set(id,job);
+    const generation=epoch,user=owner(),job=loadDiscovery(id,{force}).then(value=>{if(generation!==epoch||user!==owner())throw Error('Authenticated account changed');snapshots.set(id,value);return value;});discoveryReads.set(id,job);
     try{return await job;}finally{if(discoveryReads.get(id)===job)discoveryReads.delete(id);}
   }
-  async function loadDiscovery(id){
+  async function loadDiscovery(id,{force=false}={}){
     const directMode=Boolean(window.nativeDirectTest?.active?.());
     // The connection dashboard owns one shared account inventory, backed by
     // Pi's actual Native catalog. Opening a project must not reload it.
     // Use the configured/connected Native providers (cached) for the composer,
     // not the full 7 MB discovery catalog.
-    const inventory=directMode?await window.nativeDirectTest.workspaceRegistry():null;
+    const inventory=directMode?await window.nativeDirectTest.workspaceRegistry({force}):null;
     const [providers,agents]=directMode
       ?[inventory.data,inventory.agents]
       :await Promise.all([native(id,'provider'),native(id,'agent')]);

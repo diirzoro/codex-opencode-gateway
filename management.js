@@ -501,7 +501,7 @@
         new_until:p.new_until||null,
         connected:p.connected===true,personal_connected:p.personal_connected===true,
         personal_status:p.personal_status||'not_connected',
-        platform:p.platform===true,platform_models:p.platform_models||[],
+        platform:p.platform===true,platform_models:p.platform_models||[],platform_model_names:p.platform_model_names||{},
         verified:p.verified===true,credit_status:p.credit_status||'unknown',
         connection_last4:p.connection_last4||null,allowed:p.allowed!==false,last_synced_at:p.last_synced_at||null,models:Object.values(p.models||{}).map(m=>({id:m.id,enabled:m.enabled===true}))
       }));
@@ -865,7 +865,21 @@
       const clearAll=button(tr('Deselect all','إلغاء تحديد الكل'),()=>bulk(false));
       const list=node('div','','provider-model-choice-list'),items=[];
       const platformChoices=new Map();
-      let saving=false;
+      let saving=false, platformSavePending=false;
+      async function savePlatformSelection(){
+        if(!platformManager)return;
+        if(saving){platformSavePending=true;return;}
+        saving=true;
+        const chosen=[...platformChoices].filter(([,check])=>check.checked).map(([id])=>id);
+        try{
+          const receipt=await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:chosen})});
+          if(JSON.stringify([...(receipt.models||[])].sort())!==JSON.stringify([...chosen].sort()))throw Error(tr('Publication not confirmed','لم يؤكد الخادم نشر النماذج'));
+          for(const [id,check] of platformChoices)check.defaultChecked=chosen.includes(id);
+          p.platform_models=chosen;
+          toast(tr('Platform models saved: ','تم حفظ نماذج المنصة: ')+chosen.length);
+        }catch(error){for(const check of platformChoices.values())check.checked=check.defaultChecked;updateCounter();toast(error.message);}
+        finally{saving=false;if(platformSavePending){platformSavePending=false;void savePlatformSelection();}}
+      }
       const updateCounter=()=>{
         if(platformManager){
           shown.textContent=[...platformChoices.values()].filter(check=>check.checked).length+' / '+platformChoices.size+' '+tr('platform models selected','نموذج مختار للمنصة');
@@ -922,7 +936,7 @@
         }
       }
       function bulk(enabled){
-        if(platformManager){for(const check of platformChoices.values()){if(!check.disabled)check.checked=enabled;}updateCounter();return;}
+        if(platformManager){for(const check of platformChoices.values()){if(!check.disabled)check.checked=enabled;}updateCounter();return savePlatformSelection();}
         const ids=items.filter(item=>item.model.personal_selectable!==false&&
           item.toggle.checked!==enabled)
           .map(item=>item.model.id);
@@ -976,7 +990,7 @@
             if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
             platformChoices.set(m.id,platformCheck);
           }
-          platformCheck.addEventListener('change',updateCounter);
+          platformCheck.addEventListener('change',()=>{updateCounter();savePlatformSelection();});
           row.append(platformCheck);
         }
         list.append(row);items.push({row,toggle,model:m});
@@ -1075,7 +1089,7 @@
       if(!customer){const visibility=node('div','','provider-master-visibility');visibility.append(node('strong',tr('Show this provider in conversations','إظهار هذا المزود في المحادثات')),eyeButton(p.id));content.insertBefore(visibility,content.querySelector('.provider-connected-models'));}
       scroll.append(content);
       const footer=node('footer','','provider-drawer-footer');
-      footer.append(node('small',tr('Personal choices save immediately. Platform choices require Save.','الاختيارات الشخصية تُحفظ فوراً. اختيارات المنصة تتطلب الحفظ.')),button(tr('Close','إغلاق'),()=>dialog.close()));
+      footer.append(node('small',tr('Model switches save immediately.','يُحفظ تفعيل النماذج فوراً.')),button(tr('Close','إغلاق'),()=>dialog.close()));
       dialog.append(header,desc,scroll,footer);document.body.append(dialog);
       let outside=false;
       const isOutside=e=>{const r=dialog.getBoundingClientRect();return e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};

@@ -2506,7 +2506,12 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
     audit(db, user, "ai.platform_models.published")
     db.commit()
     _ai_pi_invalidate()
-    return {"provider_id": provider_id, "models": sorted(ids), "active": bool(ids)}
+    # Read the same effective publication used by every customer, not just
+    # the requested list. Refuse a misleading success receipt.
+    effective = _ai_active_platform_defaults(db).get(provider_id, {}).get("models", set())
+    if effective != ids:
+        raise HTTPException(409, "Published models differ from effective customer access")
+    return {"provider_id": provider_id, "models": sorted(effective), "active": bool(effective)}
 
 
 def _ai_catalog_refresh_if_due(*, force=False):
