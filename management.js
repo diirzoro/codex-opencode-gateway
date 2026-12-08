@@ -960,11 +960,40 @@
     }
     function providerBrand(p){
       const brand=node('span','','provider-brand-mark');const id=String(p.id||'').toLowerCase();
-      const known={'cloudflare-workers-ai':'cloudflare','cloudflare':'cloudflare','deepseek':'deepseek','google':'google','google-vertex':'google','groq':'groq','nvidia':'nvidia','openai':'openai','anthropic':'anthropic','openrouter':'openrouter','mistral':'mistral','xai':'xai'};
-      if(known[id]){const img=node('img');img.src='/assets/providers/'+known[id]+'.svg';img.alt='';img.width=32;img.height=32;img.addEventListener('error',()=>{brand.textContent=(p.name||p.id).slice(0,2).toUpperCase();},{once:true});brand.append(img);}
+      const known={'cloudflare-workers-ai':'cloudflare','cloudflare':'cloudflare','deepseek':'deepseek','google':'google','google-vertex':'google','groq':'groq','nvidia':'nvidia','openai':'openai','anthropic':'anthropic','openrouter':'openrouter','mistral':'mistral','xai':'xai'};const key=known[id]||(/qwen|dashscope/.test(id+' '+p.name?.toLowerCase())?'qwen':/opencode/.test(id)?'opencode':null);
+      if(key){const img=node('img');img.src='/assets/providers/'+key+'.svg';img.alt='';img.width=32;img.height=32;img.addEventListener('error',()=>{brand.textContent=(p.name||p.id).slice(0,2).toUpperCase();},{once:true});brand.append(img);}
       else brand.textContent=String(p.name||p.id).slice(0,2).toUpperCase();return brand;
     }
+    let providerDrawer=null;
+    function closeProviderDrawer(){if(providerDrawer?.open)providerDrawer.close();}
+    controller.signal.addEventListener('abort',closeProviderDrawer,{once:true});
+    function openProviderDrawer(p,content,trigger,customer=''){
+      if(!alive())return;
+      closeProviderDrawer();
+      const dialog=node('dialog','','provider-drawer');providerDrawer=dialog;
+      dialog.dir=lang==='ar'?'rtl':'ltr';
+      const header=node('header','','provider-drawer-header'),identity=node('div','','provider-drawer-identity');
+      const name=node('h2',p.name||p.id);name.id='providerDrawerTitle';
+      identity.append(providerBrand(p),name);
+      if(customer)identity.append(node('small',customer));
+      const close=button('×',()=>dialog.close());close.setAttribute('aria-label',tr('Close','إغلاق'));
+      header.append(identity,close);dialog.setAttribute('aria-labelledby',name.id);
+      const desc=node('p',tr('Manage provider models and conversation visibility.','إدارة نماذج المزوّد وظهورها في المحادثات.'),'provider-drawer-description');
+      const scroll=node('div','','provider-drawer-scroll');scroll.append(content);
+      const footer=node('footer','','provider-drawer-footer');
+      footer.append(node('small',tr('Personal choices save immediately. Platform choices require Save.','الاختيارات الشخصية تُحفظ فوراً. اختيارات المنصة تتطلب الحفظ.')),button(tr('Close','إغلاق'),()=>dialog.close()));
+      dialog.append(header,desc,scroll,footer);document.body.append(dialog);
+      let outside=false;
+      const isOutside=e=>{const r=dialog.getBoundingClientRect();return e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
+      dialog.addEventListener('pointerdown',e=>{outside=isOutside(e);});
+      dialog.addEventListener('pointercancel',()=>{outside=false;});
+      dialog.addEventListener('click',e=>{if(outside&&isOutside(e))dialog.close();outside=false;});
+      dialog.addEventListener('close',()=>{dialog.remove();if(providerDrawer===dialog)providerDrawer=null;if(trigger?.isConnected)trigger.focus();},{once:true});
+      dialog.showModal();
+      return dialog;
+    }
     function renderConnected(){
+      closeProviderDrawer();
       connectedBox.replaceChildren(node('h2',tr('Connected providers and models','المزوّدون المربوطون والنماذج')));
       const rows=(snapshot?.providers||[]).filter(p=>p.platform||p.personal_connected||
         p.personal_status==='admin_disabled');
@@ -972,35 +1001,33 @@
         connectedBox.append(node('p',tr('No providers are connected yet.','لا توجد مزوّدات مربوطة بعد.')));
       const grid=node('div','','provider-connected-grid');connectedBox.append(grid);
       for(const p of rows){
-        const details=node('details','','provider-connected-detail');
+        const details=node('div','','provider-connected-detail');
         // Always start collapsed. Only the customer's click may expand this list.
         details.open=false;
-        const summary=node('summary','','provider-connected-summary');
+        const summary=node('div','','provider-connected-summary');
         const state=p.platform&&p.personal_connected
           ?tr('Platform models + my personal connection','نماذج المنصة + اتصالي الشخصي')
           :p.platform?tr('Gateway default · locked','افتراضي للمنصة · ثابت')
           :p.personal_status==='admin_disabled'?tr('Suspended by administrator','موقوف من الإدارة')
           :tr('My personal API connection','اتصالي الشخصي بمفتاح API');
-        const source=p.connection_last4
-          ?state+' · '+tr('Saved key ending ','مفتاح محفوظ ينتهي بـ ')+'••••'+p.connection_last4
-          :state;
+        const source=state;
         // Native <details> remains keyboard-accessible. The whole header
         // opens the model list; show an explicit arrow and action hint so
         // users cannot mistake this for a static provider label.
         const summaryInfo=node('div','','provider-summary-info');
         const summaryName=node('strong',p.name||p.id);
         const summaryMeta=node('small',source);
-        summaryInfo.append(summaryName,summaryMeta);
+        summaryInfo.append(summaryName,summaryMeta);if(p.connection_last4){const masked=node('small','••••'+p.connection_last4,'provider-key-mask');masked.dir='ltr';summaryInfo.append(masked);}
         const summaryAction=node('span','','provider-summary-action');
         const count=p.personal_connected?Number(p.model_count||0):
           (p.platform_models||[]).length;
         const countLabel=node('small',count>0?
           count+' '+tr('models','نموذج'):
           tr('Models available on expand','النماذج تظهر عند الفتح'));
-        const openHint=node('span',tr('Show models','عرض النماذج'),'provider-expand-hint');
+        const openHint=button(tr('Manage models','إدارة النماذج'),()=>openModels(openHint));openHint.classList.add('provider-manage-models');
         const chevron=node('span','⌄','provider-expand-chevron');
         chevron.setAttribute('aria-hidden','true');
-        summaryAction.append(countLabel,openHint,chevron);
+        summaryAction.append(countLabel,openHint);
         summary.append(providerBrand(p),summaryInfo,summaryAction);
         const content=node('div','','provider-connected-content');
         const actions=node('div','','manage-actions');
@@ -1029,7 +1056,7 @@
               window.nativeDirectTest?.forget({keepSession:true});
               invalidateOwnedWorkspaceProviders();
               if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
-              if(!alive()||!details.isConnected)return;
+              if(!alive()||!models.isConnected)return;
               await renderModelPanel(p,models,countLabel,'',pendingPlatform);
               if(!p.personal_connected)countLabel.textContent=result.count+' '+tr('catalog models','نموذج في الفهرس');
               details.dataset.modelsLoaded='yes';
@@ -1047,37 +1074,19 @@
         if(p.personal_connected){const edit=button('',()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));edit.title=tr('Replace my API key','استبدال مفتاحي');edit.setAttribute('aria-label',edit.title);edit.append(gridIcon('icon-edit',edit.title));quick.append(edit);
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
         else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
-        const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>{details.open=!details.open;if(details.open)summary.focus();};quick.append(more);
-        if(p.personal_connected){const refresh=button('',async()=>{details.open=true;const target=actions.querySelector('[data-provider-refresh]');if(target&&!target.disabled)target.click();});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.append(gridIcon('icon-refresh',refresh.title));quick.insertBefore(refresh,more);}
-        details.append(summary,content);card.append(details,quick);grid.append(card);
-        details.addEventListener('toggle',()=>{card.classList.toggle('expanded',details.open);});
-        const updateExpandLabel=()=>{
-          openHint.textContent=details.open?
-            tr('Hide models','إخفاء النماذج'):
-            tr('Show models','عرض النماذج');
-          summary.setAttribute('aria-label',(p.name||p.id)+' · '+openHint.textContent);
-        };
-        details.addEventListener('toggle',updateExpandLabel);
-        details.addEventListener('toggle',async()=>{
-          if(!details.open||details.dataset.modelsLoaded||!alive())return;
+        const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>openModels(more);quick.append(more);
+        if(p.personal_connected){const refresh=button('',async()=>{await openModels(refresh);const target=actions.querySelector('[data-provider-refresh]');if(target&&!target.disabled)target.click();});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
+        details.append(summary);card.append(details,quick);grid.append(card);
+        async function openModels(trigger){
+          if(providerDrawer?.open&&providerDrawer.contains(content))return;
+          const dialog=openProviderDrawer(p,content,trigger);
+          if(!dialog)return;
           details.dataset.modelsLoaded='loading';
           models.textContent=tr('Loading saved models…','جارٍ تحميل النماذج المحفوظة…');
-          try{
-            await renderModelPanel(p,models,countLabel);
-            details.dataset.modelsLoaded='yes';
-          }catch(error){
-            delete details.dataset.modelsLoaded;
-            if(details.isConnected){
-              const retry=button(tr('Retry loading models','إعادة عرض النماذج'),()=>{
-                details.open=false;details.open=true;
-              });
-              models.replaceChildren(node('p',error.message||String(error),'connection-error'),retry);
-            }
-          }
-        });
-        // Keep each provider collapsed until its heading is opened explicitly.
-        // The existing toggle handler loads the list only when requested.
-        updateExpandLabel();
+          try{await renderModelPanel(p,models,countLabel);details.dataset.modelsLoaded='yes';}
+          catch(error){delete details.dataset.modelsLoaded;if(dialog.open)models.replaceChildren(node('p',error.message||String(error),'connection-error'),button(tr('Retry','إعادة المحاولة'),async()=>{dialog.close();await openModels(trigger);}));}
+        }
+
       }
       if(platform&&admin()){
         const overview=node('div','','provider-admin-overview');
@@ -1091,18 +1100,18 @@
           }
           const customerGrid=node('div','','provider-admin-customer-grid');overview.append(customerGrid);
           for(const entry of records){
-            const detail=node('details','','provider-connected-detail provider-admin-customer');
-            const header=node('summary','','provider-connected-summary');
+            const detail=node('div','','provider-connected-detail provider-admin-customer provider-grid-card');
+            const header=node('div','','provider-connected-summary');
             const info=node('div','','provider-summary-info');
             info.append(node('strong',(entry.username||entry.user_id)+' · '+entry.provider_id),
               node('small',entry.enabled?tr('Customer link · active','اتصال العميل · مفعّل'):
                 tr('Customer link · suspended','اتصال العميل · موقوف')));
             const label=node('span','','provider-summary-action');
             const count=node('small',tr('Customer models','نماذج العميل'));
-            const hint=node('span',tr('Manage models','إدارة النماذج'),'provider-expand-hint');
+            const hint=button(tr('Manage models','إدارة النماذج'),()=>openCustomer());hint.classList.add('provider-manage-models');
             const arrow=node('span','⌄','provider-expand-chevron');
             arrow.setAttribute('aria-hidden','true');
-            label.append(count,hint,arrow);header.append(info,label);
+            label.append(count,hint);header.append(providerBrand({id:entry.provider_id,name:entry.provider_id}),info,label);
             const content=node('div','','provider-connected-content');
             const actions=node('div','','manage-actions');
             const toggle=button(entry.enabled?
@@ -1129,23 +1138,16 @@
             });
             actions.append(toggle,remove);content.append(actions);
             const modelBox=node('div','','provider-connected-models');content.append(modelBox);
-            detail.append(header,content);customerGrid.append(detail);
-            detail.addEventListener('toggle',async()=>{
-              hint.textContent=detail.open?tr('Hide models','إخفاء النماذج'):
-                tr('Manage models','إدارة النماذج');
-              if(!detail.open||detail.dataset.modelsLoaded||!alive())return;
-              detail.dataset.modelsLoaded='loading';
+            detail.append(header);customerGrid.append(detail);
+            async function openCustomer(){
+              if(providerDrawer?.open&&providerDrawer.contains(content))return;
+              const p={id:entry.provider_id,name:entry.provider_id,personal_connected:true};
+              const dialog=openProviderDrawer(p,content,hint,entry.username||entry.user_id);
+              if(!dialog)return;
               modelBox.textContent=tr('Loading saved models…','جارٍ تحميل النماذج المحفوظة…');
-              try{
-                await renderModelPanel({id:entry.provider_id,name:entry.provider_id,
-                  personal_connected:true},modelBox,count,entry.user_id);
-                detail.dataset.modelsLoaded='yes';
-              }catch(error){
-                delete detail.dataset.modelsLoaded;
-                modelBox.replaceChildren(node('p',error.message||String(error),'connection-error'),
-                  button(tr('Retry','إعادة المحاولة'),()=>{detail.open=false;detail.open=true;}));
-              }
-            });
+              try{await renderModelPanel(p,modelBox,count,entry.user_id);}
+              catch(error){if(dialog.open)modelBox.replaceChildren(node('p',error.message||String(error),'connection-error'),button(tr('Retry','إعادة المحاولة'),()=>{dialog.close();return openCustomer();}));}
+            }
           }
         }).catch(error=>{if(alive()&&overview.isConnected)overview.append(node('p',error.message));});
       }
