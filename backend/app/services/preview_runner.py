@@ -419,7 +419,9 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                               "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/x-icon",
                               "font/woff", "font/woff2", "font/ttf", "font/otf", "application/manifest+json", "text/plain"):
             media_type = "application/octet-stream"
-        if result.get('mode')=='prebuilt_static' and status_code<400:
+        # Dynamic servers can also serve root-relative CSS and JS assets.
+        # Rebase only ticket-scoped browser responses, preserving legacy access.
+        if status_code<400 and (result.get('mode')=='prebuilt_static' or (relay_prefix and media_type in {'text/css','application/javascript','text/javascript'})):
             from .preview_static_artifact import rewrite_references
             prefix=relay_prefix or "/api/workspaces/"+_job_id(workspace)+"/preview/live/"
             body=rewrite_references(body,media_type,prefix,sandbox=result.get('sandbox') is True)
