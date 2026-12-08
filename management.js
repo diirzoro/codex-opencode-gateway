@@ -268,6 +268,7 @@
       'أدخل معرّف المزوّد ومفتاح API الشخصي. لن يظهر أدناه سوى اتصالاتك الخاصة والنماذج التي فعّلتها الإدارة.')));
     const progress=node('p','','provider-loading');progress.setAttribute('role','status');
     progress.setAttribute('aria-live','polite');box.append(progress);
+    let openExistingModelPolicy=null;
     // Admin-only inventory controls reuse this SAME page and the SAME
     // persisted Pi catalog; customer workspaces never download the directory.
     {
@@ -372,18 +373,20 @@
         makeControl(tr('Select none','إلغاء الكل'),()=>setChecked(false)),
         saveModels,resetModels);
       modelControls.append(toolbar,modelsList);
-      const loadModels=makeControl(tr('Load all provider models','جلب جميع نماذج المزوّد'),async()=>{
+      async function readModels(refreshCatalog){
+
         const providerId=providerPick.value;
         if(!providerId)return;
         providerPick.disabled=true;
         loadModels.disabled=true;
+        loadSavedModels.disabled=true;
         modelControls.hidden=true;
         modelStatus.textContent=tr('Reading models from installed Pi…',
           'جارٍ تحميل كتالوج النماذج…');
         try{
           const base=canCurate?'/api/admin/ai-catalog/providers/':'/api/opencode/catalog/providers/';
           const data=await api(base+encodeURIComponent(providerId)+
-            (canCurate?'/models?refresh=true':'/models'));
+            (canCurate&&refreshCatalog?'/models?refresh=true':'/models'));
           if(!alive())return;
           selection.clear();modelsList.replaceChildren();
           const fragment=document.createDocumentFragment();
@@ -410,8 +413,10 @@
           modelStatus.textContent=canCurate?tr('Select allowed models and save.',
             'حدد النماذج المسموحة ثم احفظ.'):'';
         }catch(error){modelStatus.textContent=error.message||String(error);}
-        finally{loadModels.disabled=false;providerPick.disabled=false;}
-      });
+        finally{loadModels.disabled=false;loadSavedModels.disabled=false;providerPick.disabled=false;}
+      }
+      const loadModels=makeControl(tr('Load all provider models','جلب جميع نماذج المزوّد'),()=>readModels(true));
+      const loadSavedModels=makeControl(tr('Read saved models without refresh','قراءة النماذج المحفوظة دون تحديث'),()=>readModels(false));
       function filterCatalog(){
         const query=search.value.trim().toLowerCase();
         let shown=0;
@@ -431,18 +436,35 @@
         modelsList.replaceChildren();
         modelStatus.textContent='';
       });
-      curate.append(providerPick,loadModels,modelStatus,modelControls);
+      curate.append(providerPick,loadModels,loadSavedModels,modelStatus,modelControls);
+      let choicesPending=null;
+      function ensureProviderChoices(){
+        if(providerPick.options.length>1)return Promise.resolve();
+        if(!choicesPending)choicesPending=api('/api/opencode/catalog/providers?pi_supported=true').then(data=>{
+          if(!alive())return;
+          for(const item of data.connectable||[]){
+            const option=document.createElement('option');
+            option.value=item.id;option.textContent=item.name||item.id;
+            providerPick.append(option);
+          }
+        }).finally(()=>{choicesPending=null;});
+        return choicesPending;
+      }
       curate.addEventListener('toggle',()=>{
-        if(!curate.open||providerPick.options.length>1)return;
-        api('/api/opencode/catalog/providers?pi_supported=true').then(data=>{
-        if(!alive())return;
-        for(const item of data.connectable||[]){
-          const option=document.createElement('option');
-          option.value=item.id;option.textContent=item.name||item.id;
-          providerPick.append(option);
-        }
-      }).catch(error=>{if(alive())modelStatus.textContent=error.message||String(error);});
+        if(curate.open)ensureProviderChoices().catch(error=>{if(alive())modelStatus.textContent=error.message||String(error);});
       });
+      if(canCurate)openExistingModelPolicy=async providerId=>{
+        await ensureProviderChoices();
+        if(!alive()||!admin())return false;
+        if(!Array.from(providerPick.options).some(option=>option.value===providerId))
+          throw new Error(tr('Provider not available in the existing Pi policy.','المزود غير متاح في سياسة Pi الحالية.'));
+        if(providerPick.disabled||saveModels.disabled||resetModels.disabled)
+          throw new Error(tr('Finish the current model operation first.','أكمل عملية النماذج الحالية أولاً.'));
+        curate.open=true;
+        providerPick.value=providerId;
+        providerPick.dispatchEvent(new Event('change'));
+        return true;
+      };
       if(canCurate)showInventory().catch(error=>{if(alive())status.textContent=error.message||String(error);});
     }
     const connectedBox=section(body,tr('Connected providers and models','المزوّدون المربوطون والنماذج'));
@@ -1063,6 +1085,15 @@
                 }
               });
               section.append(review,reviewStatus);
+              section.append(button(tr('Open administrator model policy','فتح سياسة اعتماد النماذج'),async()=>{
+                if(!openExistingModelPolicy||!dialog.open)return;
+                if(await openExistingModelPolicy(item.provider_id)&&alive()&&dialog.open){
+                  dialog.close();
+                  // Focus after dialog close so its focus restoration cannot hide the policy.
+                  const policy=body.querySelector('.provider-model-catalog')?.closest('details');
+                  if(policy){policy.scrollIntoView({block:'start'});policy.querySelector('select')?.focus();}
+                }
+              }));
             }
             if(item.truncated)section.append(node('small',tr('First 100 candidates shown','عرض أول 100 نموذج مرشح')));
             if(item.status==='compared'){
