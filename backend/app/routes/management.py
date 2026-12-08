@@ -2702,6 +2702,8 @@ _NOTIFICATION_ACTIONS = {
 @router.get("/notifications")
 def in_app_notifications(user: User = Depends(require_user), db: Session = Depends(get_db),
                          after: int = Query(0, ge=0)):
+    from ..models import Subscription, PreviewRuntimeLease, HomepageItem, ExecutionEvent, WorkspaceSession
+    from sqlalchemy import or_
     administrator = user.role in {"admin", "owner"}
     allowed_actions = list(_NOTIFICATION_ACTIONS) if administrator else [
         action for action, definition in _NOTIFICATION_ACTIONS.items() if definition[3]]
@@ -2719,5 +2721,64 @@ def in_app_notifications(user: User = Depends(require_user), db: Session = Depen
         items.append({"id": event.id, "category": category, "title_en": en,
                       "title_ar": ar, "created_at": event.created_at,
                       "unread": event.id > after})
-    return {"items": items, "unread": unread,
+    # Current-state alerts have stable source identities, separate from audit IDs.
+    # No billing mutation, provider calls, tokens, project content or new tables.
+    checked = now()
+    alerts = []
+    def add(key, category, en, ar, stamp):
+        alerts.append({"key": key, "category": category, "title_en": en,
+                       "title_ar": ar, "created_at": stamp})
+    scope = [] if administrator else [Subscription.user_id == user.id]
+    for sub in db.scalars(select(Subscription).where(*scope,
+            Subscription.plan_id.is_not(None),
+            Subscription.status.in_(["active", "cancelled", "expired"]),
+            Subscription.current_period_end >= checked - timedelta(days=7),
+            Subscription.current_period_end <= checked + timedelta(days=7))
+            .order_by(Subscription.current_period_end).limit(100)):
+        stamp = aware(sub.current_period_end)
+        expired = stamp <= checked
+        add("subscription:"+str(sub.id)+":"+stamp.isoformat()+":"+str(expired), "billing",
+            "Subscription expired" if expired else "Subscription expires within seven days",
+            "انتهى الاشتراك" if expired else "ينتهي الاشتراك خلال سبعة أيام",
+            min(stamp, checked))
+    scope = [] if administrator else [GithubConnection.user_id == user.id]
+    for link in db.scalars(select(GithubConnection).where(*scope,
+            GithubConnection.suspended.is_(False),
+            or_(GithubConnection.refresh_token_expires_at <= checked + timedelta(days=7),
+                (GithubConnection.refresh_token.is_(None) &
+                 (GithubConnection.token_expires_at <= checked + timedelta(days=7)))))
+            .limit(100)):
+        expiry = link.refresh_token_expires_at if link.refresh_token else link.token_expires_at
+        if expiry is None:
+            continue
+        stamp = aware(expiry)
+        expired = stamp <= checked
+        add("github:"+str(link.id)+":"+stamp.isoformat()+":"+str(expired), "github",
+            "GitHub authorization expired" if expired else "GitHub authorization expires soon",
+            "انتهى تفويض GitHub" if expired else "اقترب انتهاء تفويض GitHub",
+            min(stamp, checked))
+    scope = [] if administrator else [PreviewRuntimeLease.user_id == user.id]
+    for lease in db.scalars(select(PreviewRuntimeLease).where(*scope,
+            PreviewRuntimeLease.state == "failed",
+            PreviewRuntimeLease.updated_at >= checked - timedelta(days=30))
+            .order_by(PreviewRuntimeLease.updated_at.desc()).limit(100)):
+        add("preview:"+str(lease.id)+":"+str(lease.generation), "preview",
+            "Preview failed", "تعذر تشغيل المعاينة", lease.updated_at)
+    scope = [] if administrator else [WorkspaceSession.user_id == user.id]
+    for event in db.scalars(select(ExecutionEvent).join(WorkspaceSession,
+            WorkspaceSession.id == ExecutionEvent.session_id).where(*scope,
+            ExecutionEvent.kind == "failed",
+            ExecutionEvent.created_at >= checked - timedelta(days=30))
+            .order_by(ExecutionEvent.id.desc()).limit(100)):
+        add("execution:"+str(event.id), "preview",
+            "Workspace execution failed", "تعذر تنفيذ مهمة مساحة العمل", event.created_at)
+    for item in db.scalars(select(HomepageItem).where(
+            HomepageItem.enabled.is_(True), HomepageItem.item_type.in_(["announcement", "update"]),
+            or_(HomepageItem.starts_at.is_(None), HomepageItem.starts_at <= checked),
+            or_(HomepageItem.ends_at.is_(None), HomepageItem.ends_at > checked),
+            HomepageItem.updated_at >= checked - timedelta(days=30))
+            .order_by(HomepageItem.updated_at.desc()).limit(50)):
+        add("announcement:"+str(item.id)+":"+str(item.updated_at), "platform",
+            item.title_en, item.title_ar, item.updated_at)
+    return {"items": items, "unread": unread, "alerts": alerts,
             "latest": rows[0].id if rows else 0}
