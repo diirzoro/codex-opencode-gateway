@@ -1091,14 +1091,19 @@
           let pending=[];
           const summary=node('div','','provider-extra-controls');
           function renderDiscovery(result){
-          const providers=(result.providers||[]).filter(item=>item.status==='compared'&&item.new_count>0);
+          const allProviders=result.providers||[];
+          const providers=allProviders.filter(item=>item.status==='compared'&&item.new_count>0);
+          const current=allProviders.filter(item=>item.status==='compared'&&item.new_count===0);
+          const unavailable=allProviders.filter(item=>item.status!=='compared');
           scroll.replaceChildren();
           summary.replaceChildren(node('p',tr('Connected providers checked: ','المزودون المرتبطون المفحوصون: ')+result.provider_count),
             node('p',tr('Compared successfully: ','تمت مقارنتهم: ')+result.compared_count),
-            node('strong',tr('New models: ','النماذج الجديدة: ')+result.new_count));
+            node('strong',tr('New models: ','النماذج الجديدة: ')+result.new_count),
+            node('p',tr('Up to date: ','لا توجد نماذج جديدة: ')+current.length+' · '+tr('Unavailable source: ','تعذّرت المقارنة: ')+unavailable.length));
           if(result.checked_at)summary.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
           scroll.append(summary);
           pending=[];
+          if(providers.length)scroll.append(node('h3',tr('New models available','مزودون لديهم نماذج جديدة')));
           for(const item of providers){
             const section=node('details','','provider-extra-controls');
             section.open=providers.length===1;
@@ -1121,7 +1126,29 @@
             section.append(outcome);scroll.append(section);
             if(modelRows.size)pending.push({item,modelRows,outcome});
           }
-          if(!pending.length)scroll.append(node('p',tr('No new models found.','لا توجد نماذج جديدة مكتشفة.')));
+          if(!pending.length)scroll.append(node('p',tr('No new models found in comparable sources.','لا توجد نماذج جديدة في المصادر التي أمكن مقارنتها.')));
+          function statusGroup(items,title,describe,color){
+            if(!items.length)return;
+            const group=node('details','','provider-extra-controls');group.open=true;
+            const heading=node('summary',title+' ('+items.length+')');
+            group.append(heading);
+            for(const item of items){
+              const line=node('div');line.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;border-bottom:1px solid var(--border,#ddd)';
+              const values=node('div');values.style.cssText='display:flex;flex-direction:column;gap:4px;text-align:end';
+              const state=node('strong',describe(item));state.style.color=color;
+              values.append(state,node('small',item.saved_count+' '+tr('saved models','نموذج محفوظ')));
+              line.append(node('strong',item.provider_id),values);group.append(line);
+            }
+            scroll.append(group);
+          }
+          statusGroup(current,tr('No new models','مزودون لا توجد لهم نماذج جديدة'),
+            item=>item.returning_count>0?tr('No new IDs; previously saved inactive models exist','لا توجد معرفات جديدة؛ توجد نماذج محفوظة غير نشطة'):tr('No new models found','لا توجد نماذج جديدة'),'var(--text-secondary,#64748b)');
+          statusGroup(unavailable,tr('Could not check','مزودون تعذّر فحصهم'),item=>{
+            if(item.status==='not_listed')return tr('No matching source or official source unavailable','لا يوجد مصدر مطابق أو تعذّر الوصول للمصدر الرسمي');
+            if(item.status==='no_data')return tr('Source contains no valid models','المصدر لا يحتوي نماذج صالحة للمقارنة');
+            if(item.status==='limit_exceeded')return tr('Source exceeds safety limit','بيانات المصدر تتجاوز حد الفحص الآمن');
+            return tr('Comparison unavailable','المقارنة غير متاحة');
+          },'#b45309');
           }
           renderDiscovery(result);
           const footer=node('footer','','provider-drawer-footer');
