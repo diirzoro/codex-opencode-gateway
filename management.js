@@ -1063,18 +1063,28 @@
           header.append(title,button('×',()=>dialog.close()));
           const desc=node('p',tr('Source: models.dev. Discovery only; runtime compatibility is not verified.','المصدر: models.dev. اكتشاف فقط، ولم يتم التحقق من توافق التشغيل.'));
           const scroll=node('div','','provider-drawer-scroll');
-          const providers=(result.providers||[]).filter(item=>item.status==='compared'&&item.new_count>0);
+          let pending=[];
           const summary=node('div','','provider-extra-controls');
-          summary.append(node('p',tr('Providers checked: ','المزودون المفحوصون: ')+result.provider_count),
+          function renderDiscovery(result){
+          const providers=(result.providers||[]).filter(item=>item.status==='compared'&&item.new_count>0);
+          scroll.replaceChildren();
+          summary.replaceChildren(node('p',tr('Providers checked: ','المزودون المفحوصون: ')+result.provider_count),
             node('p',tr('Compared successfully: ','تمت مقارنتهم: ')+result.compared_count),
             node('strong',tr('New models: ','النماذج الجديدة: ')+result.new_count));
           if(result.checked_at)summary.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
           scroll.append(summary);
-          const pending=[];
+          pending=[];
           for(const item of providers){
             const section=node('details','','provider-extra-controls');
             section.open=providers.length===1;
-            section.append(node('summary',item.provider_id+' · '+tr('Existing: ','الموجودة سابقاً: ')+item.saved_count+' · '+tr('New: ','الجديدة: ')+item.new_count));
+            const heading=node('summary');
+            heading.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 4px;cursor:pointer';
+            const totals=node('span');totals.style.cssText='display:flex;flex-direction:column;gap:4px;text-align:end';
+            const newCount=node('strong','+'+item.new_count+' '+tr('new','جديدة'));newCount.style.color='#15803d';
+            totals.append(newCount,node('small',item.saved_count+' '+tr('existing','موجودة سابقاً')));
+            heading.append(node('strong',item.provider_id),totals);
+            section.style.cssText='border:0;border-bottom:1px solid var(--border, #ddd);border-radius:0;padding:4px 0';
+            section.append(heading);
             const modelRows=new Map();
             for(const model of item.new_models||[]){
               const line=node('p',model.name+' · '+model.id);
@@ -1087,6 +1097,8 @@
             if(modelRows.size)pending.push({item,modelRows,outcome});
           }
           if(!pending.length)scroll.append(node('p',tr('No new models found.','لا توجد نماذج جديدة مكتشفة.')));
+          }
+          renderDiscovery(result);
           const footer=node('footer','','provider-drawer-footer');
           const applyStatus=node('p','','provider-picker-help');applyStatus.setAttribute('role','status');
           const apply=button(tr('Execute update for all new models','تنفيذ تحديث جميع النماذج الجديدة'),async()=>{
@@ -1094,14 +1106,13 @@
             applyStatus.textContent=tr('Saving external catalog…','جارٍ حفظ الفهرس الخارجي…');
             const receipt=await api('/api/admin/ai-catalog/external-save',{method:'POST'});
             if(!alive()||!dialog.open)return;
-            const byProvider=new Map((receipt.providers||[]).map(row=>[row.provider_id,row]));
-            for(const entry of pending){
-              const row=byProvider.get(entry.item.provider_id);
-              entry.outcome.textContent=row?.status==='saved'
-                ?tr('Saved outside Pi: ','محفوظة خارج Pi: ')+row.saved_external
-                :tr('External source unavailable','المصدر الخارجي غير متاح');
+            if(receipt.database_verified!==true){
+              applyStatus.textContent=tr('Server did not confirm database persistence. Check deployed release.','لم يؤكد الخادم الحفظ في قاعدة البيانات. تحقق من النسخة المنشورة.');
+              return;
             }
-            applyStatus.textContent=tr('New models saved outside Pi: ','النماذج الجديدة المحفوظة خارج Pi: ')+receipt.saved_external;
+            renderDiscovery(receipt.discovery);
+            applyStatus.textContent=tr('Saved: ','تم الحفظ: ')+receipt.saved_external+' · '+tr('Active in database: ','النشطة في قاعدة البيانات: ')+receipt.active_saved_count+' · '+tr('Remaining new models: ','المتبقية: ')+receipt.discovery.new_count;
+            if(!pending.length)apply.hidden=true;
             if(alive()&&dialog.open){
               window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();
               if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});

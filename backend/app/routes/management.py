@@ -2102,9 +2102,27 @@ def ai_admin_save_external_models(actor: User = Depends(require_admin),
                               if provider_id == pid and model.active)
     audit(db, actor, "ai.external_catalog.saved")
     db.commit()
+    # Verify committed rows, not the in-memory insert list, against the exact
+    # source snapshot used by this save. No second remote fetch is required.
+    saved, inactive = {}, {}
+    for pid, mid, active in db.execute(select(
+            AiProviderModel.provider_id, AiProviderModel.model_id, AiProviderModel.active).where(
+            AiProviderModel.provider_id.in_(providers))):
+        (saved if active else inactive).setdefault(pid, set()).add(mid)
+    remaining = _ai_compare_external_models(set(providers), saved, payload, inactive=inactive)
+    expected = {(pid, mid) for (pid, mid), model in existing.items()
+                if model.active and _ai_is_external_candidate(model)}
+    verified = all(mid in saved.get(pid, set()) for pid, mid in expected)
+    discovery = {"provider_count": len(remaining),
+                 "compared_count": sum(r["status"] == "compared" for r in remaining),
+                 "new_count": sum(r["new_count"] or 0 for r in remaining),
+                 "checked_at": now().isoformat(), "providers": remaining}
+    db.rollback()
     _ai_pi_invalidate()
     return {"source": "models.dev", "saved_external": sum(r["saved_external"] for r in results),
-            "providers": results, "runtime_verified": False}
+            "providers": results, "runtime_verified": False,
+            "database_verified": verified, "active_saved_count": sum(map(len, saved.values())),
+            "discovery": discovery}
 
 
 @router.get("/admin/ai-catalog/providers/{provider_id}/external-models")
