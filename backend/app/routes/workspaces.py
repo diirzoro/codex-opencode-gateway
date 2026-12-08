@@ -366,6 +366,90 @@ def workspace(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Sessi
     payload["native_directory"]=str(manager.root_for(row,allow_expired=True))
     return payload
 
+class GitCommitRequest(BaseModel):
+    model_config=ConfigDict(extra="forbid",str_strip_whitespace=True)
+    message: str=Field(min_length=1,max_length=500,pattern=r"^[^\x00]+$")
+
+
+def _git_project(db,user,workspace_id):
+    workspace=manager.owned(db,Workspace,workspace_id,user.id)
+    project=manager.owned(db,Project,workspace.project_id,user.id)
+    if project.archived_at is not None:
+        raise HTTPException(409,"Project is archived")
+    return workspace,project
+
+
+def _git_remote(db,user,project):
+    require_advanced(db,user)
+    if project.source_type!="github" or not manager.valid_repository(project.repository) or not manager.valid_branch(project.remote_branch):
+        raise HTTPException(409,"No linked GitHub repository and branch")
+    connection=github.connection_for(db,user)
+    if connection.installation_id!=project.github_installation_id:
+        raise HTTPException(403,"GitHub installation mismatch")
+    repo=github.authorized_repository(connection,project.repository)
+    if repo["id"]!=project.github_repository_id or repo["clone_url"]!="https://github.com/"+project.repository+".git":
+        raise HTTPException(403,"GitHub repository identity mismatch")
+    return repo["clone_url"],project.remote_branch,github.installation_token(connection)
+
+
+def _git_origin(request):
+    if not same_origin(request.headers.get("origin"),settings.public_base_url):
+        raise HTTPException(403,"Git operation requires the Gateway origin")
+
+
+@router.get("/workspaces/{workspace_id}/git/status")
+def workspace_git_status(workspace_id:uuid.UUID,user:User=Depends(require_user),db:Session=Depends(get_db)):
+    workspace,project=_git_project(db,user,workspace_id)
+    result=manager.status(workspace)
+    access=False
+    if project.source_type=="github":
+        try:
+            _git_remote(db,user,project)
+            access=True
+        except HTTPException:
+            pass
+    return {**result,"repository":project.repository,"remote_branch":project.remote_branch,
+            "github_access":access,"push_available":bool(access and result.get("head") and result.get("ahead",0)>0 and not result.get("behind",0) and result.get("branch")==project.remote_branch)}
+
+
+@router.post("/workspaces/{workspace_id}/git/commit")
+def workspace_git_commit(workspace_id:uuid.UUID,data:GitCommitRequest,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
+    _git_origin(request)
+    workspace,project=_git_project(db,user,workspace_id)
+    require_advanced(db,user)
+    if project.source_type!="github":
+        raise HTTPException(409,"Not a linked GitHub project")
+    return manager.commit(workspace,user,data.message)
+
+
+@router.post("/workspaces/{workspace_id}/git/push")
+def workspace_git_push(workspace_id:uuid.UUID,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
+    _git_origin(request)
+    workspace,project=_git_project(db,user,workspace_id)
+    url,branch,token=_git_remote(db,user,project)
+    state=manager.status(workspace)
+    if state.get("branch")!=branch or not state.get("head") or state.get("behind",0):
+        raise HTTPException(409,"Selected branch differs or has diverged; local commits preserved")
+    manager.push_remote(workspace,url,branch,token)
+    return {"pushed":True,"branch":branch,"head":state["head"]}
+
+
+@router.post("/workspaces/{workspace_id}/git/sync")
+def workspace_git_sync(workspace_id:uuid.UUID,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
+    _git_origin(request)
+    workspace,project=_git_project(db,user,workspace_id)
+    url,branch,token=_git_remote(db,user,project)
+    if manager.status(workspace).get("branch")!=branch:
+        raise HTTPException(409,"Selected branch differs")
+    return manager.sync_remote(workspace,url,branch,token)
+
+
+@router.get("/workspaces/{workspace_id}/diff")
+def workspace_diff(workspace_id:uuid.UUID,path:str|None=None,user:User=Depends(require_user),db:Session=Depends(get_db)):
+    workspace,project=_git_project(db,user,workspace_id)
+    return manager.diff(workspace,path)
+
+
 @router.post("/workspaces/{workspace_id}/attachments/pi-preflight")
 async def pi_attachment_preflight(workspace_id:uuid.UUID,request:Request,
                                   file:UploadFile=File(...),
