@@ -968,6 +968,16 @@ def _ai_connection_payload(row):
             "connected": row.auth_status == "verified", "verified": row.auth_status == "verified"}
 
 
+def _ai_connection_new_until(record, *, checked_at=None):
+    linked_at = getattr(record, "linked_at", None)
+    if linked_at is None:
+        return None
+    checked_at = checked_at or now()
+    linked_at = aware(linked_at)
+    expires = linked_at + timedelta(days=7)
+    return expires if linked_at <= checked_at < expires else None
+
+
 def _ai_saved_model_counts(db, provider_ids):
     """Read actual active catalog rows once for a group of provider cards."""
     counts = {}
@@ -1050,7 +1060,12 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
                 if mid in shared["models"]}
         stale = (not provider.models_synced_at or
                  checked_at - aware(provider.models_synced_at) > timedelta(days=_AI_STALE_DAYS))
+        badge_expiries = [expiry for expiry in (
+            _ai_connection_new_until(record, checked_at=checked_at),
+            _ai_connection_new_until(shared["connection"], checked_at=checked_at) if shared else None
+        ) if expiry is not None]
         item = {"id": provider.id, "name": provider.name,
+                "new_until": max(badge_expiries, default=None),
                 "model_count": catalog_counts.get(provider.id, {}).get("total", 0),
                 "pi_model_count": catalog_counts.get(provider.id, {}).get("pi", 0),
                 "external_model_count": catalog_counts.get(provider.id, {}).get("external", 0),
@@ -1165,6 +1180,7 @@ def ai_admin_connections(_: User = Depends(require_admin),
         {"user_id": str(row.user_id), "username": username,
          "provider_id": row.provider_id, "auth_status": row.auth_status,
          "enabled": row.auth_status == "verified",
+         "new_until": _ai_connection_new_until(row) if row.auth_status == "verified" else None,
          "model_count": counts.get(row.provider_id, {}).get("total", 0),
          "pi_model_count": counts.get(row.provider_id, {}).get("pi", 0),
          "external_model_count": counts.get(row.provider_id, {}).get("external", 0)}
@@ -1353,7 +1369,7 @@ def _ai_save(data, user, db, replace=False):
         existing = AiUserConnection(user_id=user.id, provider_id=data.provider_id,
                                     ciphertext=cipher, last4=data.api_key[-4:],
                                     auth_status="verified", credit_status=credit,
-                                    verified_at=now())
+                                    verified_at=now(), linked_at=now())
         db.add(existing)
     else:
         existing.ciphertext = cipher

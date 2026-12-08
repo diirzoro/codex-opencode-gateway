@@ -595,3 +595,14 @@ def test_single_external_save_rejects_unlinked_before_fetch(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         management._ai_save_connected_external_models(db, None, provider_id="fixture")
     assert exc.value.status_code == 404
+
+
+def test_new_provider_badge_expires_after_seven_days():
+    from datetime import datetime, timedelta, timezone
+    linked = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    record = SimpleNamespace(linked_at=linked, verified_at=linked + timedelta(days=5))
+    assert management._ai_connection_new_until(record, checked_at=linked) == linked + timedelta(days=7)
+    assert management._ai_connection_new_until(record, checked_at=linked + timedelta(days=6)) == linked + timedelta(days=7)
+    assert management._ai_connection_new_until(record, checked_at=linked + timedelta(days=7)) is None
+    assert management._ai_connection_new_until(record, checked_at=linked - timedelta(seconds=1)) is None
+    assert management._ai_connection_new_until(SimpleNamespace(linked_at=None), checked_at=linked) is None

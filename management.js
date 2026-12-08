@@ -485,11 +485,20 @@
     const connectedBox=section(body,tr('Connected providers and models','المزوّدون المربوطون والنماذج'));
     // Provider credentials are account-wide and must not switch projects.
     let snapshot=null;
+    function newProviderBadge(until){
+      const expires=Date.parse(until||'');
+      if(!Number.isFinite(expires)||expires<=Date.now())return null;
+      const badge=node('span',tr('New','جديد'),'provider-card-state provider-new-badge');
+      badge.style.cssText='background:#dcfce7;color:#166534;border:1px solid #86efac;padding:3px 9px;border-radius:999px;font-weight:700;white-space:nowrap';
+      badge.title=tr('Recently connected · until ','مضاف حديثاً · حتى ')+new Date(expires).toLocaleString(lang);
+      return badge;
+    }
     async function accountCatalogRows(){
       const result=await api('/api/opencode/catalog/providers?connected_only=true&include_connected_models=true');
       return (result.all||[]).filter(p=>p&&typeof p.id==='string').map(p=>({
         id:p.id,name:p.name||p.id,model_count:p.model_count||0,
         pi_model_count:p.pi_model_count||0,external_model_count:p.external_model_count||0,
+        new_until:p.new_until||null,
         connected:p.connected===true,personal_connected:p.personal_connected===true,
         personal_status:p.personal_status||'not_connected',
         platform:p.platform===true,platform_models:p.platform_models||[],
@@ -1193,7 +1202,7 @@
         const visible=node('small','','provider-visible-count');visible.append(gridIcon('icon-eye'));
         const metrics=node('div','','provider-card-metrics');metrics.append(countLabel,visible);
         const catalogMeta=node('div','','provider-picker-help');catalogMeta.append(breakdown,node('span',' · '),availableLabel);
-        const brandRow=node('div','','provider-brand-row');const badge=node('span',p.connected&&p.allowed?tr('Connected','متصل'):tr('Suspended','موقوف'),'provider-card-state'+(p.connected&&p.allowed?'':' provider-state-off'));brandRow.append(providerBrand(p),badge);
+        const brandRow=node('div','','provider-brand-row');const badge=node('span',p.connected&&p.allowed?tr('Connected','متصل'):tr('Suspended','موقوف'),'provider-card-state'+(p.connected&&p.allowed?'':' provider-state-off'));const newBadge=newProviderBadge(p.new_until);brandRow.append(providerBrand(p));const states=node('div');states.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';if(newBadge)states.append(newBadge);states.append(badge);brandRow.append(states);
         summaryAction.append(openHint);
         summary.append(brandRow,summaryInfo,metrics,catalogMeta,summaryAction);
         const content=node('div','','provider-connected-content');
@@ -1276,6 +1285,7 @@
               node('small',entry.enabled?tr('Customer link · active','اتصال العميل · مفعّل'):
                 tr('Customer link · suspended','اتصال العميل · موقوف')));
             const label=node('span','','provider-summary-action');
+            const newBadge=newProviderBadge(entry.new_until);if(newBadge)info.append(newBadge);
             const count=node('small',entry.model_count+' '+tr('catalog models','نموذج محفوظ'));
             info.append(node('small','Pi: '+entry.pi_model_count+' · '+tr('External: ','خارج Pi: ')+entry.external_model_count));
             const hint=button(tr('Manage models','إدارة النماذج'),()=>openCustomer());hint.classList.add('provider-manage-models');

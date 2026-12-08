@@ -215,4 +215,5 @@ class AiUserConnection(Base):
     auth_status: Mapped[str] = mapped_column(String(40), nullable=False, default="verified")
     credit_status: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
