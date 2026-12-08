@@ -657,7 +657,9 @@ class WorkerHandler(BaseHTTPRequestHandler):
                         self.reply(200, {'status':204,'type':'text/plain','body':''})
                         return
                     api_path=request.get('path','/').split('?',1)[0]
-                    sandbox_api=job.get('sandbox') and (api_path=='/api' or api_path.startswith('/api/'))
+                    # Only running, isolated Node/Python containers may receive API writes.
+                    # Static artifacts retain their read-only contract.
+                    sandbox_api=bool(cid) and job.get('family') in {'node','python'} and (api_path=='/api' or api_path.startswith('/api/'))
                     if method not in {'GET','HEAD'} and (not sandbox_api or expected is None):
                         self.reply(403,{'error':'unsupported_framework'})
                         return
@@ -675,7 +677,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                                 job['sandbox_cookie_jar']=jar
                             result=self.server.provisioner.fetch_sandbox_api(cid,job_id,request['path'],method=method,cookie_jar=jar,
                                 encoded=request.get('request_body',''),content_type=request.get('content_type',''),
-                                authorization=request.get('authorization',''), **({'family':'node'} if job.get('node_postgres') else {}))
+                                authorization=request.get('authorization',''), **({'family':'node'} if job.get('family')=='node' else {}))
                     elif method=='HEAD' and not job.get('artifact_root'):
                         result=self.server.provisioner.fetch(cid,job_id,job['family'],request.get('path','/'))
                     else:
