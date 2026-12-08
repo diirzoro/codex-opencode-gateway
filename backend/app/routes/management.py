@@ -1949,6 +1949,76 @@ def ai_admin_refresh_catalog(_: User = Depends(require_admin)):
                 "pi_refreshed": pi_ok}
 
 
+def _ai_compare_external_models(provider_ids, saved, payload):
+    """Discovery only: external metadata cannot authorize or publish a Pi model."""
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid external model catalog")
+    results = []
+    for pid in sorted(provider_ids):
+        item = payload.get(pid)
+        known = saved.get(pid, set())
+        if not isinstance(item, dict) or item.get("id") != pid or not isinstance(item.get("models"), dict):
+            results.append({"provider_id": pid, "status": "not_listed", "saved_count": len(known),
+                            "external_count": None, "new_count": None, "new_models": []})
+            continue
+        incoming = item["models"]
+        if len(incoming) > 10000:
+            results.append({"provider_id": pid, "status": "limit_exceeded", "saved_count": len(known),
+                            "external_count": None, "new_count": None, "new_models": []})
+            continue
+        ids = {mid for mid, info in incoming.items() if isinstance(mid, str)
+               and 0 < len(mid) <= 300 and isinstance(info, dict) and info.get("id") == mid}
+        if not ids:
+            results.append({"provider_id": pid, "status": "no_data", "saved_count": len(known),
+                            "external_count": None, "new_count": None, "new_models": []})
+            continue
+        new = sorted(ids - known)
+        results.append({"provider_id": pid, "status": "compared", "saved_count": len(known),
+                        "external_count": len(ids), "new_count": len(new),
+                        "new_models": [{"id": mid, "name": str(incoming[mid].get("name") or mid)[:300]}
+                                       for mid in new[:100]], "truncated": len(new) > 100})
+    return results
+
+
+@router.post("/admin/ai-catalog/external-discovery")
+def ai_admin_external_discovery(actor: User = Depends(require_admin),
+                                db: Session = Depends(get_db)):
+    """Explicit independent comparison of ALL saved/linked providers.
+    No Pi call, inference, customer credentials, publishing or deletion.
+    Reuse the existing fixed public metadata origin and advisory lock.
+    """
+    _ai_schema(db)
+    if not db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(732062612)")).scalar_one():
+        raise HTTPException(409, "External catalog maintenance is already running")
+    ids = set(db.scalars(select(AiProviderCatalog.id)))
+    ids.update(db.scalars(select(AiUserConnection.provider_id).distinct()))
+    if len(ids) > 2000:
+        raise HTTPException(422, "Saved provider count exceeds discovery limit")
+    saved = {}
+    for pid, mid in db.execute(select(AiProviderModel.provider_id, AiProviderModel.model_id).where(
+            AiProviderModel.provider_id.in_(ids), AiProviderModel.active.is_(True))):
+        saved.setdefault(pid, set()).add(mid)
+    try:
+        with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+            with client.stream("GET", "https://models.dev/api.json", headers={"Cache-Control": "no-cache"}) as response:
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > 32 * 1024 * 1024:
+                        raise ValueError("External catalog exceeds size limit")
+        results = _ai_compare_external_models(ids, saved, json.loads(body))
+    except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
+        db.rollback()
+        raise HTTPException(503, "External model discovery unavailable; saved catalog unchanged") from None
+    audit(db, actor, "ai.external_catalog.discovered")
+    db.commit()
+    return {"source": "models.dev", "checked_at": now().isoformat(),
+            "provider_count": len(results), "compared_count": sum(r["status"] == "compared" for r in results),
+            "new_count": sum(r["new_count"] or 0 for r in results), "providers": results,
+            "catalog_changed": False, "runtime_verified": False}
+
+
 @router.get("/admin/ai-defaults")
 def ai_platform_default_status(_: User = Depends(require_admin),
                                db: Session = Depends(get_db)):
