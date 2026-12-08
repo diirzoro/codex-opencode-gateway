@@ -2429,3 +2429,10 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .gateway-notification-item{display:flex;flex-direction:column;gap:5px;padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
 .gateway-notification-item.unread{background:var(--panel2);border-inline-start:3px solid var(--primary);}
 .gateway-notification-item small,.gateway-notification-status{color:var(--muted);font-size:12px;}
+
+/* Keep publication visible below the scrolling model list. */
+.provider-drawer-footer .provider-publish-actions{flex:1 0 100%;display:flex;flex-direction:column;gap:6px;width:100%;}
+.provider-publish-actions .provider-publish-save{width:100%;min-height:44px;background:#15803d;color:#fff;border:1px solid #15803d;font-weight:700;justify-content:center;}
+.provider-publish-actions .provider-publish-save:disabled{opacity:.6;cursor:default;}
+.provider-publish-status[data-dirty="true"]{color:#b45309;font-weight:600;}
+.provider-drawer-footer:has(.provider-publish-actions){flex-wrap:wrap;}

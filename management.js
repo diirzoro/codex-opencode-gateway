@@ -865,25 +865,37 @@
       const clearAll=button(tr('Deselect all','إلغاء تحديد الكل'),()=>bulk(false));
       const list=node('div','','provider-model-choice-list'),items=[];
       const platformChoices=new Map();
-      let saving=false, platformSavePending=false;
-      async function savePlatformSelection(){
+      let saving=false;
+      const saveStatus=node('small','','provider-publish-status');
+      saveStatus.setAttribute('role','status');
+      const save=button(tr('Save and publish models','حفظ ونشر النماذج للعملاء'),savePlatformSelection);
+      save.className='button provider-publish-save';
+      const hasChanges=()=>[...platformChoices.values()].some(check=>check.checked!==check.defaultChecked);
+      function updateSaveStatus(){
         if(!platformManager)return;
-        if(saving){platformSavePending=true;return;}
+        save.disabled=saving||!hasChanges();
+        saveStatus.textContent=saving?tr('Saving…','جارٍ الحفظ…'):hasChanges()?tr('Unsaved changes','تعديلات غير محفوظة'):tr('All changes saved','جميع التعديلات محفوظة');
+        saveStatus.dataset.dirty=String(hasChanges());
+      }
+      async function savePlatformSelection(){
+        if(!platformManager||saving||!hasChanges())return;
         saving=true;
         const chosen=[...platformChoices].filter(([,check])=>check.checked).map(([id])=>id);
+        for(const check of platformChoices.values())check.disabled=true;
+        updateSaveStatus();
         try{
           const receipt=await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:chosen})});
           if(JSON.stringify([...(receipt.models||[])].sort())!==JSON.stringify([...chosen].sort()))throw Error(tr('Publication not confirmed','لم يؤكد الخادم نشر النماذج'));
           for(const [id,check] of platformChoices)check.defaultChecked=chosen.includes(id);
           p.platform_models=chosen;
           toast(tr('Platform models saved: ','تم حفظ نماذج المنصة: ')+chosen.length);
-        }catch(error){for(const check of platformChoices.values())check.checked=check.defaultChecked;updateCounter();toast(error.message);}
-        finally{saving=false;if(platformSavePending){platformSavePending=false;void savePlatformSelection();}}
+        }catch(error){toast(error.message);}
+        finally{saving=false;for(const check of platformChoices.values())check.disabled=false;updateSaveStatus();}
       }
       const updateCounter=()=>{
         if(platformManager){
           shown.textContent=[...platformChoices.values()].filter(check=>check.checked).length+' / '+platformChoices.size+' '+tr('platform models selected','نموذج مختار للمنصة');
-          return;
+          updateSaveStatus();return;
         }
         const editable=items.filter(x=>x.model.personal_selectable!==false);
         const selected=editable.filter(x=>x.toggle.checked).length;
@@ -936,7 +948,7 @@
         }
       }
       function bulk(enabled){
-        if(platformManager){for(const check of platformChoices.values()){if(!check.disabled)check.checked=enabled;}updateCounter();return savePlatformSelection();}
+        if(platformManager){for(const check of platformChoices.values()){if(!check.disabled)check.checked=enabled;}updateCounter();return;}
         const ids=items.filter(item=>item.model.personal_selectable!==false&&
           item.toggle.checked!==enabled)
           .map(item=>item.model.id);
@@ -990,7 +1002,7 @@
             if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
             platformChoices.set(m.id,platformCheck);
           }
-          platformCheck.addEventListener('change',()=>{updateCounter();savePlatformSelection();});
+          platformCheck.addEventListener('change',updateCounter);
           row.append(platformCheck);
         }
         list.append(row);items.push({row,toggle,model:m});
@@ -1013,33 +1025,15 @@
       }
       const extra=node('details','','provider-extra-controls');extra.append(node('summary',tr('Advanced model selection','خيارات إضافية للنماذج')));for(const selector of ['.provider-chat-actions','.provider-platform-bulk']){const el=bar.querySelector(selector);if(el)extra.append(el);}extra.append(selectFree,panelTitle);models.append(filter,priceTabs,bar,list,extra);
       repaint();
-      if(platform&&admin()&&!isCustomerAdmin){
+      if(platformManager){
         const adminBar=node('div','','provider-platform-controls');
-        const platformAll=button(tr('Select all free for platform','اختيار جميع المجانية للمنصة'),()=>{
-          for(const {model} of items){
-            const check=platformChoices.get(model.id);
-            if(check&&model.free_eligible&&(p.id!=='openrouter'||model.id.endsWith(':free')))check.checked=true;
-          }updateCounter();
-        });
-        const platformNone=button(tr('Clear platform selection','إلغاء جميع اختيارات المنصة'),()=>{
-          for(const check of platformChoices.values())check.checked=false;updateCounter();
-        });
-        const save=button(tr('Save platform models','حفظ نماذج المنصة'),async()=>{
-          if(saving)return;
-          saving=true;save.disabled=true;
-          try{
-            const modelIds=[...platformChoices].filter(([,check])=>check.checked)
-              .map(([id])=>id);
-            await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{
-              method:'PUT',body:JSON.stringify({model_ids:modelIds})
-            });
-            await reload();
-          }catch(error){toast(error.message||String(error));}
-          finally{saving=false;save.disabled=false;}
-        });
-        adminBar.append(node('p',tr('Choose the models to publish to customers. Paid or unpriced models may charge the platform provider account.','اختر النماذج التي تنشرها للعملاء. قد تُخصم تكلفة النماذج المدفوعة أو مجهولة السعر من حساب المنصة لدى المزوّد.')),
-          platformAll,platformNone,save);
+        adminBar.append(node('p',tr('Choose the models to publish to customers. Paid or unpriced models may charge the platform provider account.','اختر النماذج التي تنشرها للعملاء. قد تُخصم تكلفة النماذج المدفوعة أو مجهولة السعر من حساب المنصة لدى المزوّد.')));
         models.append(adminBar);
+        const footer=models.closest('.provider-drawer')?.querySelector('.provider-drawer-footer');
+        const saveBox=node('div','','provider-publish-actions');saveBox.append(saveStatus,save);
+        if(footer){footer.querySelector('.provider-publish-actions')?.remove();footer.prepend(saveBox);}
+        else models.append(saveBox);
+        updateSaveStatus();
       }
     }
     // Use the existing account-scoped browser preference, not model entitlement mutations.
@@ -1089,7 +1083,7 @@
       if(!customer){const visibility=node('div','','provider-master-visibility');visibility.append(node('strong',tr('Show this provider in conversations','إظهار هذا المزود في المحادثات')),eyeButton(p.id));content.insertBefore(visibility,content.querySelector('.provider-connected-models'));}
       scroll.append(content);
       const footer=node('footer','','provider-drawer-footer');
-      footer.append(node('small',tr('Model switches save immediately.','يُحفظ تفعيل النماذج فوراً.')),button(tr('Close','إغلاق'),()=>dialog.close()));
+      footer.append(node('small',platform&&admin()&&!customer?tr('Save changes to publish models to customers.','احفظ التعديلات لنشر النماذج للعملاء.'):tr('Model visibility choices apply to your account.','اختيارات الظهور تخص حسابك.')),button(tr('Close','إغلاق'),()=>dialog.close()));
       dialog.append(header,desc,scroll,footer);document.body.append(dialog);
       let outside=false;
       const isOutside=e=>{const r=dialog.getBoundingClientRect();return e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
