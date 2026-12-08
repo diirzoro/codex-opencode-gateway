@@ -2380,3 +2380,6 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-card-actions .provider-refreshing svg{animation:provider-refresh-spin .9s linear infinite;}
 @keyframes provider-refresh-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.provider-card-actions .provider-refreshing svg{animation:none;}}
+
+.provider-heading-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;}.provider-discovery-dialog .provider-extra-controls p{font-size:12px;overflow-wrap:anywhere;}.provider-discovery-dialog .provider-extra-controls summary{overflow-wrap:anywhere;}.provider-discovery-dialog .provider-drawer-header h2{font-size:18px;}
+@media(max-width:650px){.provider-reference-section .provider-page-heading{flex-wrap:wrap;}.provider-heading-actions{width:100%;justify-content:flex-start;}}
