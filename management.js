@@ -1013,7 +1013,35 @@
       const heading=node('div','','provider-page-heading'),headingText=node('div');
       const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
-      const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));heading.append(headingText,add);
+      const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
+      if(platform&&admin()){
+        const discover=button(tr('Force external refresh','تحديث إجباري للجميع'),async()=>{
+          const result=await api('/api/admin/ai-catalog/external-discovery',{method:'POST'});
+          if(!alive())return;
+          const dialog=node('dialog','','provider-drawer provider-discovery-dialog');
+          dialog.dir=lang==='ar'?'rtl':'ltr';
+          const header=node('header','','provider-drawer-header');
+          const title=node('h2',tr('External model discovery','اكتشاف النماذج خارج Pi'));
+          header.append(title,button('×',()=>dialog.close()));
+          const desc=node('p',tr('Source: models.dev. Discovery only; runtime compatibility is not verified.','المصدر: models.dev. اكتشاف فقط، ولم يتم التحقق من توافق التشغيل.'));
+          const scroll=node('div','','provider-drawer-scroll');
+          scroll.append(node('strong',result.compared_count+' / '+result.provider_count+' · '+result.new_count+' '+tr('new models','نموذج جديد')));
+          for(const item of result.providers||[]){
+            const section=node('details','','provider-extra-controls');
+            const status=item.status==='compared'?item.saved_count+' → '+item.external_count+' · +'+item.new_count:tr('No comparable external data','لا توجد بيانات خارجية قابلة للمقارنة');
+            section.append(node('summary',item.provider_id+' · '+status));
+            for(const model of item.new_models||[])section.append(node('p',model.name+' · '+model.id));
+            if(item.truncated)section.append(node('small',tr('First 100 candidates shown','عرض أول 100 نموذج مرشح')));
+            scroll.append(section);
+          }
+          dialog.append(header,desc,scroll);document.body.append(dialog);
+          dialog.addEventListener('close',()=>{dialog.remove();if(discover.isConnected)discover.focus();},{once:true});
+          controller.signal.addEventListener('abort',()=>{if(dialog.open)dialog.close();},{once:true});
+          dialog.addEventListener('click',e=>{const b=dialog.getBoundingClientRect();if(e.target===dialog&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))dialog.close();});
+          dialog.showModal();
+        });headingActions.append(discover);
+      }
+      heading.append(headingText,headingActions);
       const visibleCount=p=>p.connected&&p.allowed&&chatVisible(p.id)?p.models.filter(m=>m.enabled&&chatVisible(p.id,m.id)).length:0;
       const stats=node('div','','provider-page-stats'),statValues=[];
       for(const [label,icon,kind] of [[tr('Active providers','مزوداً مفعّلاً'),'icon-grid','active'],[tr('Available models','نموذجاً متاحاً'),'icon-file','models'],[tr('Visible in conversations','ظاهر في المحادثات'),'icon-eye','visible']]){
