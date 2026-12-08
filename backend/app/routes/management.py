@@ -1740,7 +1740,7 @@ def ai_admin_customer_models_bulk(customer_id: uuid.UUID, provider_id: str,
                                         data.model_ids, data.enabled)
 
 
-def _ai_refresh_selected_provider(db, provider_id, *, online=False):
+def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=None):
     """Explicit admin/customer connection setup ONLY; never a chat-time call.
 
     Reads one Pi provider's metadata over the existing local UNIX socket and
@@ -1786,6 +1786,8 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False):
     for mid, info in incoming.items():
         if not isinstance(mid, str) or not 0 < len(mid) <= 300 or not isinstance(info, dict):
             continue
+        if candidates is not None and (mid not in candidates or mid in existing):
+            continue
         model = existing.get(mid)
         if model is None:
             model = AiProviderModel(provider_id=provider_id, model_id=mid, name=mid)
@@ -1796,6 +1798,13 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False):
             "id": mid, "name": model.name})
         model.active = True
         seen.add(mid)
+    if candidates is not None:
+        # Explicit additive import: never deactivate or overwrite an existing model.
+        row.model_count = sum(bool(model.active) for model in existing.values()) + len(seen)
+        db.commit()
+        return {"added": sorted(seen), "unchanged": sorted(candidates & set(existing)),
+                "unavailable": sorted(candidates - seen - set(existing)),
+                "saved_count": row.model_count, "runtime_verified": False}
     if not seen:
         raise HTTPException(503, "Pi provider had no usable models")
     for mid, model in existing.items():
@@ -2030,6 +2039,24 @@ def ai_admin_external_discovery(actor: User = Depends(require_admin),
             "provider_count": len(results), "compared_count": sum(r["status"] == "compared" for r in results),
             "new_count": sum(r["new_count"] or 0 for r in results), "providers": results,
             "catalog_changed": False, "runtime_verified": False}
+
+
+class AiExternalImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/admin/ai-catalog/providers/{provider_id}/external-import")
+def ai_admin_import_external_models(provider_id: str, data: AiExternalImportIn,
+                                    actor: User = Depends(require_admin),
+                                    db: Session = Depends(get_db)):
+    """Explicit admin import of new IDs only after native Pi metadata confirms them."""
+    ids = set(data.model_ids)
+    if len(ids) != len(data.model_ids) or any(not 0 < len(mid) <= 300 for mid in ids):
+        raise HTTPException(422, "Invalid or duplicate model ID")
+    if provider_id not in {p["id"] for p in _ai_pi_supported_providers(db)}:
+        raise HTTPException(404, "Provider is not supported by installed Pi")
+    return _ai_refresh_selected_provider(db, provider_id, online=True, candidates=ids)
 
 
 @router.get("/admin/ai-defaults")

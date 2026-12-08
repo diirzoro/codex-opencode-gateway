@@ -525,3 +525,20 @@ def test_external_discovery_busy_lock_prevents_network(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         management.ai_admin_external_discovery(actor=None, db=db)
     assert exc.value.status_code == 409
+
+
+def test_external_import_rejects_unregistered_provider(monkeypatch):
+    monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [])
+    monkeypatch.setattr(management, "_ai_refresh_selected_provider", lambda *a, **k: pytest.fail("Unsupported provider must not import"))
+    with pytest.raises(HTTPException) as exc:
+        management.ai_admin_import_external_models("unknown", management.AiExternalImportIn(model_ids=["new"]), actor=None, db=None)
+    assert exc.value.status_code == 404
+
+
+def test_external_import_passes_only_explicit_candidates(monkeypatch):
+    monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [{"id": "fixture"}])
+    def refresh(db, provider_id, *, online, candidates):
+        assert provider_id == "fixture" and online is True and candidates == {"new"}
+        return {"added": ["new"]}
+    monkeypatch.setattr(management, "_ai_refresh_selected_provider", refresh)
+    assert management.ai_admin_import_external_models("fixture", management.AiExternalImportIn(model_ids=["new"]), actor=None, db=None) == {"added": ["new"]}

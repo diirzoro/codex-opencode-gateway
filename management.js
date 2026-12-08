@@ -1047,71 +1047,59 @@
           header.append(title,button('×',()=>dialog.close()));
           const desc=node('p',tr('Source: models.dev. Discovery only; runtime compatibility is not verified.','المصدر: models.dev. اكتشاف فقط، ولم يتم التحقق من توافق التشغيل.'));
           const scroll=node('div','','provider-drawer-scroll');
-          scroll.append(node('strong',result.compared_count+' / '+result.provider_count+' · '+result.new_count+' '+tr('new models','نموذج جديد')));
-          if(result.checked_at)scroll.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
-          scroll.append(node('p',tr('Saved models remain unchanged. Missing from this source does not mean discontinued.','النماذج المحفوظة لم تتغير. غياب نموذج عن هذا المصدر لا يعني إيقافه.')));
-          for(const item of result.providers||[]){
+          const providers=(result.providers||[]).filter(item=>item.status==='compared'&&item.new_count>0);
+          const summary=node('div','','provider-extra-controls');
+          summary.append(node('p',tr('Providers checked: ','المزودون المفحوصون: ')+result.provider_count),
+            node('p',tr('Compared successfully: ','تمت مقارنتهم: ')+result.compared_count),
+            node('strong',tr('New models: ','النماذج الجديدة: ')+result.new_count));
+          if(result.checked_at)summary.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
+          scroll.append(summary);
+          const pending=[];
+          for(const item of providers){
             const section=node('details','','provider-extra-controls');
-            const status=item.status==='compared'?item.saved_count+' → '+item.external_count+' · +'+item.new_count:tr('No comparable external data','لا توجد بيانات خارجية قابلة للمقارنة');
-            section.append(node('summary',item.provider_id+' · '+status));
-            const candidates=node('div');
-            const candidateRows=new Map();
+            section.open=providers.length===1;
+            section.append(node('summary',item.provider_id+' · '+tr('Existing: ','الموجودة سابقاً: ')+item.saved_count+' · '+tr('New: ','الجديدة: ')+item.new_count));
+            const modelRows=new Map();
             for(const model of item.new_models||[]){
               const line=node('p',model.name+' · '+model.id);
               const state=node('small','','provider-model-tag');
-              line.append(state);candidates.append(line);candidateRows.set(model.id,state);
+              line.append(state);section.append(line);modelRows.set(model.id,state);
             }
-            section.append(candidates);
-            if(candidateRows.size){
-              const reviewStatus=node('p','','provider-picker-help');
-              reviewStatus.setAttribute('role','status');
-              const review=button(tr('Check saved Pi compatibility','فحص التوافق مع فهرس Pi المحفوظ'),async()=>{
-                reviewStatus.textContent=tr('Checking saved catalog…','جارٍ فحص الفهرس المحفوظ…');
-                try{
-                  const data=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(item.provider_id)+'/models');
-                  if(!alive()||!dialog.open)return;
-                  const known=new Map((data.models||[]).map(model=>[model.id,model]));
-                  let matched=0;
-                  for(const [id,state] of candidateRows){
-                    const model=known.get(id);
-                    if(model)matched++;
-                    state.textContent=model
-                      ? ' · '+(model.selected?tr('In Pi catalog; allowed by selection','موجود في فهرس Pi؛ مسموح حسب التحديد'):tr('In Pi catalog; not selected','موجود في فهرس Pi؛ غير محدد'))
-                      : ' · '+tr('Not in saved Pi catalog','غير موجود في فهرس Pi المحفوظ');
-                  }
-                  reviewStatus.textContent=matched+' / '+candidateRows.size+' · '+tr('Metadata match only; no runtime or account verification. Use existing administrator model policy to curate compatible models.','مطابقة بيانات فقط، دون تحقق التشغيل أو الحساب. استخدم سياسة النماذج الحالية للإدارة لاعتماد المتوافق.');
-                }catch(error){
-                  if(alive()&&dialog.open)reviewStatus.textContent=tr('Compatibility check unavailable: ','تعذّر فحص التوافق: ')+(error.message||String(error));
-                }
-              });
-              section.append(review,reviewStatus);
-              section.append(button(tr('Open administrator model policy','فتح سياسة اعتماد النماذج'),async()=>{
-                if(!openExistingModelPolicy||!dialog.open)return;
-                if(await openExistingModelPolicy(item.provider_id)&&alive()&&dialog.open){
-                  dialog.close();
-                  // Focus after dialog close so its focus restoration cannot hide the policy.
-                  const policy=body.querySelector('.provider-model-catalog')?.closest('details');
-                  if(policy){policy.scrollIntoView({block:'start'});policy.querySelector('select')?.focus();}
-                }
-              }));
-            }
-            if(item.truncated)section.append(node('small',tr('First 100 candidates shown','عرض أول 100 نموذج مرشح')));
-            if(item.status==='compared'){
-              if(item.returning_count>0){
-                section.append(node('strong',tr('Previously saved, inactive: ','محفوظة سابقاً وغير نشطة: ')+item.returning_count));
-                for(const id of item.returning_models||[])section.append(node('p',id));
-                if(item.returning_truncated)section.append(node('small',tr('First 100 shown','عرض أول 100')));
-              }
-              if(item.missing_count===null)section.append(node('small',tr('Absence cannot be evaluated: incomplete source data.','لا يمكن تقييم الغياب: بيانات المصدر غير مكتملة.')));
-              else if(Number.isInteger(item.missing_count)&&item.missing_count>0){
-                section.append(node('strong',tr('Not listed by external source: ','غير مدرجة في المصدر الخارجي: ')+item.missing_count));
-                for(const id of item.missing_models||[])section.append(node('p',id));
-                if(item.missing_truncated)section.append(node('small',tr('First 100 shown','عرض أول 100')));
-              }
-            }
-            scroll.append(section);
+            if(item.truncated)section.append(node('small',tr('First 100 candidates; discover again after importing.','أول 100 مرشح؛ أعد الاكتشاف بعد التحديث.')));
+            const outcome=node('p','','provider-picker-help');outcome.setAttribute('role','status');
+            section.append(outcome);scroll.append(section);
+            if(modelRows.size)pending.push({item,modelRows,outcome});
           }
-          dialog.append(header,desc,scroll);document.body.append(dialog);
+          if(!pending.length)scroll.append(node('p',tr('No new models found.','لا توجد نماذج جديدة مكتشفة.')));
+          const footer=node('footer','','provider-drawer-footer');
+          const applyStatus=node('p','','provider-picker-help');applyStatus.setAttribute('role','status');
+          const apply=button(tr('Execute update for all new models','تنفيذ تحديث جميع النماذج الجديدة'),async()=>{
+            if(!await window.confirmAction(tr('Import only new models confirmed by Pi metadata? Existing models and administrator selection will remain unchanged. Unrestricted providers may expose imported models. No runtime test is performed.','إضافة النماذج الجديدة التي يؤكدها فهرس Pi فقط؟ لن تتغير النماذج القديمة أو اختيارات الإدارة. قد تظهر النماذج المضافة للمزود غير المقيّد. لا يتم اختبار التشغيل.')))return;
+            let added=0,failed=0,unavailable=0,done=0;
+            for(const entry of pending){
+              if(!alive()||!dialog.open)break;
+              applyStatus.textContent=tr('Updating ','جارٍ تحديث ')+(done+1)+' / '+pending.length;
+              try{
+                const data=await api('/api/admin/ai-catalog/providers/'+encodeURIComponent(entry.item.provider_id)+'/external-import',{
+                  method:'POST',body:JSON.stringify({model_ids:[...entry.modelRows.keys()]})
+                });
+                added+=(data.added||[]).length;unavailable+=(data.unavailable||[]).length;
+                const imported=new Set(data.added||[]),existing=new Set(data.unchanged||[]);
+                for(const [id,state] of entry.modelRows)state.textContent=' · '+(imported.has(id)?tr('Added','تمت الإضافة'):existing.has(id)?tr('Already saved','محفوظ سابقاً'):tr('Not confirmed by Pi','غير مؤكد في Pi'));
+                entry.outcome.textContent=tr('Saved models: ','النماذج المحفوظة: ')+data.saved_count;
+              }catch(error){failed++;entry.outcome.textContent=error.message||String(error);entry.item.failed=true;}
+              done++;
+            }
+            applyStatus.textContent=tr('Added: ','تمت الإضافة: ')+added+' · '+tr('Not confirmed: ','غير مؤكدة: ')+unavailable+' · '+tr('Failed providers: ','مزودون تعذر تحديثهم: ')+failed+' · '+done+'/'+pending.length;
+            if(alive()&&dialog.open){
+              window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();
+              if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
+              if(view.refresh)await view.refresh();
+            }
+          });
+          apply.disabled=!pending.length;
+          footer.append(apply,applyStatus,button(tr('Close','إغلاق'),()=>dialog.close()));
+          dialog.append(header,desc,scroll,footer);document.body.append(dialog);
           dialog.addEventListener('close',()=>{dialog.remove();if(discover.isConnected)discover.focus();},{once:true});
           controller.signal.addEventListener('abort',()=>{if(dialog.open)dialog.close();},{once:true});
           dialog.addEventListener('click',e=>{const b=dialog.getBoundingClientRect();if(e.target===dialog&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))dialog.close();});
