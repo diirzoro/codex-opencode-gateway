@@ -419,7 +419,9 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
                               "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/x-icon",
                               "font/woff", "font/woff2", "font/ttf", "font/otf", "application/manifest+json", "text/plain"):
             media_type = "application/octet-stream"
-        if result.get('mode')=='prebuilt_static' and status_code<400:
+        # Dynamic servers can also serve root-relative CSS and JS assets.
+        # Rebase only ticket-scoped browser responses, preserving legacy access.
+        if status_code<400 and (result.get('mode')=='prebuilt_static' or (relay_prefix and media_type in {'text/css','application/javascript','text/javascript'})):
             from .preview_static_artifact import rewrite_references
             prefix=relay_prefix or "/api/workspaces/"+_job_id(workspace)+"/preview/live/"
             body=rewrite_references(body,media_type,prefix,sandbox=result.get('sandbox') is True)
@@ -455,8 +457,9 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
             if relay_prefix and relay_prefix.startswith('/preview/'):
                 from .preview_static_artifact import sandbox_browser_bootstrap, sandbox_compatibility_bootstrap
                 bootstrap = sandbox_compatibility_bootstrap(dynamic=result.get('dynamic_runtime') is True)
-                if result.get('sandbox') is True:
-                    bootstrap += sandbox_browser_bootstrap(simulate_external=not result.get('local_api_only', False))
+                # Ticket-owned pages share the same local fetch routing and
+                # bounded browser-only mock contract, independent of framework.
+                bootstrap += sandbox_browser_bootstrap(simulate_external=True)
             page = page[:head.end()] + base + bootstrap + page[head.end():] if head else base + bootstrap + page
             body = page.encode("utf-8")
             if len(body)>2*1024*1024:raise ValueError('Preview response exceeds asset limit')

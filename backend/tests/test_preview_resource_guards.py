@@ -389,3 +389,19 @@ def test_passive_requests_do_not_extend_idle_but_bound_activity_does():
         assert jobs['first']['activity_monotonic']==120
     finally:
         server.shutdown();thread.join();server.server_close()
+
+
+def test_failed_preparation_is_cleaned_without_touching_other_jobs(monkeypatch):
+    jobs={'failed':dict(state='failed',container_id=None,prepared_monotonic=99),
+          'ready':dict(state='ready',container_id=None,prepared_monotonic=99)}
+    server,docker=worker(jobs,now=100)
+    cleaned=[]
+    monkeypatch.setattr(server,'cleanup_static_snapshot',lambda job_id:cleaned.append(job_id))
+    try:
+        server.reap_expired()
+        assert cleaned==['failed']
+        assert jobs['failed']['state']=='stopped'
+        assert jobs['ready']['state']=='ready'
+        assert not docker.stopped
+    finally:
+        server.server_close()

@@ -681,3 +681,43 @@ def test_build_routing_never_attempts_large_local_build(monkeypatch,tmp_path,sou
             jobs.start(None,user,workspace)
         assert error.value.status_code==(409 if configured else 503)
         assert not calls
+
+
+def test_small_node_runtime_preserves_administrator_approval(monkeypatch,tmp_path):
+    from contextlib import contextmanager
+    from app.services import github_preview_jobs as jobs, storage_policy
+    project=SimpleNamespace(source_type='local')
+    workspace=SimpleNamespace(id='fixture',project_id='fixture')
+    user=SimpleNamespace(id='owner')
+    @contextmanager
+    def job_file(workspace):
+        yield tmp_path/'job.json'
+    monkeypatch.setattr(storage_policy,'preview_resource_limits',lambda *args:None)
+    monkeypatch.setattr(jobs.workspaces,'owned',lambda *args:project)
+    monkeypatch.setattr(jobs,'job_file',job_file)
+    monkeypatch.setattr(jobs,'frontend_snapshot',lambda *args:b'fixture')
+    monkeypatch.setattr(jobs,'small_local_build',lambda snapshot:True)
+    monkeypatch.setattr(jobs.preview_runner,'launch_options',lambda *args:{'framework':'node','node_offline':True,'source_subdir':None})
+    def local(*args,**kwargs):
+        assert kwargs['request_package_approval'] is True
+        assert kwargs['limits']==(20,5)
+        return {'state':'running'}
+    monkeypatch.setattr(jobs.preview_runner,'start',local)
+    assert jobs.start(None,user,workspace)['state']=='running'
+
+
+def test_split_vite_detection_ignores_incidental_root_html(monkeypatch,tmp_path):
+    from app.services import preview, workspaces
+    monkeypatch.setattr(workspaces,'root_for',lambda _:tmp_path)
+    (tmp_path/'frontend').mkdir()
+    (tmp_path/'frontend/package.json').write_text('\ufeff{"devDependencies":{"vite":"6.0.0"}}',encoding='utf-8')
+    (tmp_path/'index.html').write_text('<main>Root documentation</main>')
+    result=preview.detect(object())
+    assert result['framework']=='vite'
+    assert result['source_subdir']=='frontend'
+
+
+def test_relay_diagnostics_use_fixed_codes():
+    from app.services.preview_diagnostics import docker_failure_code
+    assert docker_failure_code('preview_loopback_unavailable')=='preview_loopback_unavailable'
+    assert docker_failure_code('preview_asset_too_large')=='preview_asset_too_large'

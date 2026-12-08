@@ -377,3 +377,45 @@ def test_font_provisioner_rebuilds_css_without_copying_external_urls():
     assert result['LICENSE.txt']==b'fixture license'
     entries['400.css']=b"@font-face{src:url(https://external.invalid/font.woff2);}"
     with pytest.raises(ValueError):module['prepare']('cairo','Cairo',entries)
+
+
+def test_mixed_font_request_keeps_only_installed_approved_families(tmp_path,monkeypatch):
+    from app.services import preview_fonts as fonts
+    monkeypatch.setattr(fonts,'FONT_ROOT',tmp_path)
+    family=tmp_path/'cairo'
+    family.mkdir()
+    (family/'index.css').write_text('/* installed */')
+    url=b'https://fonts.googleapis.com/css2?family=Unknown+Face&family=Cairo&family=Inter'
+    assert fonts.rewrite_google_fonts(url,'/preview/ticket/') == b'/preview/ticket/__gateway_fonts__/bundle.css?families=cairo'
+    unknown=b'https://fonts.googleapis.com/css2?family=Unknown+Face'
+    assert fonts.rewrite_google_fonts(unknown,'/preview/ticket/') == unknown
+    with pytest.raises(OSError):
+        fonts.fetch('/__gateway_fonts__/bundle.css?families=cairo,inter')
+
+
+def test_browser_mock_gemini_and_unknown_are_network_free():
+    import shutil, subprocess
+    node=shutil.which('node')
+    if not node:
+        pytest.skip('Node is not installed')
+    harness=r'''
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+let calls=0;
+const context=vm.createContext({URL,Request,Response,Promise,document:{baseURI:'https://preview.example/preview/fixture/'},
+ window:{fetch:async()=>{calls++;return new Response('{}')},addEventListener(){}},console});
+vm.runInContext(fs.readFileSync(0,'utf8'),context);
+(async()=>{
+ const result=await context.window.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-demo:generateContent',{method:'POST'});
+ assert.equal(result.status,200);
+ assert.equal(result.headers.get('X-Preview-Mock'),'1');
+ assert.match((await result.json()).candidates[0].content.parts[0].text,/Sandbox simulation/);
+ for(const url of ['https://external.example/api','http://api.openai.com/v1/models','https://api.openai.com:444/v1/models','https://generativelanguage.googleapis.com/v1beta/models/gemini-demo:streamGenerateContent']){
+   const denied=await context.window.fetch(url,{method:'POST'});
+   assert.equal(denied.status,503);
+   assert.equal((await denied.json()).error.code,'preview_integration_unavailable');
+ }
+ assert.equal(calls,0);
+})().catch(error=>{console.error(error);process.exitCode=1});
+'''
+    result=subprocess.run([node,'-e',harness],input=static.SANDBOX_BROWSER_MOCK,text=True,capture_output=True,timeout=5)
+    assert result.returncode==0,result.stderr
