@@ -2146,3 +2146,28 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 #workspaceSourceForm .changed-file-list button { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 @media(max-width:600px){#workspacePage #sessionSidebar #workspaceSourceForm:not([hidden]) { padding:9px; gap:8px; } #workspaceSourceForm textarea { font-size:16px; } }
 
+
+/* Git popover: full available sidebar height, permanent actions, GitHub green. */
+#workspacePage #sessionSidebar #workspaceSourceForm:not([hidden]) { padding:10px; gap:8px; border-color:color-mix(in srgb,#15803d 30%,var(--line)); }
+#workspacePage #sessionSidebar #workspaceSourceForm .source-control-header { display:grid; grid-template-columns:minmax(0,1fr) 32px 32px; align-items:center; gap:6px; padding:0 0 8px; border-bottom:1px solid var(--line); flex:none; }
+#workspaceSourceForm .source-control-title { min-width:0; display:grid; gap:3px; overflow-wrap:anywhere; }
+#workspaceSourceForm .source-control-title strong { font-size:15px; color:#15803d; }
+#workspaceSourceForm .source-control-title small { font-size:11px; color:var(--muted); }
+#workspacePage #sessionSidebar #workspaceSourceForm .source-control-header .button { width:32px; min-width:0; height:32px; min-height:32px; padding:0; margin:0; font-size:17px; border-radius:7px; }
+#workspaceSourceForm .source-control-body { flex:1 1 0; display:flex; flex-direction:column; gap:8px; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:auto; }
+#workspaceSourceForm .source-control-body > * { flex-shrink:0; }
+#workspaceSourceForm .source-control-identity { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
+#workspaceSourceForm .source-control-branch { direction:ltr; font-size:12px; padding:4px 8px; border-radius:6px; background:var(--panel2); }
+#workspaceSourceForm .source-stat-pending { border-color:#15803d; background:color-mix(in srgb,#15803d 9%,var(--panel)); }
+#workspaceSourceForm .source-stat-pending strong { color:#15803d; }
+#workspacePage #sessionSidebar #workspaceSourceForm #gitSummary { padding:3px 0; margin:0; font-size:11px; line-height:1.5; }
+#workspaceSourceForm .source-control-footer { flex:0 0 auto; display:grid; gap:6px; min-width:0; padding-top:8px; border-top:1px solid var(--line); }
+#workspacePage #sessionSidebar #workspaceSourceForm .git-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+#workspacePage #sessionSidebar #workspaceSourceForm .git-actions .button { width:100%; height:auto; min-height:38px; margin:0; padding:6px 3px; font-size:12px; line-height:1.25; border:1px solid var(--line); border-radius:8px; background:var(--panel2); color:var(--text); }
+#workspacePage #sessionSidebar #workspaceSourceForm #commitPushWorkspaceGit,#workspacePage #sessionSidebar #workspaceSourceForm #pushButton { background:#15803d!important; background-image:none!important; color:white!important; border-color:#15803d!important; }
+#workspacePage #sessionSidebar #workspaceSourceForm #commitPushWorkspaceGit:disabled,#workspacePage #sessionSidebar #workspaceSourceForm #pushButton:disabled { opacity:.45; cursor:not-allowed; }
+#workspacePage #sessionSidebar #publishWorkspaceChanges { background:#15803d!important; background-image:none!important; color:white!important; }
+#workspaceSourceForm .source-control-notice { font-size:11px; line-height:1.4; color:#b7791f; overflow-wrap:anywhere; }
+#workspaceSourceForm .source-control-notice.source-connected { color:#15803d; }
+@media(max-width:600px){#workspacePage #sessionSidebar #workspaceSourceForm:not([hidden]){padding:8px;gap:6px;}#workspaceSourceForm .source-stat{padding:6px 2px;}#workspaceSourceForm .source-stat small{font-size:10px;}}
+@media(max-height:400px){#workspacePage #sessionSidebar #workspaceSourceForm:not([hidden]){overflow-y:auto;}#workspaceSourceForm .source-control-body{min-height:60px;}}
