@@ -66,7 +66,7 @@
   home.querySelector('.home-actions').append(btn('homeNewProject','New project','مشروع جديد',()=>page('onboarding'),'button'),btn('homeConnections','Settings · Connections','الإعدادات · الاتصالات',()=>openConnections()));
   texts.push([q('homeProjectsTitle'),'Projects / workspaces','المشاريع / مساحات العمل']);
   const settings=document.createElement('main');settings.id='connectionsPage';settings.className='page portal-page';
-  settings.innerHTML='<div class="portal-content connections-content"><div class="connections-heading"></div><div id="connectionsProviders"></div><div id="connectionsGithub"></div><div id="connectionsRuntime"></div><section id="connectionsWorkspace" class="manage-card"></section></div>';
+  settings.innerHTML='<div class="portal-content connections-content"><div class="connections-heading"></div><div id="connectionsTabs" class="connections-tabs" role="tablist"></div><section id="connectionsProviderPanel" role="tabpanel"><div id="connectionsProviders"></div><div id="connectionsRuntime"></div><section id="connectionsWorkspace" class="manage-card"></section></section><section id="connectionsGithubPanel" role="tabpanel" hidden><div id="connectionsGithub"></div></section></div>';
   q('app-main').append(settings);q('connectionsProviders').innerHTML='<section class="manage-card"><label>Workspace / مساحة العمل<select disabled><option>Restoring workspace… / جارٍ استعادة مساحة العمل…</option></select></label><label>Search providers / البحث عن المزوّدات<input type="search" role="combobox" placeholder="Search providers…"></label><p role="status">Loading Pi providers… / جارٍ تحميل مزوّدي Pi…</p></section>';settings.querySelector('.connections-heading').append(text('h1','Settings · Connections','الإعدادات · الاتصالات'),text('p','Choose a workspace provider and use its Pi authentication method.','اختر مزوّد مساحة العمل واستخدم طريقة المصادقة المتاحة في Pi.','lead'),btn('connectionsReturn','Return to workspace','العودة لمساحة العمل',()=>activeWorkspace?page('workspacePage'):page('workspaceHomePage')));
   protectedPages.add('workspaceHomePage');protectedPages.add('connectionsPage');
   Object.assign(copy.en,{workspaceHome:'Workspace / Home',connectionsSettings:'Settings / Connections'});
@@ -1052,7 +1052,9 @@
     renderEntitlement();
     showDemoInvite();
   }
-  async function openConnections(focus){await page('connectionsPage');if(focus)q(focus==='github'?'connectionsGithub':'connectionsProviders').scrollIntoView({block:'start',behavior:'smooth'});}
+  function selectConnectionsTab(kind){const github=kind==='github';q('connectionsProviderPanel').hidden=github;q('connectionsGithubPanel').hidden=!github;for(const button of q('connectionsTabs').children){const selected=button.dataset.kind===kind;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;}}
+  for(const [kind,en,ar,descriptionEn,descriptionAr] of [['providers','AI providers','ربط المزودين','Models and credentials','النماذج وطرق المصادقة'],['github','GitHub connection','الربط بـ GitHub','Repositories and authorization','المستودعات والتفويض']]){const button=document.createElement('button');button.type='button';button.dataset.kind=kind;button.setAttribute('role','tab');button.setAttribute('aria-controls',kind==='github'?'connectionsGithubPanel':'connectionsProviderPanel');button.append(textElement('strong',tr(en,ar)),textElement('small',tr(descriptionEn,descriptionAr)));button.onclick=()=>selectConnectionsTab(kind);q('connectionsTabs').append(button);}q('connectionsTabs').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const kind=event.key==='Home'?'providers':event.key==='End'?'github':event.target.dataset.kind==='github'?'providers':'github';selectConnectionsTab(kind);q('connectionsTabs').querySelector('[data-kind="'+kind+'"]').focus();});selectConnectionsTab(new URLSearchParams(location.search).has('github')?'github':'providers');
+  async function openConnections(focus){await page('connectionsPage');if(focus)selectConnectionsTab(focus==='github'?'github':'providers');}
   window.openConnections=openConnections;
   async function usableWorkspace(workspace){
     const owner=currentUser?.id;
@@ -1131,7 +1133,7 @@
   let githubConnectionRender=0;
   async function loadConnectionsGithub(){
     const github=q('connectionsGithub'),owner=currentUser?.id,render=++githubConnectionRender;
-    github.replaceChildren(title('GitHub account / authorization','حساب GitHub / التفويض'));
+    github.replaceChildren(title('GitHub account / authorization','حساب GitHub / التفويض'));github.classList.add('connections-github-card');
     const result=new URLSearchParams(location.search).get('github');
     const messages={
       connected:['GitHub authorization accepted. Check the connected account below.','تم قبول تفويض GitHub. تحقق من الحساب المتصل أدناه.'],
@@ -1158,14 +1160,15 @@
     if(!status.configured)github.append(textElement('p',tr('The administrator must configure GitHub App credentials before customer authorization.','يجب أن تكمل الإدارة بيانات تطبيق GitHub قبل تفويض العملاء.'),'api-message'));
     // User authorization is distinct from App installation. Never reinstall
     // merely because Gateway disconnected or an expiring user token was lost.
-    if(!status.connected)github.append(textElement('p',
+    if(!status.connected&&!status.linked)github.append(textElement('p',
       tr('GitHub is disconnected from your Gateway account. Choose New GitHub connection to reconnect this same account or choose another; an installed App alone does not reconnect Gateway.','GitHub مفصول عن حسابك في Gateway. اضغط ربط GitHub جديد لإعادة ربط الحساب نفسه أو اختيار حساب آخر؛ تثبيت التطبيق وحده لا يعيد اتصال Gateway.'),
       'muted-small'));
-    const authorize=btn('settingsAuthorizeGithub','New GitHub connection','ربط GitHub جديد',async()=>{
+    const authorize=btn('settingsAuthorizeGithub',status.linked?'Renew GitHub authorization':'New GitHub connection',status.linked?'تجديد تفويض GitHub':'ربط GitHub جديد',async()=>{
       if(authorize.disabled)return;
+      if(status.linked){const result=await api('/api/github/reauthorize',{method:'POST'});if(owner===currentUser?.id&&render===githubConnectionRender)location.assign(result.url);return;}
       await window.startFreshGithubConnection({isCurrent:()=>owner===currentUser?.id&&render===githubConnectionRender});
     });
-    authorize.disabled=!status.configured;github.append(authorize);
+    authorize.disabled=!status.configured;authorize.classList.add('github-renew-button');github.append(authorize);if(status.linked)github.append(textElement('p',status.connected?(status.renewal_available?tr('Automatic renewal enabled','التجديد التلقائي مفعّل'):tr('Renew once to enable automatic renewal','جدّد التفويض مرة واحدة لتفعيل التجديد التلقائي')):tr('Authorization expired. Renew the same account; projects are preserved.','انتهى التفويض. جدّد الحساب نفسه دون حذف المشاريع.'),'github-renew-status'));
     github.append(textElement('p',tr('GitHub may show accounts already signed in on github.com. Choose “Use a different account” to switch. Gateway cannot clear GitHub browser cookies. Every new link clears your previous Gateway authorization first.','قد يعرض GitHub الحسابات المسجلة في متصفحك. اختر «Use a different account» لتغيير الحساب؛ لا يستطيع Gateway مسح جلسة github.com. كل ربط جديد يمسح تفويضك السابق داخل Gateway أولًا.'),'muted-small'));
     if(status.connected){
       github.append(btn('settingsOpenGithubRepository','Choose authorized repository / branch','اختيار مستودع وفرع مصرح بهما',()=>window.openGithubProject()));
