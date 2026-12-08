@@ -630,7 +630,7 @@ def create(db, user, name, source_type, template=None, repository=None, branch=N
     return project, workspace
 
 def project_payload(row):
-    return {"id":str(row.id),"name":row.name,"source_type":row.source_type,"repository":row.repository,"branch":row.default_branch,"template":row.template,"remote_url":row.remote_url,"remote_branch":row.remote_branch,"repository_detached":getattr(row,"repository_detached_at",None) is not None,"archived":row.archived_at is not None,"created_at":row.created_at}
+    return {"id":str(row.id),"name":row.name,"source_type":row.source_type,"repository":row.repository,"branch":row.default_branch,"template":row.template,"remote_url":row.remote_url,"remote_branch":row.remote_branch,"github_repository_id":str(row.github_repository_id) if row.github_repository_id is not None else None,"repository_detached":getattr(row,"repository_detached_at",None) is not None,"archived":row.archived_at is not None,"created_at":row.created_at}
 
 def workspace_payload(row):
     from .workspace_cache import cache_payload

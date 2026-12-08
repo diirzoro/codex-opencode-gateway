@@ -1045,9 +1045,39 @@
       if(dialog.querySelector('#closeProjectArchives'))dialog.close();
     }
   });
+  function uniqueRepositoryProjects(projects, preferred){
+    const result=[], seen=new Set();
+    const ordered=[...projects].sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred));
+    for(const project of ordered){
+      if(project.source_type==='github'&&project.repository){
+        const key=project.github_repository_id?'id:'+project.github_repository_id:'name:'+project.repository.toLowerCase();
+        if(seen.has(key))continue;
+        seen.add(key);
+      }
+      result.push(project);
+    }
+    return result;
+  }
+  async function detachWorkspaceRepository(project){
+    const owner=currentUser?.id;
+    if(!owner||!project?.repository)return;
+    if(!await window.confirmAction(tr('Disconnect this repository only? All its working copies and conversations are preserved.','فصل هذا المستودع فقط؟ تبقى جميع نسخ العمل والمحادثات محفوظة.')))return;
+    if(currentUser?.id!==owner)return;
+    const result=await api('/api/github/linked-repositories/'+encodeURIComponent(project.id),{method:'PUT',body:JSON.stringify({linked:false})});
+    if(currentUser?.id!==owner)return;
+    if(result.linked!==false||result.files_preserved!==true)throw Error(tr('Repository disconnect was not confirmed','لم يؤكد الخادم فصل المستودع'));
+    if((result.affected_project_ids||[project.id]).includes(activeProject?.id)){
+      stopEvents();workspaceSelectionRevision++;activeProject=activeWorkspace=activeSession=null;
+      try{localStorage.removeItem('og-workspace');localStorage.removeItem('og-context:'+owner);}catch{}
+      await page('workspaceHomePage');
+    }
+    toast(tr('Repository disconnected; files preserved','تم فصل المستودع مع حفظ الملفات'));
+    await loadHome();
+    if(activeWorkspace)await loadProjectGroups();
+  }
   async function loadHome(){
     const data=await api('/api/dashboard');const projects=q('homeProjects');projects.replaceChildren();
-    for(const project of data.projects){for(const workspace of project.workspaces){const row=textElement('div','','home-project-row');row.append(textElement('strong',project.name),textElement('small',(project.repository||tr('Local project','مشروع محلي'))+' · '+workspace.status));if(workspace.cache?.warning||workspace.cache?.expired)row.append(textElement('small',window.workspaceRetentionNotice(workspace.cache),'project-retention-warning'));row.append(btn('home-open-'+workspace.id,'Open workspace','فتح مساحة العمل',()=>openWorkspace(project,workspace)));projects.append(row);}}
+    for(const project of uniqueRepositoryProjects(data.projects||[],activeProject?.id)){for(const workspace of project.workspaces){const row=textElement('div','','home-project-row');row.append(textElement('strong',project.name),textElement('small',(project.repository||tr('Local project','مشروع محلي'))+' · '+workspace.status));if(workspace.cache?.warning||workspace.cache?.expired)row.append(textElement('small',window.workspaceRetentionNotice(workspace.cache),'project-retention-warning'));row.append(btn('home-open-'+workspace.id,'Open workspace','فتح مساحة العمل',()=>openWorkspace(project,workspace)));projects.append(row);}}
     if(!projects.children.length)projects.append(text('p','No projects yet. Create your first workspace.','لا توجد مشاريع بعد. أنشئ مساحة عملك الأولى.','home-empty'));
     renderEntitlement();
     showDemoInvite();
@@ -1187,7 +1217,7 @@
           line.append(btn('repository-link-'+entry.project_id,entry.detached?'Reconnect repository':'Disconnect repository',entry.detached?'إعادة ربط المستودع':'فصل المستودع',async()=>{
             if(!await window.confirmAction(tr('Change repository link only? Files and GitHub account are preserved.','تغيير ربط هذا المستودع فقط؟ تبقى الملفات وحساب GitHub محفوظين.')))return;
             await api('/api/github/linked-repositories/'+entry.project_id,{method:'PUT',body:JSON.stringify({linked:entry.detached})});
-            if(activeProject?.id===entry.project_id&&!entry.detached){stopEvents();activeProject=activeWorkspace=activeSession=null;}
+            if((entry.project_ids||[entry.project_id]).includes(activeProject?.id)&&!entry.detached){stopEvents();workspaceSelectionRevision++;activeProject=activeWorkspace=activeSession=null;try{localStorage.removeItem('og-workspace');localStorage.removeItem('og-context:'+owner);}catch{}}
             await loadConnectionsGithub();await loadHome();
           }));list.append(line);
         }github.append(list);
@@ -2433,7 +2463,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     }finally{sourceDownloads.delete(id);}
   }
-  function projectKindControls(){const github=activeProject?.source_type==='github';changesSection.hidden=!github;if(exportSource){exportSource.hidden=!activeWorkspace;exportSource.disabled=!activeWorkspace;}if(deleteActiveProject){deleteActiveProject.hidden=github||!activeProject;}sourceControl.hidden=!github;if(!github)closeSourcePopover();gitActions.hidden=!github;gitActions.querySelector('#commitButton').hidden=!github;gitActions.querySelector('#pushButton').hidden=!github;}
+  function projectKindControls(){const github=activeProject?.source_type==='github';changesSection.hidden=!github;if(exportSource){exportSource.hidden=!activeWorkspace;exportSource.disabled=!activeWorkspace;}if(deleteActiveProject){deleteActiveProject.hidden=Boolean(activeProject?.repository&&activeProject?.remote_url)||!activeProject;}const detach=document.getElementById('detach-active-repository');if(detach)detach.hidden=!activeProject?.repository||!activeProject?.remote_url;sourceControl.hidden=!github;if(!github)closeSourcePopover();gitActions.hidden=!github;gitActions.querySelector('#commitButton').hidden=!github;gitActions.querySelector('#pushButton').hidden=!github;}
 
   function updateProjectIdentity(){updatePreviewIdentity();projectKindControls();projectName.textContent=activeProject?.repository||activeProject?.name||tr('Project','المشروع');projectKind.textContent=activeProject?.source_type==='github'?tr('GitHub working copy','نسخة عمل GitHub'):tr('Local project','مشروع محلي');projectBranch.textContent=tr('Branch: ','الفرع: ')+(activeProject?.branch||'—');projectBranch.hidden=!activeProject?.branch;}
   const projectGroups=textElement('div','','workspace-project-groups'),projectBuckets=new Map();
@@ -2584,7 +2614,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const open=btn('project-folder-'+project.id,'Open workspace','فتح مساحة العمل',()=>openWorkspace(project,workspace));open.className='project-folder-link';
     const download=btn('download-project-'+project.id,'Download ZIP','تنزيل ZIP',()=>downloadProjectSource(workspace,project));
     body.append(open,download);
-    {
+    if(project.repository&&project.remote_url){
+      body.append(btn('detach-repository-'+project.id,'Disconnect repository','فصل المستودع',()=>detachWorkspaceRepository(project)));
+    }else{
       const remove=btn('delete-local-project-'+project.id,'Delete project','حذف المشروع',async()=>{
         const owner=currentUser?.id;
         if(!owner||owner!==projectOwner)return;
@@ -2639,7 +2671,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       for(const {list} of projectBuckets.values())list.replaceChildren();placeCurrentProject();
       previewProjectTargets.clear();
       previewProjectSelect.replaceChildren();
-      for(const project of data.projects||[]){
+      const uniqueProjects=uniqueRepositoryProjects(data.projects||[],activeProject?.id);
+      for(const project of uniqueProjects){
         const workspace=project.workspaces?.find(w=>w.status==='ready')||project.workspaces?.[0];
         if(!workspace)continue;
         previewProjectTargets.set(workspace.id,{project,workspace});
@@ -2650,7 +2683,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       }
       previewProjectSelect.value=activeWorkspace?.id||'';
       previewProjectSelect.disabled=!previewProjectTargets.size;
-      for(const project of data.projects||[]){if(project.id===activeProject?.id)continue;const workspace=project.workspaces?.find(w=>w.status==='ready')||project.workspaces?.[0];if(!workspace)continue;projectBuckets.get(project.source_type==='github'?'github':'local').list.append(projectFileFolder(project,workspace));}
+      for(const project of uniqueProjects){if(project.id===activeProject?.id)continue;const workspace=project.workspaces?.find(w=>w.status==='ready')||project.workspaces?.[0];if(!workspace)continue;projectBuckets.get(project.source_type==='github'?'github':'local').list.append(projectFileFolder(project,workspace));}
       for(const [kind,bucket] of projectBuckets){
         if(bucket.list.children.length)continue;
         if(kind==='github'){
@@ -2753,7 +2786,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     finally{deleteActiveProject.disabled=false;}
   });
   deleteActiveProject.classList.add('danger');
-  projectRoot.insertBefore(exportSource,filesSection);projectRoot.insertBefore(deleteActiveProject,filesSection);projectKindControls();
+  const detachActive=btn('detach-active-repository','Disconnect repository','فصل المستودع',()=>detachWorkspaceRepository(activeProject));
+  projectRoot.insertBefore(exportSource,filesSection);projectRoot.insertBefore(deleteActiveProject,filesSection);projectRoot.insertBefore(detachActive,filesSection);projectKindControls();
   const reviewPR=textElement('a',tr('Review PR / Merge in GitHub','مراجعة PR / Merge في GitHub'),'button ghost small');reviewPR.target='_blank';reviewPR.rel='noopener noreferrer';reviewPR.hidden=true;
   gitActions.replaceChildren(commitPush,q('commitButton'),syncGit,q('pushButton'));sourceBody.append(reviewPR);
   let providers=[],chosenAgent='',chosenProvider='',chosenModel='',discovery=0,modelRequest=0,runtimeReady=false,agentsReady=false,modelsReady=false;

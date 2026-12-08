@@ -431,7 +431,8 @@ def _change_repository_link(db, actor, owner, project_id, linked):
                             action="github.repository_linked" if linked else "github.repository_detached"))
         db.commit()
     _ai_pi_invalidate(owner.id)
-    return {"project_id": str(project_id), "linked": linked, "files_preserved": True}
+    return {"project_id": str(project_id), "affected_project_ids": [str(p.id) for p in affected],
+            "linked": linked, "files_preserved": True}
 
 
 @router.put("/linked-repositories/{project_id}")
