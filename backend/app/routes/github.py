@@ -35,6 +35,15 @@ def connect(request: Request, user: User = Depends(require_user), db: Session = 
     return JSONResponse({"url": github.begin_fresh_link(db, user, request.state.auth_session.id)},
                         headers={"Cache-Control": "private, no-store"})
 
+@router.post("/reauthorize")
+def reauthorize(request: Request,user: User=Depends(require_user),db: Session=Depends(get_db)):
+    from ..security.origins import same_origin
+    if not same_origin(request.headers.get("origin"),settings.public_base_url):
+        raise HTTPException(403,"GitHub renewal requires the Gateway origin")
+    return JSONResponse({"url":github.begin_reauthorization(db,user,request.state.auth_session.id)},
+                        headers={"Cache-Control":"private, no-store"})
+
+
 # Uvicorn normally logs the entire query string. OAuth codes/state must not be logged.
 class GithubCallbackLogFilter(logging.Filter):
     def filter(self, record):
@@ -105,7 +114,7 @@ async def complete_callback(request: Request,user: User=Depends(require_user),db
         result=await run_in_threadpool(github.handle_callback,db,body.state,body.installation_id,
             body.setup_action,body.code,user=user,auth_session_id=request.state.auth_session.id)
         if result.get('redirect'):return RedirectResponse(result['redirect'],303)
-        return RedirectResponse(destination+'confirm',303)
+        return RedirectResponse(destination+('connected' if result.get('renewed') else 'confirm'),303)
     except HTTPException as exc:
         outcome=('ownership-review' if exc.status_code==503 and str(exc.detail).startswith('Existing GitHub connection ownership') else
             'transaction-expired' if exc.status_code==400 else 'account-conflict' if exc.status_code==409 else 'session-mismatch' if exc.status_code==403 else 'configuration' if exc.status_code==503 else 'error')
