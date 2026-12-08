@@ -780,7 +780,12 @@
         option.value=value;
         priceFilter.append(option);
       }
-      priceLabel.append(node('span',tr('Price','السعر')),priceFilter);
+      priceLabel.append(priceFilter);priceLabel.hidden=true;
+      const priceTabs=node('div','','provider-price-tabs');
+      for(const [value,label] of [['',tr('All','الكل')],['free',tr('Free','مجانية')],['paid',tr('Paid','مدفوعة')],['unknown',tr('Unknown','غير محددة')]]){
+        const tab=button(label+' ('+records.filter(m=>!value||(m.price_type||'unknown')===value).length+')',()=>{priceFilter.value=value;repaint();});
+        tab.dataset.price=value;priceTabs.append(tab);
+      }
       const bar=node('div','','provider-model-toolbar');
       const shown=node('small','','provider-model-counter');
       const selectAll=button(tr('Enable all','تحديد الكل'),()=>bulk(true));
@@ -802,7 +807,7 @@
             &&!m.id.toLowerCase().includes(search))||
             (priceFilter.value!==''&&(m.price_type||'unknown')!==priceFilter.value);
         }
-        updateCounter();
+        for(const tab of priceTabs.children)tab.setAttribute('aria-pressed',String(tab.dataset.price===priceFilter.value));updateCounter();
       }
       async function sendBulk(modelIds,enabled,previousStates=null){
         if(!modelIds.length||saving)return;
@@ -908,8 +913,8 @@
         platformBulk.append(selectPlatform,clearPlatform);
         bar.append(platformBulk);
       }
-      models.append(panelTitle,filter,bar,list);
-      updateCounter();
+      const extra=node('details','','provider-extra-controls');extra.append(node('summary',tr('Advanced model selection','خيارات إضافية للنماذج')));for(const selector of ['.provider-chat-actions','.provider-platform-bulk']){const el=bar.querySelector(selector);if(el)extra.append(el);}extra.append(selectFree,panelTitle);models.append(filter,priceTabs,bar,list,extra);
+      repaint();
       if(platform&&admin()&&!isCustomerAdmin){
         const adminBar=node('div','','provider-platform-controls');
         const platformAll=button(tr('Select all free for platform','اختيار جميع المجانية للمنصة'),()=>{
@@ -948,15 +953,15 @@
       const key='og-chat-model-visibility:'+view.owner;
       const raw=JSON.parse(localStorage.getItem(key)||'[]'),values=new Set(Array.isArray(raw)?raw:[]);
       for(const model of models){const id=JSON.stringify(model===undefined?[provider]:[provider,model]);if(visible)values.delete(id);else values.add(id);}
-      localStorage.setItem(key,JSON.stringify([...values]));
+      localStorage.setItem(key,JSON.stringify([...values]));for(const control of document.querySelectorAll('.provider-eye-action'))if(control.dataset.providerVisibility===provider&&typeof control.repaintVisibility==='function')control.repaintVisibility();
       if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',true).catch(()=>{});
     }
     function eyeButton(provider,model){
       const control=button('',()=>{setChatVisible(provider,[model],!chatVisible(provider,model));paint();});
-      control.classList.add('provider-eye-action');
+      control.classList.add('provider-eye-action');control.dataset.providerVisibility=provider;control.dataset.modelVisibility=model===undefined?'':model;
       function paint(){const visible=chatVisible(provider,model);control.setAttribute('aria-pressed',String(visible));control.title=tr(visible?'Hide in chat only':'Show in chat',visible?'إخفاء من الدردشة فقط':'إظهار في الدردشة');control.setAttribute('aria-label',control.title);
         control.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'+(visible?'':'<path d="m3 3 18 18"/>')+'</svg>';
-      }paint();return control;
+      }control.repaintVisibility=paint;paint();return control;
     }
     function providerBrand(p){
       const brand=node('span','','provider-brand-mark');const id=String(p.id||'').toLowerCase();
@@ -974,12 +979,16 @@
       dialog.dir=lang==='ar'?'rtl':'ltr';
       const header=node('header','','provider-drawer-header'),identity=node('div','','provider-drawer-identity');
       const name=node('h2',p.name||p.id);name.id='providerDrawerTitle';
-      identity.append(providerBrand(p),name);
+      identity.append(providerBrand(p),name);const suspended=p.personal_status==='admin_disabled'||p.enabled===false;identity.append(node('span',suspended?tr('Suspended','موقوف'):tr('Connected','متصل'),'provider-card-state'+(suspended?' provider-state-off':'')));
       if(customer)identity.append(node('small',customer));
       const close=button('×',()=>dialog.close());close.setAttribute('aria-label',tr('Close','إغلاق'));
       header.append(identity,close);dialog.setAttribute('aria-labelledby',name.id);
       const desc=node('p',tr('Manage provider models and conversation visibility.','إدارة نماذج المزوّد وظهورها في المحادثات.'),'provider-drawer-description');
-      const scroll=node('div','','provider-drawer-scroll');scroll.append(content);
+      const scroll=node('div','','provider-drawer-scroll');
+      const actions=content.querySelector('.manage-actions');
+      if(actions){actions.classList.add('provider-quick-actions');const heading=node('h3',tr('Quick provider actions','إجراءات سريعة للمزود'),'provider-quick-title');if(actions.children.length)content.prepend(heading);}
+      if(!customer){const visibility=node('div','','provider-master-visibility');visibility.append(node('strong',tr('Show this provider in conversations','إظهار هذا المزود في المحادثات')),eyeButton(p.id));content.insertBefore(visibility,content.querySelector('.provider-connected-models'));}
+      scroll.append(content);
       const footer=node('footer','','provider-drawer-footer');
       footer.append(node('small',tr('Personal choices save immediately. Platform choices require Save.','الاختيارات الشخصية تُحفظ فوراً. اختيارات المنصة تتطلب الحفظ.')),button(tr('Close','إغلاق'),()=>dialog.close()));
       dialog.append(header,desc,scroll,footer);document.body.append(dialog);
@@ -1032,10 +1041,9 @@
         const content=node('div','','provider-connected-content');
         const actions=node('div','','manage-actions');
         if(p.personal_connected){
-          actions.append(button(tr('Replace my API key','استبدال مفتاحي'),
-            ()=>openGatewayLogin(p,true).catch(error=>message(error.message,true))));
+          const changeKey=button(tr('Change API key','تغيير مفتاح API'),()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));changeKey.classList.add('provider-action-key');changeKey.prepend(gridIcon('icon-edit'));actions.append(changeKey);
           if(!p.platform||!platform||!admin())
-            actions.append(button(tr('Disconnect my key','فصل مفتاحي'),()=>disconnectGateway(p)));
+            {const disconnect=button(tr('Disconnect','قطع الاتصال'),()=>disconnectGateway(p));disconnect.classList.add('provider-action-danger');disconnect.prepend(gridIcon('icon-link'));actions.append(disconnect);}
         }else if(p.personal_status==='admin_disabled'){
           actions.append(node('p',tr('This personal connection is suspended by the administrator.','أوقف الأدمن هذا الاتصال الشخصي.')));
         }
@@ -1065,11 +1073,11 @@
               status.textContent=tr('Could not refresh models. ','تعذّر تحديث النماذج. ')+(error.message||String(error));
             }finally{refreshModels.disabled=false;}
           });
-          refreshModels.dataset.providerRefresh='true';actions.append(refreshModels,status);
+          refreshModels.dataset.providerRefresh='true';refreshModels.classList.add('provider-action-refresh');refreshModels.prepend(node('span','⟳','provider-action-symbol'));actions.append(refreshModels,status);
         }
         content.append(models);
         const card=node('div','','provider-grid-card'),quick=node('div','','provider-card-actions');
-        if(platform&&admin()&&p.platform){const unpublish=button(tr('Remove platform access','إلغاء نشر المزود للمنصة'),async()=>{if(!await window.confirmAction(tr('Remove all shared models for this provider? Personal connections will remain.','إلغاء نشر جميع نماذج هذا المزود للمنصة؟ ستبقى الاتصالات الشخصية.')))return;await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:[]})});await reload();});actions.append(unpublish);}
+        if(platform&&admin()&&p.platform){const unpublish=button(tr('Remove platform access','إلغاء نشر المزود للمنصة'),async()=>{if(!await window.confirmAction(tr('Remove all shared models for this provider? Personal connections will remain.','إلغاء نشر جميع نماذج هذا المزود للمنصة؟ ستبقى الاتصالات الشخصية.')))return;await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:[]})});await reload();});unpublish.classList.add('provider-action-danger');unpublish.prepend(gridIcon('icon-stop'));actions.append(unpublish);}
         quick.append(node('span',p.personal_status==='admin_disabled'?tr('Suspended','موقوف'):tr('Connected','متصل'),'provider-card-state'),eyeButton(p.id));
         if(p.personal_connected){const edit=button('',()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));edit.title=tr('Replace my API key','استبدال مفتاحي');edit.setAttribute('aria-label',edit.title);edit.append(gridIcon('icon-edit',edit.title));quick.append(edit);
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
@@ -1136,12 +1144,12 @@
                 await reload();
               }catch(error){remove.disabled=false;toast(error.message||String(error));}
             });
-            actions.append(toggle,remove);content.append(actions);
+            toggle.classList.add(entry.enabled?'provider-action-danger':'provider-action-refresh');remove.classList.add('provider-action-danger');actions.append(toggle,remove);content.append(actions);
             const modelBox=node('div','','provider-connected-models');content.append(modelBox);
             detail.append(header);customerGrid.append(detail);
             async function openCustomer(){
               if(providerDrawer?.open&&providerDrawer.contains(content))return;
-              const p={id:entry.provider_id,name:entry.provider_id,personal_connected:true};
+              const p={id:entry.provider_id,name:entry.provider_id,personal_connected:true,enabled:entry.enabled};
               const dialog=openProviderDrawer(p,content,hint,entry.username||entry.user_id);
               if(!dialog)return;
               modelBox.textContent=tr('Loading saved models…','جارٍ تحميل النماذج المحفوظة…');
