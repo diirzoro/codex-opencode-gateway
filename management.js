@@ -784,6 +784,7 @@
       const bar=node('div','','provider-model-toolbar');
       const shown=node('small','','provider-model-counter');
       const selectAll=button(tr('Enable all','تحديد الكل'),()=>bulk(true));
+      const selectFree=button(tr('Enable free models','تفعيل النماذج المجانية'),()=>sendBulk(items.filter(item=>item.model.personal_selectable!==false&&item.model.price_type==='free'&&!item.toggle.checked).map(item=>item.model.id),true));
       const clearAll=button(tr('Deselect all','إلغاء تحديد الكل'),()=>bulk(false));
       const list=node('div','','provider-model-choice-list'),items=[];
       const platformChoices=new Map();
@@ -892,7 +893,7 @@
         list.append(row);items.push({row,toggle,model:m});
       }
       filter.oninput=repaint;priceFilter.onchange=repaint;
-      bar.append(shown,selectAll,clearAll,priceLabel);if(!isCustomerAdmin){const chatActions=node('div','','provider-chat-actions');const applyChat=(visible,freeOnly=false)=>{const ids=records.filter(m=>!freeOnly||m.price_type==='free').map(m=>m.id);setChatVisible(p.id,visible?[undefined,...ids]:ids,visible);for(const control of list.querySelectorAll('.provider-eye-action')){const item=items.find(x=>x.row.contains(control));if(item&&ids.includes(item.model.id)){const replacement=eyeButton(p.id,item.model.id);control.replaceWith(replacement);}}};chatActions.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>applyChat(true)),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>applyChat(false)),button(tr('Show free in chat','إظهار المجانية بالدردشة'),()=>applyChat(true,true)));bar.append(chatActions);}
+      bar.append(shown,selectAll,clearAll,selectFree,priceLabel);if(!isCustomerAdmin){const chatActions=node('div','','provider-chat-actions');const applyChat=(visible,freeOnly=false)=>{const ids=records.filter(m=>!freeOnly||m.price_type==='free').map(m=>m.id);setChatVisible(p.id,visible?[undefined,...ids]:ids,visible);for(const control of list.querySelectorAll('.provider-eye-action')){const item=items.find(x=>x.row.contains(control));if(item&&ids.includes(item.model.id)){const replacement=eyeButton(p.id,item.model.id);control.replaceWith(replacement);}}};chatActions.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>applyChat(true)),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>applyChat(false)),button(tr('Show free in chat','إظهار المجانية بالدردشة'),()=>applyChat(true,true)));bar.append(chatActions);}
       if(platform&&admin()&&!isCustomerAdmin&&platformChoices.size){
         const platformBulk=node('div','','provider-platform-bulk');
         platformBulk.setAttribute('role','group');
@@ -1037,14 +1038,17 @@
               status.textContent=tr('Could not refresh models. ','تعذّر تحديث النماذج. ')+(error.message||String(error));
             }finally{refreshModels.disabled=false;}
           });
-          actions.append(refreshModels,status);
+          refreshModels.dataset.providerRefresh='true';actions.append(refreshModels,status);
         }
         content.append(models);
         const card=node('div','','provider-grid-card'),quick=node('div','','provider-card-actions');
+        if(platform&&admin()&&p.platform){const unpublish=button(tr('Remove platform access','إلغاء نشر المزود للمنصة'),async()=>{if(!await window.confirmAction(tr('Remove all shared models for this provider? Personal connections will remain.','إلغاء نشر جميع نماذج هذا المزود للمنصة؟ ستبقى الاتصالات الشخصية.')))return;await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:[]})});await reload();});actions.append(unpublish);}
         quick.append(node('span',p.personal_status==='admin_disabled'?tr('Suspended','موقوف'):tr('Connected','متصل'),'provider-card-state'),eyeButton(p.id));
         if(p.personal_connected){const edit=button('',()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));edit.title=tr('Replace my API key','استبدال مفتاحي');edit.setAttribute('aria-label',edit.title);edit.append(gridIcon('icon-edit',edit.title));quick.append(edit);
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
         else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
+        const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>{details.open=!details.open;if(details.open)summary.focus();};quick.append(more);
+        if(p.personal_connected){const refresh=button('',async()=>{details.open=true;const target=actions.querySelector('[data-provider-refresh]');if(target&&!target.disabled)target.click();});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.append(gridIcon('icon-refresh',refresh.title));quick.insertBefore(refresh,more);}
         details.append(summary,content);card.append(details,quick);grid.append(card);
         details.addEventListener('toggle',()=>{card.classList.toggle('expanded',details.open);});
         const updateExpandLabel=()=>{
@@ -1085,6 +1089,7 @@
           if(!records.length){
             overview.append(node('p',tr('No customer connections.','لا توجد اتصالات للعملاء.')));return;
           }
+          const customerGrid=node('div','','provider-admin-customer-grid');overview.append(customerGrid);
           for(const entry of records){
             const detail=node('details','','provider-connected-detail provider-admin-customer');
             const header=node('summary','','provider-connected-summary');
@@ -1124,7 +1129,7 @@
             });
             actions.append(toggle,remove);content.append(actions);
             const modelBox=node('div','','provider-connected-models');content.append(modelBox);
-            detail.append(header,content);overview.append(detail);
+            detail.append(header,content);customerGrid.append(detail);
             detail.addEventListener('toggle',async()=>{
               hint.textContent=detail.open?tr('Hide models','إخفاء النماذج'):
                 tr('Manage models','إدارة النماذج');
