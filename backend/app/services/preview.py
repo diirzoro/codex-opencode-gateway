@@ -101,7 +101,7 @@ def detect(workspace):
         found.append(filename)
         if filename in {"package.json", "frontend/package.json"}:
             try:
-                data = json.loads(manifest_bytes.decode("utf-8"))
+                data = json.loads(manifest_bytes.decode("utf-8-sig"))
                 if isinstance(data, dict):
                     base_deps = data.get("dependencies")
                     dev_deps = data.get("devDependencies")
@@ -137,10 +137,10 @@ def detect(workspace):
     # explicit server entry over index.html so its routes reach the isolated
     # runner. A generic index.js may be a browser asset, so is not sufficient.
     elif "server.js" in files: kind = "node"
-    elif "index.html" in files: kind = "html"
     elif "vite" in frontend_deps and "next" not in frontend_deps:
         kind = "vite"
         source_subdir = "frontend"
+    elif "index.html" in files: kind = "html"
     else: kind = "unknown"
     return {
         "framework": kind,
