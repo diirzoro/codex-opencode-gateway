@@ -968,6 +968,20 @@ def _ai_connection_payload(row):
             "connected": row.auth_status == "verified", "verified": row.auth_status == "verified"}
 
 
+def _ai_saved_model_counts(db, provider_ids):
+    """Read actual active catalog rows once for a group of provider cards."""
+    counts = {}
+    if not provider_ids:
+        return counts
+    for model in db.scalars(select(AiProviderModel).where(
+            AiProviderModel.provider_id.in_(provider_ids),
+            AiProviderModel.active.is_(True))):
+        count = counts.setdefault(model.provider_id, {"total": 0, "pi": 0, "external": 0})
+        count["total"] += 1
+        count["external" if _ai_is_external_candidate(model) else "pi"] += 1
+    return counts
+
+
 def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, provider_id=None, connected_only=False):
     _ai_schema(db)
     owned = {row.provider_id: row for row in db.scalars(
@@ -995,6 +1009,7 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
                    (include_connected_models and (provider.id in connected
                                                   or provider.id in platform))}
     models_by_provider = {}
+    catalog_counts = _ai_saved_model_counts(db, {provider.id for provider in rows})
     disabled_by_provider = {
         pid: _ai_connection_secret_and_models(connected[pid])[1]
         for pid in details_for if pid in connected
@@ -1036,7 +1051,10 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
         stale = (not provider.models_synced_at or
                  checked_at - aware(provider.models_synced_at) > timedelta(days=_AI_STALE_DAYS))
         item = {"id": provider.id, "name": provider.name,
-                "model_count": provider.model_count, "models": {},
+                "model_count": catalog_counts.get(provider.id, {}).get("total", 0),
+                "pi_model_count": catalog_counts.get(provider.id, {}).get("pi", 0),
+                "external_model_count": catalog_counts.get(provider.id, {}).get("external", 0),
+                "models": {},
                 "connected": bool(record or shared),
                 "verified": bool(record or shared),
                 "personal_connected": bool(record),
@@ -1142,10 +1160,14 @@ def ai_admin_connections(_: User = Depends(require_admin),
         .where(User.role.notin_(("admin", "owner")))
         .order_by(User.username, AiUserConnection.provider_id).limit(500)
     ).all()
+    counts = _ai_saved_model_counts(db, {row.provider_id for row, _, _ in results})
     return {"connections": [
         {"user_id": str(row.user_id), "username": username,
          "provider_id": row.provider_id, "auth_status": row.auth_status,
-         "enabled": row.auth_status == "verified"}
+         "enabled": row.auth_status == "verified",
+         "model_count": counts.get(row.provider_id, {}).get("total", 0),
+         "pi_model_count": counts.get(row.provider_id, {}).get("pi", 0),
+         "external_model_count": counts.get(row.provider_id, {}).get("external", 0)}
         for row, username, _role in results]}
 
 

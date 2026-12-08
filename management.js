@@ -489,6 +489,7 @@
       const result=await api('/api/opencode/catalog/providers?connected_only=true&include_connected_models=true');
       return (result.all||[]).filter(p=>p&&typeof p.id==='string').map(p=>({
         id:p.id,name:p.name||p.id,model_count:p.model_count||0,
+        pi_model_count:p.pi_model_count||0,external_model_count:p.external_model_count||0,
         connected:p.connected===true,personal_connected:p.personal_connected===true,
         personal_status:p.personal_status||'not_connected',
         platform:p.platform===true,platform_models:p.platform_models||[],
@@ -792,7 +793,7 @@
       if(!p.personal_connected&&!isCustomerAdmin){
         models.replaceChildren();
         const shared=p.platform_models||[];
-        countLabel.textContent=shared.length+' '+tr('platform models','نموذج منصة');
+        if(!platform)countLabel.textContent=(p.model_count??shared.length)+' '+tr('catalog models','نموذج محفوظ');
         for(const id of shared){
           const row=node('div','','provider-model-choice provider-locked-model');
           row.append(node('span',id),node('span',tr('Platform default · locked','منصة · ثابت'),'provider-model-tag locked'),eyeButton(p.id,id));
@@ -809,7 +810,7 @@
       if(!alive()||!models.isConnected)return;
       const records=Array.isArray(data.models)?data.models:[];
       models.replaceChildren();
-      countLabel.textContent=records.length+' '+tr('models','نموذج');
+      countLabel.textContent=(p.model_count??records.length)+' '+tr('catalog models','نموذج محفوظ');
       if(!records.length){
         models.append(node('p',tr('No models are stored for this provider yet.','لا توجد نماذج محفوظة لهذا المزوّد بعد.')));
         return;
@@ -1182,19 +1183,19 @@
         const summaryMeta=node('small',source);
         summaryInfo.append(summaryName,summaryMeta);if(p.connection_last4){const masked=node('small','••••'+p.connection_last4,'provider-key-mask');masked.dir='ltr';summaryInfo.append(masked);}
         const summaryAction=node('span','','provider-summary-action');
-        const count=p.personal_connected?Number(p.model_count||0):
-          (p.platform_models||[]).length;
-        const countLabel=node('small',count>0?
-          count+' '+tr('models','نموذج'):
-          tr('Models available on expand','النماذج تظهر عند الفتح'));
+        const count=p.model_count||0;
+        const countLabel=node('small',count+' '+tr('catalog models','نموذج محفوظ'));
+        const breakdown=node('small',tr('Pi: ','Pi: ')+p.pi_model_count+' · '+tr('External: ','خارج Pi: ')+p.external_model_count);
+        const availableLabel=node('small',p.models.length+' '+tr('available to account','متاح للحساب'));
         const openHint=button(tr('Manage models','إدارة النماذج'),()=>openModels(openHint));openHint.classList.add('provider-manage-models');
         const chevron=node('span','⌄','provider-expand-chevron');
         chevron.setAttribute('aria-hidden','true');
         const visible=node('small','','provider-visible-count');visible.append(gridIcon('icon-eye'));
         const metrics=node('div','','provider-card-metrics');metrics.append(countLabel,visible);
+        const catalogMeta=node('div','','provider-picker-help');catalogMeta.append(breakdown,node('span',' · '),availableLabel);
         const brandRow=node('div','','provider-brand-row');const badge=node('span',p.connected&&p.allowed?tr('Connected','متصل'):tr('Suspended','موقوف'),'provider-card-state'+(p.connected&&p.allowed?'':' provider-state-off'));brandRow.append(providerBrand(p),badge);
         summaryAction.append(openHint);
-        summary.append(brandRow,summaryInfo,metrics,summaryAction);
+        summary.append(brandRow,summaryInfo,metrics,catalogMeta,summaryAction);
         const content=node('div','','provider-connected-content');
         const actions=node('div','','manage-actions');
         if(p.personal_connected){
@@ -1240,7 +1241,7 @@
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
         else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
         const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>openModels(more);quick.append(more);
-        if(p.personal_connected){const refresh=button('',async()=>{refresh.classList.add('provider-refreshing');try{const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});if(!alive())return;window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});const updated=await accountCatalogRows();if(!alive())return;const fresh=updated.find(item=>item.id===p.id);if(fresh){Object.assign(p,fresh);countLabel.textContent=(p.personal_connected?p.model_count:p.platform_models.length)+' '+tr('models','نموذج');}connectedBox.onProviderVisibilityChanged?.();refresh.title=tr('Models refreshed: ','تم تحديث النماذج: ')+result.count;}finally{refresh.classList.remove('provider-refreshing');}});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
+        if(p.personal_connected){const refresh=button('',async()=>{refresh.classList.add('provider-refreshing');try{const result=await api('/api/opencode/connections/'+encodeURIComponent(p.id)+'/models/refresh',{method:'POST'});if(!alive())return;window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});const updated=await accountCatalogRows();if(!alive())return;const fresh=updated.find(item=>item.id===p.id);if(fresh){Object.assign(p,fresh);countLabel.textContent=p.model_count+' '+tr('catalog models','نموذج محفوظ');breakdown.textContent='Pi: '+p.pi_model_count+' · '+tr('External: ','خارج Pi: ')+p.external_model_count;availableLabel.textContent=p.models.length+' '+tr('available to account','متاح للحساب');}connectedBox.onProviderVisibilityChanged?.();refresh.title=tr('Models refreshed: ','تم تحديث النماذج: ')+result.count;}finally{refresh.classList.remove('provider-refreshing');}});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
         details.append(summary);card.append(details,quick);grid.append(card);cards.push({p,card,visible});
         async function openModels(trigger){
           if(providerDrawer?.open&&providerDrawer.contains(content))return;
@@ -1273,7 +1274,8 @@
               node('small',entry.enabled?tr('Customer link · active','اتصال العميل · مفعّل'):
                 tr('Customer link · suspended','اتصال العميل · موقوف')));
             const label=node('span','','provider-summary-action');
-            const count=node('small',tr('Customer models','نماذج العميل'));
+            const count=node('small',entry.model_count+' '+tr('catalog models','نموذج محفوظ'));
+            info.append(node('small','Pi: '+entry.pi_model_count+' · '+tr('External: ','خارج Pi: ')+entry.external_model_count));
             const hint=button(tr('Manage models','إدارة النماذج'),()=>openCustomer());hint.classList.add('provider-manage-models');
             const arrow=node('span','⌄','provider-expand-chevron');
             arrow.setAttribute('aria-hidden','true');
@@ -1307,7 +1309,7 @@
             detail.append(header);customerGrid.append(detail);
             async function openCustomer(){
               if(providerDrawer?.open&&providerDrawer.contains(content))return;
-              const p={id:entry.provider_id,name:entry.provider_id,personal_connected:true,enabled:entry.enabled};
+              const p={id:entry.provider_id,name:entry.provider_id,personal_connected:true,enabled:entry.enabled,model_count:entry.model_count};
               const dialog=openProviderDrawer(p,content,hint,entry.username||entry.user_id);
               if(!dialog)return;
               modelBox.textContent=tr('Loading saved models…','جارٍ تحميل النماذج المحفوظة…');
