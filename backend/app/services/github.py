@@ -208,8 +208,9 @@ def connection_status(db, user, auth_session_id=None) -> dict:
             installation_token(row)
             db.refresh(row)
             result['renewal_available']=bool(row.refresh_token)
-        except HTTPException:
-            result['reauthorization_required']=True
+        except HTTPException as exc:
+            result['reauthorization_required']=exc.status_code==403
+            result['renewal_unavailable']=exc.status_code!=403
     if row and not row.suspended and row.user_token and (not row.token_expires_at or _aware(row.token_expires_at)>datetime.now(timezone.utc)):
         result.update(connected=True, connection_id=str(row.id), account_login=row.account_login,
                       github_login=row.github_user_login, github_user_id=row.github_user_id,
