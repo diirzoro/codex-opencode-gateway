@@ -187,9 +187,9 @@ class WorkerServer(ThreadingHTTPServer):
                         LOGGER.warning('Expired preview cleanup pending')
                     continue
                 if not job.get('container_id') and not job.get('database_id'):
-                    if job.get('prepared_monotonic') is not None and job.get('state') in {'ready','stopping'}:
+                    if job.get('prepared_monotonic') is not None and job.get('state') in {'ready','stopping','failed'}:
                         prepared = job.get('prepared_monotonic')
-                        if job.get('state') == 'stopping' or now-prepared >= DYNAMIC_IDLE_TIMEOUT_SECONDS:
+                        if job.get('state') in {'stopping','failed'} or now-prepared >= DYNAMIC_IDLE_TIMEOUT_SECONDS:
                             try:self.stop_job(job_id,job,'unused_preview_expired')
                             except (OSError,ValueError):LOGGER.warning('Unused preview cleanup pending')
                         continue
