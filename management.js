@@ -1086,7 +1086,7 @@
           const header=node('header','','provider-drawer-header');
           const title=node('h2',tr('External model discovery','اكتشاف النماذج خارج Pi'));
           header.append(title,button('×',()=>dialog.close()));
-          const desc=node('p',tr('Source: models.dev. Discovery only; runtime compatibility is not verified.','المصدر: models.dev. اكتشاف فقط، ولم يتم التحقق من توافق التشغيل.'));
+          const desc=node('p',tr('Sources: public model directory and official plan catalogs when available. Runtime compatibility is not verified.','المصادر: دليل النماذج العام والكتالوجات الرسمية للخطط عند توفرها. لم يتم التحقق من توافق التشغيل.'));
           const scroll=node('div','','provider-drawer-scroll');
           let pending=[];
           const summary=node('div','','provider-extra-controls');

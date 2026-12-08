@@ -606,3 +606,20 @@ def test_new_provider_badge_expires_after_seven_days():
     assert management._ai_connection_new_until(record, checked_at=linked + timedelta(days=7)) is None
     assert management._ai_connection_new_until(record, checked_at=linked - timedelta(seconds=1)) is None
     assert management._ai_connection_new_until(SimpleNamespace(linked_at=None), checked_at=linked) is None
+
+
+def test_official_plan_parser_uses_exact_text_model_table():
+    document = """## Supported models
+| Brand | Model ID | Capability |
+| --- | --- | --- |
+| Qwen | future-model | Reasoning, visual understanding, text generation |
+| Qwen | image-model | Image generation |
+## Other
+| Brand | Model ID | Capability |
+| Qwen | unrelated | text generation |
+"""
+    result = management._ai_parse_plan_catalog(document)
+    assert set(result) == {"future-model"}
+    assert result["future-model"]["modalities"]["input"] == ["text", "image"]
+    assert result["future-model"]["official_plan"] is True
+    assert "cost" not in result["future-model"]

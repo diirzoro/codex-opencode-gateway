@@ -2076,6 +2076,91 @@ def _ai_fetch_external_model_catalog():
     return payload
 
 
+# Fixed public documentation origins, not a fixed list of model IDs.
+# Regional/plan variants must not inherit a different plan's entitlements.
+_AI_PLAN_CATALOG_DOCS = {
+    "qwen-token-plan-individual": "https://docs.qwencloud.com/token-plan/personal/token-plan-personal-overview.md",
+    "qwen-token-plan": "https://docs.qwencloud.com/token-plan/team/token-plan-team-overview.md",
+}
+
+
+def _ai_parse_plan_catalog(document):
+    """Read only the explicit supported-model table, never examples or pricing."""
+    import re
+    models = {}
+    in_table = False
+    for line in document.splitlines():
+        cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        if not in_table:
+            if (line.lstrip().startswith("|") and len(cells) == 3 and
+                    cells[0].lower() == "brand" and cells[1].lower() in {"model", "model id"} and
+                    cells[2].lower() == "capability"):
+                in_table = True
+            continue
+        if not line.lstrip().startswith("|"):
+            break
+        if len(cells) != 3:
+            raise ValueError("Invalid supported-model table")
+        _, mid, capability = cells
+        if re.fullmatch(r"[-:\s]+", mid):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,299}", mid):
+            raise ValueError("Invalid official model identifier")
+        if "text generation" not in capability.lower():
+            continue
+        models[mid] = {"id": mid, "name": mid,
+                       "reasoning": "reasoning" in capability.lower(),
+                       "modalities": {"input": ["text"] + (["image"] if
+                           "visual understanding" in capability.lower() or
+                           "vision understanding" in capability.lower() else [])},
+                       "official_plan": True}
+    if not models or len(models) > 10000:
+        raise ValueError("Official text model catalog unavailable")
+    return models
+
+
+def _ai_enrich_connected_catalog(payload, provider_ids):
+    """Use exact official plan membership; public model metadata is advisory.
+    No customer credentials, inference, inferred plan aliases or arbitrary URLs.
+    """
+    payload = dict(payload)
+    for pid in sorted(set(provider_ids) & _AI_PLAN_CATALOG_DOCS.keys()):
+        try:
+            with _ai_httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+                with client.stream("GET", _AI_PLAN_CATALOG_DOCS[pid]) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 1024 * 1024:
+                            raise ValueError("Official catalog exceeds size limit")
+            models = _ai_parse_plan_catalog(body.decode("utf-8"))
+        except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
+            # Never fall back to another edition's model list.
+            payload.pop(pid, None)
+            continue
+        # Reuse only model-specific limits from exact IDs. Do not copy prices
+        # from pay-as-you-go or another subscription plan.
+        for mid, info in models.items():
+            limits = set()
+            for entry in payload.values():
+                if not isinstance(entry, dict) or not isinstance(entry.get("models"), dict):
+                    continue
+                candidate = entry["models"].get(mid)
+                if not isinstance(candidate, dict) or candidate.get("id") != mid:
+                    continue
+                limit = candidate.get("limit")
+                if isinstance(limit, dict):
+                    context, output = limit.get("context"), limit.get("output")
+                    if type(context) is int and type(output) is int and context > 0 and output > 0:
+                        limits.add((context, output))
+            if len(limits) == 1:
+                context, output = next(iter(limits))
+                info["limit"] = {"context": context, "output": output}
+        payload[pid] = {"id": pid, "models": models, "source": "official-plan"}
+    return payload
+
+
 def _ai_external_model_metadata(mid, info):
     """Untrusted public metadata only; never copy endpoint, headers or credentials."""
     cost = info.get("cost")
@@ -2091,6 +2176,7 @@ def _ai_external_model_metadata(mid, info):
             "maxTokens": limit.get("output") if type(limit.get("output")) is int else None,
             "input": [kind for kind in ("text", "image") if kind in inputs],
             "reasoning": info.get("reasoning") is True,
+            "official_plan": info.get("official_plan") is True,
             "catalog_active": True, "runtime_verified": False}
 
 
@@ -2143,7 +2229,7 @@ def _ai_save_connected_external_models(db, actor, *, provider_id=None):
     if len(providers) > 2000:
         raise HTTPException(422, "Saved provider count exceeds discovery limit")
     try:
-        payload = _ai_fetch_external_model_catalog()
+        payload = _ai_enrich_connected_catalog(_ai_fetch_external_model_catalog(), providers)
     except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
         db.rollback()
         raise HTTPException(503, "External catalog unavailable; nothing saved") from None
@@ -2235,7 +2321,8 @@ def ai_admin_external_discovery(actor: User = Depends(require_admin),
         target = saved if active else inactive
         target.setdefault(pid, set()).add(mid)
     try:
-        results = _ai_compare_external_models(ids, saved, _ai_fetch_external_model_catalog(), inactive=inactive)
+        payload = _ai_enrich_connected_catalog(_ai_fetch_external_model_catalog(), ids)
+        results = _ai_compare_external_models(ids, saved, payload, inactive=inactive)
     except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
         db.rollback()
         raise HTTPException(503, "External model discovery unavailable; saved catalog unchanged") from None
