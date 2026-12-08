@@ -387,7 +387,7 @@ def _git_remote(db,user,project):
     if connection.installation_id!=project.github_installation_id:
         raise HTTPException(403,"GitHub installation mismatch")
     repo=github.authorized_repository(connection,project.repository)
-    if repo["id"]!=project.github_repository_id or repo["clone_url"]!="https://github.com/"+project.repository+".git":
+    if not project.github_repository_id or str(repo["id"])!=str(project.github_repository_id) or repo["clone_url"]!="https://github.com/"+project.repository+".git":
         raise HTTPException(403,"GitHub repository identity mismatch")
     return repo["clone_url"],project.remote_branch,github.installation_token(connection)
 
@@ -402,14 +402,24 @@ def workspace_git_status(workspace_id:uuid.UUID,user:User=Depends(require_user),
     workspace,project=_git_project(db,user,workspace_id)
     result=manager.status(workspace)
     access=False
+    reason=None
     if project.source_type=="github":
         try:
             _git_remote(db,user,project)
             access=True
-        except HTTPException:
-            pass
+        except HTTPException as exc:
+            # Expose only finite diagnostics, never provider payloads or credentials.
+            reason={
+                "Reconnect GitHub: user authorization expired":"authorization_expired",
+                "GitHub is not connected for this account":"not_connected",
+                "GitHub installation mismatch":"installation_mismatch",
+                "GitHub repository identity mismatch":"repository_mismatch",
+                "No linked GitHub repository and branch":"remote_missing",
+                "Repository is not available to the connected GitHub installation":"repository_unavailable",
+                "GitHub denied the request; verify App permissions":"github_denied",
+            }.get(str(exc.detail), "plan_required" if exc.status_code==402 else "github_check_failed")
     return {**result,"repository":project.repository,"remote_branch":project.remote_branch,
-            "github_access":access,"push_available":bool(access and result.get("head") and result.get("ahead",0)>0 and not result.get("behind",0) and result.get("branch")==project.remote_branch)}
+            "github_access":access,"github_access_reason":reason,"push_available":bool(access and result.get("head") and result.get("ahead",0)>0 and not result.get("behind",0) and result.get("branch")==project.remote_branch)}
 
 
 @router.post("/workspaces/{workspace_id}/git/commit")
