@@ -1944,7 +1944,18 @@ def ai_admin_catalog_status(_: User = Depends(require_admin),
         AiUserConnection.auth_status == "verified")) or 0
     directory = _ai_directory_snapshot(_ai_get_policy(db))
     directory_ids = directory.get("providers", {})
-    return {"directory_providers": len(set(ids) | set(directory_ids)),
+    pi_models = external_models = inactive_models = 0
+    for model in db.scalars(select(AiProviderModel)):
+        if not model.active:
+            inactive_models += 1
+        elif _ai_is_external_candidate(model):
+            external_models += 1
+        else:
+            pi_models += 1
+    return {"active_models": pi_models + external_models,
+            "pi_models": pi_models, "external_models": external_models,
+            "inactive_models": inactive_models,
+            "directory_providers": len(set(ids) | set(directory_ids)),
             "directory_synced_at": directory.get("synced_at"),
             "pi_providers": len(ids), "saved_providers": saved,
             "connected_accounts": connected,

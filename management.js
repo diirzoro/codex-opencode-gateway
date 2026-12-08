@@ -269,12 +269,13 @@
     const progress=node('p','','provider-loading');progress.setAttribute('role','status');
     progress.setAttribute('aria-live','polite');box.append(progress);
     let openExistingModelPolicy=null;
+    let refreshInventoryCounts=null;
     // Admin-only inventory controls reuse this SAME page and the SAME
     // persisted Pi catalog; customer workspaces never download the directory.
     {
       const canCurate=platform&&admin();
       const inventory=section(body,tr('Pi supported provider inventory','فهرس مزوّدات Pi المحفوظ'));
-      const status=node('p',tr('Reading saved provider count…','جارٍ قراءة عدد المزوّدات المحفوظة…'),'provider-picker-help');
+      const status=node('div',tr('Reading saved catalog counts…','جارٍ قراءة إحصائيات الفهرس المحفوظ…'),'provider-picker-help');
       status.setAttribute('role','status');
       const update=button(tr('Refresh provider catalogs','تحديث فهارس المزوّدين'),async()=>{
         update.disabled=true;
@@ -291,16 +292,30 @@
       async function showInventory(){
         const data=await api('/api/admin/ai-catalog');
         if(!alive())return;
-        status.textContent=tr('Pi providers saved: ','مزوّدات Pi المحفوظة: ')+
-          data.pi_providers+' · '+
-          tr('Searchable providers: ','المزوّدون المتاحون للبحث: ')+data.directory_providers+
-          ' · '+tr('Public directory last updated: ','آخر تحديث للدليل العام: ')+
+        status.replaceChildren();
+        const counts=node('div','','provider-page-stats');
+        for(const [label,value] of [
+          [tr('Total active saved models','إجمالي النماذج النشطة المحفوظة'),data.active_models],
+          [tr('Pi models','نماذج Pi'),data.pi_models],
+          [tr('External models','النماذج الخارجية'),data.external_models],
+          [tr('Saved Pi providers','مزودو Pi المحفوظون'),data.pi_providers],
+          [tr('Searchable providers (not models)','المزودون المتاحون للبحث (ليس النماذج)'),data.directory_providers]
+        ]){
+          const metric=node('div','','provider-stat');
+          metric.append(node('strong',Number.isInteger(value)?String(value):'—'),node('small',label));
+          counts.append(metric);
+        }
+        status.append(counts);
+        const detail=node('small');
+        detail.textContent=
+          tr('Public directory last updated: ','آخر تحديث للدليل العام: ')+
           (data.directory_synced_at?new Date(data.directory_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Last successful update: ','آخر تحديث ناجح: ')+
           (data.last_synced_at?new Date(data.last_synced_at).toLocaleString(lang):tr('Pending','لم يكتمل بعد'))+
           ' · '+tr('Automatic: every 14 days','تلقائي: كل 14 يومًا');
+        status.append(detail);
       }
-      if(canCurate)inventory.append(status,update);
+      if(canCurate){refreshInventoryCounts=showInventory;inventory.append(status,update);}
       // Admin curation: discover all Pi-known models for the selected provider
       // only on an explicit click, then enforce the saved selection server-side.
       const curate=document.createElement('details');
@@ -1114,6 +1129,7 @@
             applyStatus.textContent=tr('Saved: ','تم الحفظ: ')+receipt.saved_external+' · '+tr('Active in database: ','النشطة في قاعدة البيانات: ')+receipt.active_saved_count+' · '+tr('Remaining new models: ','المتبقية: ')+receipt.discovery.new_count;
             if(!pending.length)apply.hidden=true;
             if(alive()&&dialog.open){
+              if(refreshInventoryCounts)await refreshInventoryCounts();
               window.nativeDirectTest?.forget({keepSession:true});invalidateOwnedWorkspaceProviders();
               if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
               if(view.refresh)await view.refresh();
