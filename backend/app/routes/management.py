@@ -1457,6 +1457,12 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
                     _ai_personal_allowed(db, model.provider_id,
                                          model.model_id, rules=rules)):
                 record["models"].append(model.model_id)
+                if _ai_is_external_candidate(model):
+                    record.setdefault("external_models", {})[model.model_id] = json.loads(model.details_json)
+    for model in db.scalars(select(AiProviderModel).where(
+            AiProviderModel.provider_id.in_(list(shared)), AiProviderModel.active.is_(True))):
+        if model.model_id in shared[model.provider_id]["models"] and _ai_is_external_candidate(model):
+            shared[model.provider_id].setdefault("external_models", {})[model.model_id] = json.loads(model.details_json)
     for record in personal.values():
         record.pop("_disabled", None)
     grant = {"user_id": str(user.id), "role": user.role,
@@ -1548,6 +1554,7 @@ def _ai_model_display_info(row):
     paid = any(cost.get(key, 0) > 0 for key in ("input", "output"))
     max_output_tokens = data.get("maxTokens")
     return {
+        "catalog_source": "external" if _ai_is_external_candidate(row) else "pi",
         "price_type": "free" if free else "paid" if paid else "unknown",
         "cost": cost,
         "has_input_output_rates": "input" in cost and "output" in cost,
@@ -1808,10 +1815,11 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=N
     if not seen:
         raise HTTPException(503, "Pi provider had no usable models")
     for mid, model in existing.items():
-        if mid not in seen:
+        if mid not in seen and not _ai_is_external_candidate(model):
             model.active = False
     row.name = str(item.get("name") or provider_id)[:200]
-    row.model_count = len(seen)
+    row.model_count = len(seen) + sum(m.active and _ai_is_external_candidate(m)
+                                      for mid, m in existing.items() if mid not in seen)
     row.models_synced_at = now()
     row.last_sync_error = None
     db.commit()
@@ -2021,15 +2029,22 @@ def _ai_external_model_metadata(mid, info):
     cost = cost if isinstance(cost, dict) else {}
     rates = {key: value for key in ("input", "output", "cacheRead", "cacheWrite")
              if type(value := cost.get(key)) in (int, float) and 0 <= value < float("inf")}
+    limit = info.get("limit") if isinstance(info.get("limit"), dict) else {}
+    modalities = info.get("modalities") if isinstance(info.get("modalities"), dict) else {}
+    inputs = modalities.get("input") if isinstance(modalities.get("input"), list) else []
     return {"id": mid, "name": str(info.get("name") or mid)[:300],
             "cost": rates, "gateway_catalog_source": "models.dev",
+            "contextWindow": limit.get("context") if type(limit.get("context")) is int else None,
+            "maxTokens": limit.get("output") if type(limit.get("output")) is int else None,
+            "input": [kind for kind in ("text", "image") if kind in inputs],
+            "reasoning": info.get("reasoning") is True,
             "catalog_active": True, "runtime_verified": False}
 
 
 def _ai_is_external_candidate(model):
     try:
         data = json.loads(model.details_json or "{}")
-        return (not model.active and isinstance(data, dict) and
+        return (isinstance(data, dict) and
                 data.get("gateway_catalog_source") == "models.dev")
     except (ValueError, TypeError):
         return False
@@ -2055,7 +2070,7 @@ def ai_admin_save_external_models(actor: User = Depends(require_admin),
     except (_ai_httpx.HTTPError, ValueError, TypeError, OSError):
         db.rollback()
         raise HTTPException(503, "External catalog unavailable; nothing saved") from None
-    existing = {(m.provider_id, m.model_id) for m in db.scalars(
+    existing = {(m.provider_id, m.model_id): m for m in db.scalars(
         select(AiProviderModel).where(AiProviderModel.provider_id.in_(providers)))}
     results = []
     for pid in sorted(providers):
@@ -2067,15 +2082,27 @@ def ai_admin_save_external_models(actor: User = Depends(require_admin),
         added = 0
         for mid, info in incoming.items():
             if (not isinstance(mid, str) or not 0 < len(mid) <= 300 or
-                    not isinstance(info, dict) or info.get("id") != mid or (pid, mid) in existing):
+                    not isinstance(info, dict) or info.get("id") != mid):
+                continue
+            previous = existing.get((pid, mid))
+            if previous is not None and not _ai_is_external_candidate(previous):
                 continue
             metadata = _ai_external_model_metadata(mid, info)
-            db.add(AiProviderModel(provider_id=pid, model_id=mid, name=metadata["name"],
-                                   details_json=json.dumps(metadata, separators=(",", ":")), active=False))
-            added += 1
+            if previous is None:
+                previous = AiProviderModel(provider_id=pid, model_id=mid, name=metadata["name"])
+                db.add(previous)
+                existing[(pid, mid)] = previous
+                added += 1
+            previous.name = metadata["name"]
+            previous.details_json = json.dumps(metadata, separators=(",", ":"))
+            previous.active = True
         results.append({"provider_id": pid, "status": "saved", "saved_external": added})
+    for pid, row in providers.items():
+        row.model_count = sum(1 for (provider_id, _), model in existing.items()
+                              if provider_id == pid and model.active)
     audit(db, actor, "ai.external_catalog.saved")
     db.commit()
+    _ai_pi_invalidate()
     return {"source": "models.dev", "saved_external": sum(r["saved_external"] for r in results),
             "providers": results, "runtime_verified": False}
 
@@ -2085,7 +2112,7 @@ def ai_admin_saved_external_models(provider_id: str, _: User = Depends(require_a
                                    db: Session = Depends(get_db)):
     _ai_schema(db)
     rows = db.scalars(select(AiProviderModel).where(
-        AiProviderModel.provider_id == provider_id, AiProviderModel.active.is_(False)
+        AiProviderModel.provider_id == provider_id
     ).order_by(AiProviderModel.name).limit(10000))
     models = [{"id": m.model_id, "name": m.name, **_ai_model_display_info(m),
                "catalog_active": True, "runtime_supported": False}
@@ -2360,9 +2387,10 @@ def _ai_catalog_refresh_if_due(*, force=False):
                 if not seen and old_models:
                     continue
                 for model_id, previous in old_models.items():
-                    if model_id not in seen:
+                    if model_id not in seen and not _ai_is_external_candidate(previous):
                         previous.active = False
-                row.model_count = len(seen)
+                row.model_count = len(seen) + sum(m.active and _ai_is_external_candidate(m)
+                    for mid, m in old_models.items() if mid not in seen)
                 row.models_synced_at = stamped
                 row.last_sync_error = None
             # Store the provenance of supported providers in the EXISTING

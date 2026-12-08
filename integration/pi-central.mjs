@@ -1306,8 +1306,14 @@ class SdkAgent {
     if(type==="get_messages")return {messages:this.session.messages};
     if(type==="get_commands")return {commands:await nativeCommandDiscovery(this.scope.userId)};
     if(type==="set_model"){
-      const model=this.runtime.getModel(fields.provider,fields.modelId);
-      if(!model)throw Object.assign(new Error("Selected provider/model not in installed Pi runtime"),{status:422});
+      let model=this.runtime.getModel(fields.provider,fields.modelId);
+      if(!model){
+        const credential=nativeCredential({...this.scope,account:assertProjectAuthority(this.scope)},fields.provider,fields.modelId);
+        const metadata=Object.hasOwn(credential.external_models||{},fields.modelId)
+          ?credential.external_models[fields.modelId]:null;
+        model=dynamicProviderModel(this.runtime,fields.provider,fields.modelId,metadata);
+      }
+      if(!model)throw Object.assign(new Error("Pi has no compatible provider definition for this model"),{status:422});
       await this.session.setModel(model);
       return {};
     }
@@ -1592,6 +1598,27 @@ function latestBudgetPlan(worker){
   const entry=worker.session.sessionManager.getBranch().findLast(row=>
     row.type==="custom"&&row.customType==="gateway-budget-plan");
   return entry?.data||null;
+}
+// Expand only from an authorized saved model and the installed provider's own
+// transport. Never accept an external endpoint, header, or credential override.
+function dynamicProviderModel(runtime,provider,id,metadata){
+  if(!metadata||metadata.id!==id||metadata.gateway_catalog_source!=="models.dev")return null;
+  const templates=runtime.getModels().filter(m=>m.provider===provider&&m.input?.includes("text"));
+  if(!templates.length)return null;
+  // A provider may expose several incompatible transports. Do not guess which
+  // one should receive a customer's credential.
+  const signature=m=>JSON.stringify([m.api,m.baseUrl,m.headers||{},m.compat||{}]);
+  const base=templates[0];
+  if(templates.some(m=>signature(m)!==signature(base)))return null;
+  const cost=metadata.cost||{};
+  if(!["input","output"].every(k=>Number.isFinite(cost[k])&&cost[k]>=0))return null;
+  if(!Number.isSafeInteger(metadata.contextWindow)||metadata.contextWindow<=0||
+     !Number.isSafeInteger(metadata.maxTokens)||metadata.maxTokens<=0||
+     !Array.isArray(metadata.input)||!metadata.input.includes("text"))return null;
+  return {...base,id,name:metadata.name||id,reasoning:metadata.reasoning===true,
+    input:metadata.input.filter(k=>k==="text"||k==="image"),
+    contextWindow:metadata.contextWindow,maxTokens:metadata.maxTokens,
+    cost:{input:cost.input,output:cost.output,cacheRead:cost.cacheRead||0,cacheWrite:cost.cacheWrite||0}};
 }
 function nativeCredential(scope,provider,modelId){
   const account=scope.account;

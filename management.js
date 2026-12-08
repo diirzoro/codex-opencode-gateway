@@ -764,7 +764,7 @@
       const previous=models.querySelector('[data-external-catalog]');if(previous)previous.remove();
       const section=node('details','','provider-extra-controls');section.dataset.externalCatalog='true';
       section.append(node('summary',tr('Models outside Pi','نماذج خارج Pi')+' ('+data.count+')'));
-      section.append(node('p',tr('Saved catalog · runtime support pending. Prices are external estimates.','محفوظة في الكتالوج · دعم التشغيل معلق. الأسعار من المصدر الخارجي.')));
+      section.append(node('p',tr('Saved catalog · runtime support pending. Prices are external estimates.','محفوظة ونشطة في الكتالوج · يحدد Pi قبول التشغيل. الأسعار من المصدر الخارجي.')));
       for(const m of data.models||[]){
         const row=node('div','','provider-model-choice');
         row.append(node('span',m.name+' · '+m.id),node('small',m.price_type==='free'?tr('Free per source','مجاني حسب المصدر'):m.price_type==='paid'?tr('Paid per source','مدفوع حسب المصدر'):tr('Price unknown','السعر غير معروف'),'provider-model-tag'));
@@ -902,6 +902,7 @@
         const modelId=node('small',m.id,'provider-model-id');
         modelId.dir='ltr';modelId.title=m.id;
         modelName.append(title,modelId);
+        if(m.catalog_source==='external')modelName.append(node('small',tr('External catalog · Pi decides runtime acceptance','فهرس خارجي · Pi يحدد قبول التشغيل'),'provider-model-id'));
         const isOpenRouterFree=p.id==='openrouter'&&m.price_type==='free'&&m.id.endsWith(':free');
         const tag=m.platform_locked?node('span',tr('Platform default','منصة'),'provider-model-tag locked'):
           isOpenRouterFree?node('span',tr('OpenRouter FREE','مجاني OpenRouter'),'provider-model-tag free'):
@@ -1089,7 +1090,7 @@
           const footer=node('footer','','provider-drawer-footer');
           const applyStatus=node('p','','provider-picker-help');applyStatus.setAttribute('role','status');
           const apply=button(tr('Execute update for all new models','تنفيذ تحديث جميع النماذج الجديدة'),async()=>{
-            if(!await window.confirmAction(tr('Save all newly discovered models in the database? External models remain visible to administrators and are not executable until Pi confirms them.','حفظ جميع النماذج الجديدة المكتشفة في قاعدة البيانات؟ تظهر النماذج الخارجية للإدارة ولا تُشغّل حتى يؤكدها Pi.')))return;
+            if(!await window.confirmAction(tr('Save all newly discovered models in the database and expose them under existing provider permissions?','حفظ جميع النماذج الجديدة المكتشفة في قاعدة البيانات وإتاحتها حسب صلاحيات المزود الحالية؟')))return;
             applyStatus.textContent=tr('Saving external catalog…','جارٍ حفظ الفهرس الخارجي…');
             const receipt=await api('/api/admin/ai-catalog/external-save',{method:'POST'});
             if(!alive()||!dialog.open)return;

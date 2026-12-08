@@ -550,7 +550,7 @@ def test_external_candidate_metadata_is_catalog_active_not_runtime():
     assert metadata["catalog_active"] is True and metadata["runtime_verified"] is False
     assert "api" not in metadata and "headers" not in metadata
     assert management._ai_is_external_candidate(SimpleNamespace(active=False, details_json=json.dumps(metadata)))
-    assert not management._ai_is_external_candidate(SimpleNamespace(active=True, details_json=json.dumps(metadata)))
+    assert management._ai_is_external_candidate(SimpleNamespace(active=True, details_json=json.dumps(metadata)))
 
 
 def test_external_saved_candidates_do_not_repeat_discovery():
