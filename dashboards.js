@@ -1984,7 +1984,23 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   window.addEventListener('resize',clampPanelWidth);setPanelWidth(panelWidth);
 
   const gitSummary=q('gitSummary'),gitActions=pane.querySelector('.git-actions'),changedFiles=textElement('div','','changed-file-list'),diffView=textElement('pre','','workspace-diff');
-  diffView.id='workspaceFileDiff';changesPanel.append(gitSummary,btn('refreshWorkspaceChanges','Refresh changes','حدّث التغييرات',()=>loadChanges()),changedFiles,diffView,gitActions);
+  diffView.id='workspaceFileDiff';
+  const sourceControl=textElement('section','','workspace-source-control');
+  sourceControl.id='workspaceSourceControl';sourceControl.hidden=true;
+  const sourceHeader=textElement('div','','source-control-header'),sourceBranch=textElement('strong','—','source-control-branch');
+  sourceHeader.append(textElement('strong','Source Control · GitHub'),sourceBranch,btn('refreshWorkspaceChanges','↻','↻',()=>loadChanges()));
+  const commitMessage=document.createElement('textarea');commitMessage.id='workspaceCommitMessage';commitMessage.rows=2;commitMessage.maxLength=500;commitMessage.placeholder=tr('Commit message','رسالة الحفظ');commitMessage.setAttribute('aria-label',commitMessage.placeholder);
+  const sourceNotice=textElement('small','','source-control-notice');sourceNotice.setAttribute('aria-live','polite');
+  sourceControl.append(sourceHeader,gitSummary,changedFiles,diffView,commitMessage,gitActions,sourceNotice);changesPanel.append(sourceControl);
+  let sourceGitState=null,sourceGitBusy=false,sourceGitWorkspace=null;
+  function updateSourceButtons(){
+    const state=sourceGitState,valid=state&&sourceGitWorkspace===activeWorkspace?.id&&activeProject?.source_type==='github'&&!sourceGitBusy;
+    q('commitButton').disabled=!valid||state.clean||!commitMessage.value.trim();
+    q('pushButton').disabled=!valid||!state.push_available;
+    syncGit.disabled=!valid||!state.clean||!state.github_access;
+    commitPush.disabled=!valid||!state.github_access||state.branch!==state.remote_branch||!!state.behind||(state.clean?!state.push_available:!commitMessage.value.trim());
+  }
+  commitMessage.addEventListener('input',updateSourceButtons);
   const previewProjectSelect=document.createElement('select');
   previewProjectSelect.setAttribute('aria-label',tr('Select project to preview','اختر المشروع للمعاينة'));
   previewProjectSelect.style.cssText='display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:40px;border-radius:8px;padding:6px 28px 6px 9px;overflow:hidden;text-overflow:ellipsis;background:var(--input-bg,#fff);color:inherit';
@@ -2388,7 +2404,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     }finally{sourceDownloads.delete(id);}
   }
-  function projectKindControls(){const github=activeProject?.source_type==='github';changesSection.hidden=!github;if(exportSource){exportSource.hidden=!activeWorkspace;exportSource.disabled=!activeWorkspace;}if(deleteActiveProject){deleteActiveProject.hidden=github||!activeProject;}gitActions.hidden=!github;gitActions.querySelector('#commitButton').hidden=!github;gitActions.querySelector('#pushButton').hidden=!github;}
+  function projectKindControls(){const github=activeProject?.source_type==='github';changesSection.hidden=!github;if(exportSource){exportSource.hidden=!activeWorkspace;exportSource.disabled=!activeWorkspace;}if(deleteActiveProject){deleteActiveProject.hidden=github||!activeProject;}sourceControl.hidden=!github;gitActions.hidden=!github;gitActions.querySelector('#commitButton').hidden=!github;gitActions.querySelector('#pushButton').hidden=!github;}
 
   function updateProjectIdentity(){updatePreviewIdentity();projectKindControls();projectName.textContent=activeProject?.repository||activeProject?.name||tr('Project','المشروع');projectKind.textContent=activeProject?.source_type==='github'?tr('GitHub working copy','نسخة عمل GitHub'):tr('Local project','مشروع محلي');projectBranch.textContent=tr('Branch: ','الفرع: ')+(activeProject?.branch||'—');projectBranch.hidden=!activeProject?.branch;}
   const projectGroups=textElement('div','','workspace-project-groups'),projectBuckets=new Map();
@@ -2633,32 +2649,58 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
 
   let panelMode='changes',changesStamp=0;
   async function loadChanges(){
-    if(!activeWorkspace)return;updateProjectIdentity();const id=activeWorkspace.id,stamp=++changesStamp;diffView.textContent=tr('Loading changes…','جارٍ تحميل التغييرات…');
+    if(!activeWorkspace)return;updateProjectIdentity();const id=activeWorkspace.id,stamp=++changesStamp;if(sourceGitWorkspace!==id){sourceGitState=null;sourceGitWorkspace=id;commitMessage.value='';sourceNotice.textContent='';changedFiles.replaceChildren();}if(activeProject?.source_type!=='github')return;updateSourceButtons();diffView.textContent=tr('Loading changes…','جارٍ تحميل التغييرات…');
     try{const [state,sessionDiff]=await Promise.all([api('/api/workspaces/'+id+'/git/status'),activeSession?api('/api/sessions/'+activeSession.id+'/diff').catch(()=>[]):Promise.resolve([])]);if(stamp!==changesStamp||activeWorkspace?.id!==id)return;
       projectBranch.textContent=tr('Branch: ','الفرع: ')+(state.branch||activeProject?.branch||'—');projectBranch.hidden=!state.branch&&!activeProject?.branch;gitSummary.textContent=state.changes.length+' '+tr('working tree changes','تغييرات نسخة العمل')+' · '+(state.branch||'—')+(state.ahead!==undefined?' · '+state.ahead+tr(' unpushed commits',' commits غير مرسلة'):'');gitState.textContent=state.repository?'GitHub · '+state.repository+' → '+state.remote_branch:tr('Local project · stored on Gateway','مشروع محلي · محفوظ في Gateway');syncGit.hidden=reviewPR.hidden=!state.repository;syncGit.disabled=!state.clean||!state.github_access;reviewPR.href=state.repository?'https://github.com/'+state.repository+'/compare/'+encodeURIComponent(state.remote_branch):'#';changedFiles.replaceChildren();
-      q('commitButton').disabled=state.clean||activeProject?.source_type!=='github';q('pushButton').disabled=!state.push_available||activeProject?.source_type!=='github';q('pushButton').textContent=tr('Push to ','Push إلى ')+(state.remote_branch||'—');q('pushButton').title=state.repository?state.repository+' / '+state.remote_branch:tr('No GitHub remote','لا يوجد مستودع GitHub');
-      const runtimeFiles=new Map((Array.isArray(sessionDiff)?sessionDiff:[]).map(row=>[row.file,row]));const names=new Set([...state.changes.map(row=>row.path),...runtimeFiles.keys()]);
+      sourceGitState=state;sourceBranch.textContent=state.branch||'—';sourceNotice.textContent=state.github_access?'':tr('Reconnect GitHub or check repository permissions.','أعد ربط GitHub أو تحقق من صلاحيات المستودع.');updateSourceButtons();q('pushButton').textContent='Push ↑';q('pushButton').title=state.repository?state.repository+' / '+state.remote_branch:tr('No GitHub remote','لا يوجد مستودع GitHub');
+      const runtimeFiles=new Map((Array.isArray(sessionDiff)?sessionDiff:[]).map(row=>[row.file,row]));const names=new Set(state.changes.map(row=>row.path));const statuses=new Map(state.changes.map(row=>[row.path,row.status]));
       const folders=new Map([['',changedFiles]]);let fileIndex=0;
       for(const name of [...names].sort((a,b)=>a.localeCompare(b,lang,{numeric:true,sensitivity:'base'}))){const parts=name.split('/');let parent='',host=changedFiles;
         for(const folder of parts.slice(0,-1)){const path=parent?parent+'/'+folder:folder;if(!folders.has(path)){const group=document.createElement('details');group.className='changed-folder';group.open=true;const summary=textElement('summary',folder);const children=textElement('div','','changed-folder-children');group.append(summary,children);host.append(group);folders.set(path,children);}host=folders.get(path);parent=path;}
-        const b=btn('changed-'+fileIndex++,parts.at(-1),parts.at(-1),async()=>{const patch=runtimeFiles.get(name)?.patch;if(patch){diffView.textContent=patch;return;}const result=await api('/api/workspaces/'+id+'/diff?path='+encodeURIComponent(name));if(stamp===changesStamp&&activeWorkspace?.id===id)diffView.textContent=result.diff||tr('No textual diff','لا يوجد فرق نصّي');});b.title=name;b.dataset.path=name;host.append(b);
+        const b=btn('changed-'+fileIndex++,parts.at(-1),parts.at(-1),async()=>{const patch=runtimeFiles.get(name)?.patch;if(patch){diffView.textContent=patch;return;}const result=await api('/api/workspaces/'+id+'/diff?path='+encodeURIComponent(name));if(stamp===changesStamp&&activeWorkspace?.id===id)diffView.textContent=result.diff||tr('No textual diff','لا يوجد فرق نصّي');});b.title=name;b.dataset.path=name;const status=textElement('span',(statuses.get(name)||'').trim(),'source-file-status');status.dataset.status=status.textContent; b.append(status);host.append(b);
       }
       diffView.textContent=names.size?tr('Select a changed file to review its diff.','اختر ملفًا متغيرًا لمراجعة الفرق.'):tr('No changes in this workspace.','لا توجد تغييرات في مساحة العمل.');
-    }catch(error){if(stamp===changesStamp&&activeWorkspace?.id===id){diffView.textContent=error.message;gitState.textContent=tr('Git status unavailable: ','تعذر التحقق من Git: ')+(error?.message||'—');}}
+    }catch(error){if(stamp===changesStamp&&activeWorkspace?.id===id){sourceGitState=null;updateSourceButtons();diffView.textContent=error.message;gitState.textContent=tr('Git status unavailable: ','تعذر التحقق من Git: ')+(error?.message||'—');}}
   }
-  async function setPanel(mode){panelMode=mode;projectGroups.hidden=mode!=='changes';previewPanel.hidden=mode!=='preview';projectArchiveShortcut.hidden=mode==='preview';pane.classList.toggle('preview-panel-active',mode==='preview');pane.scrollTop=0;changesMode.setAttribute('aria-pressed',String(mode==='changes'));previewMode.setAttribute('aria-pressed',String(mode==='preview'));if(mode==='changes')await Promise.all([loadChanges(),loadProjectGroups()]);}
+  async function setPanel(mode){panelMode=mode;projectGroups.hidden=mode!=='changes';previewPanel.hidden=mode!=='preview';projectArchiveShortcut.hidden=mode==='preview';pane.classList.toggle('preview-panel-active',mode==='preview');pane.scrollTop=0;changesMode.setAttribute('aria-pressed',String(mode==='changes'));previewMode.setAttribute('aria-pressed',String(mode==='preview'));(mode==='preview'?previewPanel:changesPanel).append(sourceControl);if(mode==='changes')await Promise.all([loadChanges(),loadProjectGroups()]);else await loadChanges();}
   function drawer(){return matchMedia('(max-width:1100px)').matches;}
   function closePane(){paneDragEnd();pane.classList.remove('open');shell.classList.remove('panel-docked');shell.classList.add('sessions-collapsed');shell.style.gridTemplateColumns='';overlay(false);}
-  function togglePane(){const opening=shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open'));shell.classList.toggle('sessions-collapsed',!opening);pane.classList.toggle('open',opening);shell.classList.toggle('panel-docked',drawer()&&opening);shell.style.gridTemplateColumns='';overlay(false);if(opening){setPanelWidth(panelWidth);if(panelMode==='changes')loadChanges();}}
+  function togglePane(){const opening=shell.classList.contains('sessions-collapsed')||(drawer()&&!pane.classList.contains('open'));shell.classList.toggle('sessions-collapsed',!opening);pane.classList.toggle('open',opening);shell.classList.toggle('panel-docked',drawer()&&opening);shell.style.gridTemplateColumns='';overlay(false);if(opening){setPanelWidth(panelWidth);loadChanges();}}
 
   copy.en.spaceReadyBody='Start a session to work with Pi. Review changes or preview your project in the side panel.';
   copy.ar.spaceReadyBody='ابدأ جلسة للعمل مع Pi. راجع التغييرات أو عاين مشروعك في اللوحة الجانبية.';
   q('openSessions').onclick=togglePane;q('openSessions').setAttribute('aria-label',tr('Projects and preview','المشاريع والمعاينة'));q('openSessions').title=tr('Projects and preview','المشاريع والمعاينة');close.onclick=closePane;q('backdrop').addEventListener('click',()=>{pane.classList.remove('open');});
   const events=textElement('div');previewPanel.hidden=true;changesMode.setAttribute('aria-pressed','true');previewMode.setAttribute('aria-pressed','false');
   refreshGit=async()=>{await loadChanges();q('manageProviders')?.remove();};
-  q('commitButton').onclick=async()=>{if(!activeWorkspace||activeProject?.source_type!=='github')return;const message=await window.requestInput(tr('Commit message','رسالة الالتزام'));if(!message?.trim())return;try{await api('/api/workspaces/'+activeWorkspace.id+'/git/commit',{method:'POST',body:JSON.stringify({message:message.trim()})});await loadChanges();}catch(error){toast(error.message);}};
-  q('pushButton').onclick=async()=>{const workspace=activeWorkspace,project=activeProject;if(!workspace||project?.source_type!=='github')return;if(!await window.confirmAction(tr('Push saved commits to '+project.repository+'?','رفع الالتزامات المحفوظة إلى '+project.repository+'؟')))return;if(activeWorkspace?.id!==workspace.id)return;const button=q('pushButton');button.disabled=true;try{const result=await api('/api/workspaces/'+workspace.id+'/git/push',{method:'POST'});if(result.pushed!==true)throw Error(tr('Push not confirmed','لم يتم تأكيد الرفع'));toast(tr('GitHub push completed','تم الرفع إلى GitHub'));}catch(error){toast(error.message);}finally{if(activeWorkspace?.id===workspace.id)await loadChanges();}};
-  const syncGit=btn('syncWorkspaceGit','Pull / Sync (fast-forward only)','Pull / Sync (تقديم سريع فقط)',async()=>{if(!activeWorkspace)return;if(!await window.confirmAction(tr('Fetch the selected GitHub branch and fast-forward only? Uncommitted/divergent work is preserved.','جلب فرع GitHub المختار والتقديم السريع فقط؟ تُحفظ الأعمال غير المحفوظة أو المتباعدة.')))return;await api('/api/workspaces/'+activeWorkspace.id+'/git/sync',{method:'POST'});await loadChanges();await loadFiles();});syncGit.hidden=true;
+  async function runSourceAction(action){
+    const workspace=activeWorkspace,project=activeProject,state=sourceGitState,message=commitMessage.value.trim();
+    if(sourceGitBusy||!workspace||project?.source_type!=='github'||!state||sourceGitWorkspace!==workspace.id)return;
+    if(action==='commit'&&!message)return;
+    if(action==='commitPush'&&!state.clean&&!message)return;
+    sourceGitBusy=true;updateSourceButtons();let committed=false;
+    try{
+      if(action==='push'||action==='commitPush'||action==='sync'){
+        if(!await window.confirmAction(action==='sync'?tr('Sync the selected branch (fast-forward only)?','مزامنة الفرع المحدد دون حذف التعديلات؟'):tr('Push saved commits to '+project.repository+' / '+state.remote_branch+'?','رفع الالتزامات إلى '+project.repository+' / '+state.remote_branch+'؟')))return;
+      }
+      if(activeWorkspace?.id!==workspace.id)return;
+      const endpoint='/api/workspaces/'+workspace.id+'/git/';
+      if(action==='commit'||(action==='commitPush'&&!state.clean)){
+        await api(endpoint+'commit',{method:'POST',body:JSON.stringify({message})});committed=true;
+        if(activeWorkspace?.id===workspace.id)commitMessage.value='';
+      }
+      if(action==='push'||action==='commitPush'){
+        const result=await api(endpoint+'push',{method:'POST'});
+        if(result.pushed!==true)throw Error(tr('Push not confirmed','لم يتم تأكيد الرفع'));
+      }else if(action==='sync'){await api(endpoint+'sync',{method:'POST'});if(activeWorkspace?.id===workspace.id)await loadFiles();}
+      toast(action==='commit'?tr('Commit saved locally','تم الحفظ محلياً'):action==='sync'?tr('Sync completed','تمت المزامنة'):tr('GitHub push completed','تم الرفع إلى GitHub'));
+    }catch(error){toast((committed?tr('Commit saved locally; push failed: ','تم الحفظ محلياً؛ فشل الرفع: '):'')+error.message);}
+    finally{sourceGitBusy=false;if(activeWorkspace?.id===workspace.id)await loadChanges();else updateSourceButtons();}
+  }
+  q('commitButton').textContent='Commit ✓';q('commitButton').onclick=()=>runSourceAction('commit');
+  q('pushButton').onclick=()=>runSourceAction('push');
+  const syncGit=btn('syncWorkspaceGit','Pull / Sync ↻','Pull / Sync ↻',()=>runSourceAction('sync'));
+  const commitPush=btn('commitPushWorkspaceGit','Commit & Push ↑','Commit & Push ↑',()=>runSourceAction('commitPush'),'button source-commit-push');
+  q('commitButton').disabled=q('pushButton').disabled=syncGit.disabled=commitPush.disabled=true;
   exportSource=btn('exportWorkspaceSource','Download ZIP','تنزيل المشروع ZIP',()=>downloadProjectSource(activeWorkspace,activeProject));
   deleteActiveProject=btn('delete-active-project','Delete project','حذف المشروع',async()=>{
     const owner=currentUser?.id,project=activeProject;
@@ -2684,7 +2726,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   deleteActiveProject.classList.add('danger');
   projectRoot.insertBefore(exportSource,filesSection);projectRoot.insertBefore(deleteActiveProject,filesSection);projectKindControls();
   const reviewPR=textElement('a',tr('Review PR / Merge in GitHub','مراجعة PR / Merge في GitHub'),'button ghost small');reviewPR.target='_blank';reviewPR.rel='noopener noreferrer';reviewPR.hidden=true;
-  gitActions.append(syncGit,reviewPR,textElement('small',tr('Commit saves locally. Push updates GitHub. PR and merge are reviewed in GitHub; nothing is sent automatically.','Commit يحفظ محليًا. Push يحدّث GitHub. تُراجع PR وMerge في GitHub؛ لا إرسال تلقائي.')));
+  gitActions.prepend(commitPush);gitActions.append(syncGit,reviewPR,textElement('small',tr('Commit saves locally. Push updates GitHub. PR and merge are reviewed in GitHub; nothing is sent automatically.','Commit يحفظ محليًا. Push يحدّث GitHub. تُراجع PR وMerge في GitHub؛ لا إرسال تلقائي.')));
   let providers=[],chosenAgent='',chosenProvider='',chosenModel='',discovery=0,modelRequest=0,runtimeReady=false,agentsReady=false,modelsReady=false;
   const retryModels=btn('retryWorkspaceModels','Retry models','أعد تحميل النماذج',()=>models());retryModels.hidden=true;controls.append(retryModels);
   // Presentation only: move existing controls with their IDs and handlers intact.
@@ -3442,7 +3484,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   });
   window.addEventListener('workspace-execution-event',event=>{
     if(activeSession?.id!==event.detail.sessionId)return;
-    const sessionId=event.detail.sessionId;clearTimeout(eventRefreshTimer);eventRefreshTimer=setTimeout(()=>{if(activeSession?.id!==sessionId)return;refreshSessionStatus().then(row=>{if(!row||activeSession?.id!==row.id)return;refreshMessages().catch(()=>{});if(['failed','completed','cancelled'].includes(row.execution_status)&&panelMode==='changes'&&!shell.classList.contains('sessions-collapsed'))refreshGit().catch(error=>toast(error.message));}).catch(error=>toast(error.message));},50);
+    const sessionId=event.detail.sessionId;clearTimeout(eventRefreshTimer);eventRefreshTimer=setTimeout(()=>{if(activeSession?.id!==sessionId)return;refreshSessionStatus().then(row=>{if(!row||activeSession?.id!==row.id)return;refreshMessages().catch(()=>{});if(['failed','completed','cancelled'].includes(row.execution_status)&&!shell.classList.contains('sessions-collapsed'))refreshGit().catch(error=>toast(error.message));}).catch(error=>toast(error.message));},50);
   });
   const originalSession=selectSession;selectSession=async function(session){
     if(sending||pendingSubmission){toast(tr('Finish or confirm the pending submission before changing sessions.','أكمل أو تحقق من الطلب المعلّق قبل تغيير الجلسة.'));return;}
@@ -3456,7 +3498,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     sessionRows=sessionRows.map(row=>row.id===session.id?{...row,...activeSession}:row);
     let saved=null;try{saved=JSON.parse(sessionStorage.getItem('og-submit:'+currentUser.id+':'+session.id)||'null');}catch(error){}
     if(saved?.request_id){pendingSubmission={...saved,owner:currentUser.id,workspaceId:activeWorkspace.id,sessionId:session.id,recovered:true};retrySubmission.hidden=false;submissionStatus.textContent=tr('Checking the previous submission; it will not be resent automatically.','جارٍ التحقق من الطلب السابق؛ لن يُعاد إرساله تلقائيًا.');await submitPending();}
-    renderRuntimeSessions(sessionRows);updateSend();window.refreshWorkspaceQueue?.();if(panelMode==='changes'&&!shell.classList.contains('sessions-collapsed'))loadChanges();loadApprovals().catch(()=>{});
+    renderRuntimeSessions(sessionRows);updateSend();window.refreshWorkspaceQueue?.();if(!shell.classList.contains('sessions-collapsed'))loadChanges();loadApprovals().catch(()=>{});
   };
   async function createSession({checked=false,title:conversationTitle=''}={}){
     if(sessionCreating)return sessionCreating;
