@@ -203,3 +203,8 @@ def public_file(name):
 
 for url, name in {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/enhancements.js": "enhancements.js", "/management.js": "management.js", "/dashboards.js": "dashboards.js", "/runtime-client.js": "runtime-client.js", "/native-session-client.js": "native-session-client.js", "/styles.css": "styles.css"}.items():
     app.add_api_route(url, public_file(name), methods=["GET"], include_in_schema=False)
+
+# Explicit, fixed public brand files; never expose the source directory.
+for brand in ("anthropic", "cloudflare", "deepseek", "google", "groq", "mistral", "nvidia", "openai", "openrouter", "xai", "qwen", "opencode"):
+    name = f"assets/providers/{brand}.svg"
+    app.add_api_route("/" + name, public_file(name), methods=["GET"], include_in_schema=False)
