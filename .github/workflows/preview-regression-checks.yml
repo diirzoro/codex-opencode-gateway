@@ -1,7 +1,7 @@
 name: Preview | Isolated regression checks
 on:
   push:
-    branches: [master, github-node-runtime-artifact]
+    branches: [master, github-node-runtime-artifact, preview-platform-acceptance-dec08]
     paths:
       - 'backend/app/services/preview*.py'
       - 'backend/app/services/github_preview*.py'
