@@ -743,9 +743,10 @@
         countLabel.textContent=shared.length+' '+tr('platform models','نموذج منصة');
         for(const id of shared){
           const row=node('div','','provider-model-choice provider-locked-model');
-          row.append(node('span',id),node('span',tr('Platform default · locked','منصة · ثابت'),'provider-model-tag locked'));
+          row.append(node('span',id),node('span',tr('Platform default · locked','منصة · ثابت'),'provider-model-tag locked'),eyeButton(p.id,id));
           models.append(row);
         }
+        if(shared.length){const controls=node('div','','manage-actions');controls.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>{setChatVisible(p.id,[undefined,...shared],true);return renderModelPanel(p,models,countLabel);}),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>{setChatVisible(p.id,shared,false);return renderModelPanel(p,models,countLabel);}));models.prepend(controls);}
         if(!shared.length)models.append(node('p',tr('No platform models are enabled yet.','لا توجد نماذج منصة مفعلة بعد.')));
         return;
       }
@@ -872,7 +873,7 @@
           modelName.append(warning);
           row.title=warning.textContent;
         }
-        row.append(personal,tag);
+        row.append(personal,tag);if(!isCustomerAdmin)row.append(eyeButton(p.id,m.id));
         toggle.addEventListener('change',()=>{
           const enabled=toggle.checked;
           // Keep the native checkbox's immediate visual response. If
@@ -891,7 +892,7 @@
         list.append(row);items.push({row,toggle,model:m});
       }
       filter.oninput=repaint;priceFilter.onchange=repaint;
-      bar.append(shown,selectAll,clearAll,priceLabel);
+      bar.append(shown,selectAll,clearAll,priceLabel);if(!isCustomerAdmin){const chatActions=node('div','','provider-chat-actions');const applyChat=(visible,freeOnly=false)=>{const ids=records.filter(m=>!freeOnly||m.price_type==='free').map(m=>m.id);setChatVisible(p.id,visible?[undefined,...ids]:ids,visible);for(const control of list.querySelectorAll('.provider-eye-action')){const item=items.find(x=>x.row.contains(control));if(item&&ids.includes(item.model.id)){const replacement=eyeButton(p.id,item.model.id);control.replaceWith(replacement);}}};chatActions.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>applyChat(true)),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>applyChat(false)),button(tr('Show free in chat','إظهار المجانية بالدردشة'),()=>applyChat(true,true)));bar.append(chatActions);}
       if(platform&&admin()&&!isCustomerAdmin&&platformChoices.size){
         const platformBulk=node('div','','provider-platform-bulk');
         platformBulk.setAttribute('role','group');
@@ -937,12 +938,38 @@
         models.append(adminBar);
       }
     }
+    // Use the existing account-scoped browser preference, not model entitlement mutations.
+    function chatVisible(provider,model){
+      try{const values=JSON.parse(localStorage.getItem('og-chat-model-visibility:'+view.owner)||'[]');return !Array.isArray(values)||!values.includes(JSON.stringify(model===undefined?[provider]:[provider,model]));}catch{return true;}
+    }
+    function setChatVisible(provider,models,visible){
+      if(!alive())return;
+      const key='og-chat-model-visibility:'+view.owner;
+      const raw=JSON.parse(localStorage.getItem(key)||'[]'),values=new Set(Array.isArray(raw)?raw:[]);
+      for(const model of models){const id=JSON.stringify(model===undefined?[provider]:[provider,model]);if(visible)values.delete(id);else values.add(id);}
+      localStorage.setItem(key,JSON.stringify([...values]));
+      if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',true).catch(()=>{});
+    }
+    function eyeButton(provider,model){
+      const control=button('',()=>{setChatVisible(provider,[model],!chatVisible(provider,model));paint();});
+      control.classList.add('provider-eye-action');
+      function paint(){const visible=chatVisible(provider,model);control.setAttribute('aria-pressed',String(visible));control.title=tr(visible?'Hide in chat only':'Show in chat',visible?'إخفاء من الدردشة فقط':'إظهار في الدردشة');control.setAttribute('aria-label',control.title);
+        control.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'+(visible?'':'<path d="m3 3 18 18"/>')+'</svg>';
+      }paint();return control;
+    }
+    function providerBrand(p){
+      const brand=node('span','','provider-brand-mark');const id=String(p.id||'').toLowerCase();
+      const known={'cloudflare-workers-ai':'cloudflare','cloudflare':'cloudflare','deepseek':'deepseek','google':'google','google-vertex':'google','groq':'groq','nvidia':'nvidia','openai':'openai','anthropic':'anthropic','openrouter':'openrouter','mistral':'mistral','xai':'xai'};
+      if(known[id]){const img=node('img');img.src='/assets/providers/'+known[id]+'.svg';img.alt='';img.width=32;img.height=32;img.addEventListener('error',()=>{brand.textContent=(p.name||p.id).slice(0,2).toUpperCase();},{once:true});brand.append(img);}
+      else brand.textContent=String(p.name||p.id).slice(0,2).toUpperCase();return brand;
+    }
     function renderConnected(){
       connectedBox.replaceChildren(node('h2',tr('Connected providers and models','المزوّدون المربوطون والنماذج')));
       const rows=(snapshot?.providers||[]).filter(p=>p.platform||p.personal_connected||
         p.personal_status==='admin_disabled');
       if(!rows.length)
         connectedBox.append(node('p',tr('No providers are connected yet.','لا توجد مزوّدات مربوطة بعد.')));
+      const grid=node('div','','provider-connected-grid');connectedBox.append(grid);
       for(const p of rows){
         const details=node('details','','provider-connected-detail');
         // Always start collapsed. Only the customer's click may expand this list.
@@ -973,7 +1000,7 @@
         const chevron=node('span','⌄','provider-expand-chevron');
         chevron.setAttribute('aria-hidden','true');
         summaryAction.append(countLabel,openHint,chevron);
-        summary.append(summaryInfo,summaryAction);
+        summary.append(providerBrand(p),summaryInfo,summaryAction);
         const content=node('div','','provider-connected-content');
         const actions=node('div','','manage-actions');
         if(p.personal_connected){
@@ -1013,7 +1040,13 @@
           actions.append(refreshModels,status);
         }
         content.append(models);
-        details.append(summary,content);connectedBox.append(details);
+        const card=node('div','','provider-grid-card'),quick=node('div','','provider-card-actions');
+        quick.append(node('span',p.personal_status==='admin_disabled'?tr('Suspended','موقوف'):tr('Connected','متصل'),'provider-card-state'),eyeButton(p.id));
+        if(p.personal_connected){const edit=button('',()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));edit.title=tr('Replace my API key','استبدال مفتاحي');edit.setAttribute('aria-label',edit.title);edit.append(gridIcon('icon-edit',edit.title));quick.append(edit);
+          if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
+        else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
+        details.append(summary,content);card.append(details,quick);grid.append(card);
+        details.addEventListener('toggle',()=>{card.classList.toggle('expanded',details.open);});
         const updateExpandLabel=()=>{
           openHint.textContent=details.open?
             tr('Hide models','إخفاء النماذج'):
