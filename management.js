@@ -799,6 +799,7 @@
     }
     async function renderModelPanel(p,models,countLabel,customerId='',pendingPlatform=new Map()){
       const isCustomerAdmin=Boolean(customerId);
+      const platformManager=platform&&admin()&&!isCustomerAdmin;
       if(!p.personal_connected&&!isCustomerAdmin){
         models.replaceChildren();
         const shared=p.platform_models||[];
@@ -826,8 +827,8 @@
       }
       records.sort((a,b)=>String(a.name||a.id).localeCompare(String(b.name||b.id)));
       const panelTitle=node('p',tr(
-        'Choose models for your personal API key. Platform defaults are managed separately. Restricted models cannot run until an administrator allows them.',
-        'اختر نماذج مفتاح API الشخصي. نماذج المنصة يديرها الأدمن بشكل مستقل. النموذج المحجوب لا يعمل حتى تسمح به الإدارة.'),'provider-model-help');
+        platformManager?'Choose models to make available to platform customers. Save your platform selection below.':'Choose the models available to this customer account. Administrator restrictions still apply.',
+        platformManager?'اختر النماذج المتاحة لعملاء المنصة، ثم احفظ الاختيارات أدناه.':'اختر النماذج المتاحة لحساب العميل. تبقى قيود الإدارة سارية.'),'provider-model-help');
       const filter=node('input','','provider-model-search');filter.type='search';
       filter.placeholder=tr('Search models within this provider…','ابحث في نماذج هذا المزوّد…');
       const priceLabel=node('label','','provider-free-filter');
@@ -851,15 +852,22 @@
       const bar=node('div','','provider-model-toolbar');
       const shown=node('small','','provider-model-counter');
       const selectAll=button(tr('Enable all','تحديد الكل'),()=>bulk(true));
-      const selectFree=button(tr('Enable free models','تفعيل النماذج المجانية'),()=>sendBulk(items.filter(item=>item.model.personal_selectable!==false&&item.model.price_type==='free'&&!item.toggle.checked).map(item=>item.model.id),true));
+      const selectFree=button(tr('Enable free models','تفعيل النماذج المجانية'),()=>{
+        if(platformManager){for(const {model} of items){const check=platformChoices.get(model.id);if(check&&!check.disabled&&model.free_eligible&&(p.id!=='openrouter'||model.id.endsWith(':free')))check.checked=true;}updateCounter();return;}
+        return sendBulk(items.filter(item=>item.model.personal_selectable!==false&&item.model.price_type==='free'&&!item.toggle.checked).map(item=>item.model.id),true);
+      });
       const clearAll=button(tr('Deselect all','إلغاء تحديد الكل'),()=>bulk(false));
       const list=node('div','','provider-model-choice-list'),items=[];
       const platformChoices=new Map();
       let saving=false;
       const updateCounter=()=>{
+        if(platformManager){
+          shown.textContent=[...platformChoices.values()].filter(check=>check.checked).length+' / '+platformChoices.size+' '+tr('platform models selected','نموذج مختار للمنصة');
+          return;
+        }
         const editable=items.filter(x=>x.model.personal_selectable!==false);
         const selected=editable.filter(x=>x.toggle.checked).length;
-        shown.textContent=selected+' / '+editable.length+' '+tr('personal models enabled','نموذج شخصي مفعّل');
+        shown.textContent=selected+' / '+editable.length+' '+tr('models enabled','نموذج مفعّل');
       };
       function repaint(){
         const search=filter.value.trim().toLowerCase();
@@ -908,6 +916,7 @@
         }
       }
       function bulk(enabled){
+        if(platformManager){for(const check of platformChoices.values()){if(!check.disabled)check.checked=enabled;}updateCounter();return;}
         const ids=items.filter(item=>item.model.personal_selectable!==false&&
           item.toggle.checked!==enabled)
           .map(item=>item.model.id);
@@ -919,7 +928,7 @@
         toggle.checked=m.personal_enabled===undefined?m.enabled===true:m.personal_enabled===true;
         toggle.disabled=m.personal_selectable===false;
         toggle.setAttribute('aria-label',
-          tr('Use personal key for ','استخدام المفتاح الشخصي مع ')+(m.name||m.id));
+          tr('Enable model for account: ','تفعيل النموذج للحساب: ')+(m.name||m.id));
         const personal=node('label','','provider-personal-model');
         const modelName=node('div','','provider-model-label');
         const title=node('span',m.name||m.id,'provider-model-title');
@@ -935,34 +944,40 @@
             m.price_type==='paid'?tr('Paid','مدفوع'):
             tr('Price unknown','السعر غير محدد'),
             'provider-model-tag '+(m.price_type||'unknown'));
-        personal.append(toggle,modelName);
+        if(platformManager)personal.append(modelName);
+        else {toggle.classList.add('provider-account-switch');personal.append(modelName);}
         if(m.admin_allowed===false){
           const warning=node('small',tr('Restricted by administrator · selection can be saved but execution is blocked',
             'محجوب من الأدمن · يمكن حفظ اختيارك لكن التشغيل ممنوع'),'provider-model-restriction');
           modelName.append(warning);
           row.title=warning.textContent;
         }
-        row.append(personal,tag);if(!isCustomerAdmin)row.append(eyeButton(p.id,m.id));
+        row.append(personal,tag);
+        if(!platformManager)row.append(toggle);
         toggle.addEventListener('change',()=>{
           const enabled=toggle.checked;
           // Keep the native checkbox's immediate visual response. If
           // saving fails, restore the exact previous state for this row.
           void sendBulk([m.id],enabled,new Map([[m.id,!enabled]]));
         });
-        if(platform&&admin()&&!isCustomerAdmin&&m.platform_selectable===true){
-          const adminLabel=node('label','','provider-platform-choice');
-          const platformCheck=node('input');platformCheck.type='checkbox';
+        if(platformManager){
+          const platformCheck=node('input','','provider-account-switch');platformCheck.type='checkbox';
           platformCheck.defaultChecked=m.platform_locked===true;
+          platformCheck.disabled=m.platform_selectable!==true;
           platformCheck.dataset.platformModel=m.id;
-          if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
-          adminLabel.append(platformCheck,node('span',tr('Platform','للمنصة')));
-          row.append(adminLabel);platformChoices.set(m.id,platformCheck);
+          platformCheck.setAttribute('aria-label',tr('Available to platform customers: ','متاح لعملاء المنصة: ')+(m.name||m.id));
+          if(!platformCheck.disabled){
+            if(pendingPlatform.has(m.id))platformCheck.checked=pendingPlatform.get(m.id);
+            platformChoices.set(m.id,platformCheck);
+          }
+          platformCheck.addEventListener('change',updateCounter);
+          row.append(platformCheck);
         }
         list.append(row);items.push({row,toggle,model:m});
       }
       filter.oninput=repaint;priceFilter.onchange=repaint;
-      bar.append(shown,selectAll,clearAll,selectFree,priceLabel);if(!isCustomerAdmin){const chatActions=node('div','','provider-chat-actions');const applyChat=(visible,freeOnly=false)=>{const ids=records.filter(m=>!freeOnly||m.price_type==='free').map(m=>m.id);setChatVisible(p.id,visible?[undefined,...ids]:ids,visible);for(const control of list.querySelectorAll('.provider-eye-action')){const item=items.find(x=>x.row.contains(control));if(item&&ids.includes(item.model.id)){const replacement=eyeButton(p.id,item.model.id);control.replaceWith(replacement);}}};chatActions.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>applyChat(true)),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>applyChat(false)),button(tr('Show free in chat','إظهار المجانية بالدردشة'),()=>applyChat(true,true)));bar.append(chatActions);}
-      if(platform&&admin()&&!isCustomerAdmin&&platformChoices.size){
+      bar.append(shown,selectAll,clearAll,selectFree,priceLabel);if(!isCustomerAdmin&&!platformManager){const chatActions=node('div','','provider-chat-actions');const applyChat=(visible,freeOnly=false)=>{const ids=records.filter(m=>!freeOnly||m.price_type==='free').map(m=>m.id);setChatVisible(p.id,visible?[undefined,...ids]:ids,visible);};chatActions.append(button(tr('Show all in chat','إظهار الكل بالدردشة'),()=>applyChat(true)),button(tr('Hide all from chat','إخفاء الكل من الدردشة'),()=>applyChat(false)),button(tr('Show free in chat','إظهار المجانية بالدردشة'),()=>applyChat(true,true)));bar.append(chatActions);}
+      if(false&&platformManager&&platformChoices.size){
         const platformBulk=node('div','','provider-platform-bulk');
         platformBulk.setAttribute('role','group');
         platformBulk.setAttribute('aria-label',tr('Platform model selection','اختيار نماذج المنصة'));
@@ -984,10 +999,10 @@
           for(const {model} of items){
             const check=platformChoices.get(model.id);
             if(check&&model.free_eligible&&(p.id!=='openrouter'||model.id.endsWith(':free')))check.checked=true;
-          }
+          }updateCounter();
         });
         const platformNone=button(tr('Clear platform selection','إلغاء جميع اختيارات المنصة'),()=>{
-          for(const check of platformChoices.values())check.checked=false;
+          for(const check of platformChoices.values())check.checked=false;updateCounter();
         });
         const save=button(tr('Save platform models','حفظ نماذج المنصة'),async()=>{
           if(saving)return;

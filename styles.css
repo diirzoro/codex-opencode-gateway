@@ -2400,3 +2400,19 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   white-space:normal;
   overflow-wrap:anywhere;
 }
+
+/* Single switch per model: platform publication for admins, account enablement for customers. */
+.provider-drawer .provider-connected-models .provider-model-choice>.provider-personal-model:has(>.provider-model-label){display:block;}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch {
+  grid-column:3;grid-row:1;justify-self:end;appearance:none;-webkit-appearance:none;
+  width:42px;height:24px;min-width:42px;min-height:24px;margin:0;border:0;
+  border-radius:20px;background:#dc3545;position:relative;cursor:pointer;
+}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:checked{background:#14843e;}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch::after{
+  content:"";position:absolute;width:18px;height:18px;top:3px;inset-inline-start:3px;
+  border-radius:50%;background:white;box-shadow:0 1px 2px #0003;
+}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:checked::after{inset-inline-start:auto;inset-inline-end:3px;}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:disabled{opacity:.5;cursor:not-allowed;}
+.provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:focus-visible{outline:2px solid #7653ed;outline-offset:3px;}
