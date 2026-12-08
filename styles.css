@@ -2119,3 +2119,19 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .archive-project-icon svg{width:18px;height:18px;pointer-events:none}
 .archive-project-icon-rename{color:#548ad7}.archive-project-icon-restore{color:#249b68}.archive-project-icon-download{color:#548ad7}.archive-project-icon-delete{color:#e05252}
 .archive-project-icon:hover:not(:disabled){background:var(--panel2);border-color:currentColor}.archive-project-icon:focus-visible{outline:2px solid currentColor;outline-offset:2px}.archive-project-icon:disabled{opacity:.4;cursor:not-allowed}
+
+/* GitHub source control: one compact disclosure beneath Preview. */
+.workspace-source-control { margin-block:12px; padding:12px; border:1px solid var(--border,#7775); border-radius:12px; min-width:0; }
+.workspace-source-control .workspace-publish-toggle { width:100%; min-height:44px; background:#176c43; color:#fff; border:1px solid #176c43; font-weight:700; border-radius:8px; }
+.workspace-source-control .workspace-publish-toggle:hover { background:#125936; }
+.workspace-source-control .workspace-source-form:not([hidden]) { display:grid; gap:10px; margin-block-start:12px; min-width:0; }
+.workspace-source-control [hidden] { display:none !important; }
+.workspace-source-control .source-control-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.workspace-source-control textarea { box-sizing:border-box; width:100%; min-width:0; padding:10px; border-radius:8px; font:inherit; color:inherit; background:transparent; border:1px solid var(--border,#7777); resize:vertical; }
+.workspace-source-control .git-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.workspace-source-control .git-actions button { min-width:0; white-space:normal; }
+.workspace-source-control .source-commit-push { background:#176c43; color:#fff; }
+.workspace-source-control .source-file-status { margin-inline-start:auto; color:#b7791f; font-weight:700; }
+.workspace-source-control .source-file-status[data-status="A"] { color:#238653; }
+.workspace-source-control .source-file-status[data-status="D"] { color:#c64747; }
+.workspace-source-control .workspace-diff { max-height:180px; overflow:auto; }
