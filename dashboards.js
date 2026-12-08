@@ -1991,7 +1991,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   sourceHeader.append(textElement('strong','Source Control · GitHub'),sourceBranch,btn('refreshWorkspaceChanges','↻','↻',()=>loadChanges()));
   const commitMessage=document.createElement('textarea');commitMessage.id='workspaceCommitMessage';commitMessage.rows=2;commitMessage.maxLength=500;commitMessage.placeholder=tr('Commit message','رسالة الحفظ');commitMessage.setAttribute('aria-label',commitMessage.placeholder);
   const sourceNotice=textElement('small','','source-control-notice');sourceNotice.setAttribute('aria-live','polite');
-  sourceControl.append(sourceHeader,gitSummary,changedFiles,diffView,commitMessage,gitActions,sourceNotice);changesPanel.append(sourceControl);
+  const publishToggle=btn('publishWorkspaceChanges','Publish changes','نشر التعديلات',()=>{const open=sourceForm.hidden;sourceForm.hidden=!open;publishToggle.setAttribute('aria-expanded',String(open));if(open)loadChanges();},'button workspace-publish-toggle');
+  publishToggle.setAttribute('aria-expanded','false');publishToggle.setAttribute('aria-controls','workspaceSourceForm');
+  const sourceForm=textElement('div','','workspace-source-form');sourceForm.id='workspaceSourceForm';sourceForm.hidden=true;
+  sourceForm.append(sourceHeader,gitSummary,changedFiles,diffView,commitMessage,gitActions,sourceNotice);
+  sourceControl.append(publishToggle,sourceForm);changesPanel.append(sourceControl);
   let sourceGitState=null,sourceGitBusy=false,sourceGitWorkspace=null;
   function updateSourceButtons(){
     const state=sourceGitState,valid=state&&sourceGitWorkspace===activeWorkspace?.id&&activeProject?.source_type==='github'&&!sourceGitBusy;
@@ -2649,7 +2653,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
 
   let panelMode='changes',changesStamp=0;
   async function loadChanges(){
-    if(!activeWorkspace)return;updateProjectIdentity();const id=activeWorkspace.id,stamp=++changesStamp;if(sourceGitWorkspace!==id){sourceGitState=null;sourceGitWorkspace=id;commitMessage.value='';sourceNotice.textContent='';changedFiles.replaceChildren();}if(activeProject?.source_type!=='github')return;updateSourceButtons();diffView.textContent=tr('Loading changes…','جارٍ تحميل التغييرات…');
+    if(!activeWorkspace)return;updateProjectIdentity();const id=activeWorkspace.id,stamp=++changesStamp;if(sourceGitWorkspace!==id){sourceGitState=null;sourceGitWorkspace=id;sourceForm.hidden=true;publishToggle.setAttribute('aria-expanded','false');commitMessage.value='';sourceNotice.textContent='';changedFiles.replaceChildren();}if(activeProject?.source_type!=='github')return;updateSourceButtons();diffView.textContent=tr('Loading changes…','جارٍ تحميل التغييرات…');
     try{const [state,sessionDiff]=await Promise.all([api('/api/workspaces/'+id+'/git/status'),activeSession?api('/api/sessions/'+activeSession.id+'/diff').catch(()=>[]):Promise.resolve([])]);if(stamp!==changesStamp||activeWorkspace?.id!==id)return;
       projectBranch.textContent=tr('Branch: ','الفرع: ')+(state.branch||activeProject?.branch||'—');projectBranch.hidden=!state.branch&&!activeProject?.branch;gitSummary.textContent=state.changes.length+' '+tr('working tree changes','تغييرات نسخة العمل')+' · '+(state.branch||'—')+(state.ahead!==undefined?' · '+state.ahead+tr(' unpushed commits',' commits غير مرسلة'):'');gitState.textContent=state.repository?'GitHub · '+state.repository+' → '+state.remote_branch:tr('Local project · stored on Gateway','مشروع محلي · محفوظ في Gateway');syncGit.hidden=reviewPR.hidden=!state.repository;syncGit.disabled=!state.clean||!state.github_access;reviewPR.href=state.repository?'https://github.com/'+state.repository+'/compare/'+encodeURIComponent(state.remote_branch):'#';changedFiles.replaceChildren();
       sourceGitState=state;sourceBranch.textContent=state.branch||'—';sourceNotice.textContent=state.github_access?'':tr('Reconnect GitHub or check repository permissions.','أعد ربط GitHub أو تحقق من صلاحيات المستودع.');updateSourceButtons();q('pushButton').textContent='Push ↑';q('pushButton').title=state.repository?state.repository+' / '+state.remote_branch:tr('No GitHub remote','لا يوجد مستودع GitHub');
