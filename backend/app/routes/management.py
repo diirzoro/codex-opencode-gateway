@@ -2657,3 +2657,52 @@ def ai_workspace_models(workspace_id: uuid.UUID, provider_id: str,
     if not rows:
         raise HTTPException(404, "Provider unavailable")
     return rows[0]
+
+
+# In-app notifications: read-only projection of committed events. Unlike email
+# delivery receipts, these events never send mail or change account entitlements.
+_NOTIFICATION_ACTIONS = {
+    "account.registered_active": ("account", "New account registered", "تسجيل حساب جديد", True),
+    "account.email_verified": ("account", "Account verified", "تم توثيق الحساب", True),
+    "support.feedback_attempt": ("support", "New support message", "رسالة دعم جديدة", True),
+    "support.feedback_reply": ("support", "Support replied", "وصل رد من الدعم", True),
+    "ai.connection.verified": ("providers", "Provider connection verified", "تم توثيق اتصال مزود", True),
+    "ai.connection.deleted": ("providers", "Provider disconnected", "تم فصل مزود", True),
+    "ai.connection.deleted_by_admin": ("providers", "Provider removed by administrator", "حذف اتصال المزود بواسطة الإدارة", True),
+    "ai.connection.enabled": ("providers", "Provider enabled", "تم تفعيل المزود", True),
+    "ai.connection.disabled": ("providers", "Provider suspended", "تم إيقاف المزود", True),
+    "ai.customer_models.updated": ("providers", "Model access updated", "تم تحديث صلاحيات النماذج", True),
+    "ai.provider_models.curated": ("providers", "Provider model configuration updated", "تم تحديث إعدادات نماذج المزود", True),
+    "ai.external_catalog.saved": ("providers", "Model catalog saved", "تم حفظ تحديث كتالوج النماذج", False),
+    "ai.external_catalog.discovered": ("providers", "Model catalog checked", "تم فحص كتالوج النماذج", False),
+    "github.disconnected": ("github", "GitHub disconnected", "تم فصل GitHub", True),
+    "role.changed": ("account", "Account role changed", "تغير دور الحساب", True),
+    "account.admin_suspended": ("account", "Account suspended", "تم إيقاف الحساب", True),
+    "account.admin_archived": ("account", "Account archived", "تم أرشفة الحساب", True),
+    "billing.payment_confirmed": ("billing", "Payment confirmed", "تم تأكيد الدفعة", True),
+    "billing.payment_rejected": ("billing", "Payment rejected", "لم تُقبل الدفعة", True),
+}
+
+
+@router.get("/notifications")
+def in_app_notifications(user: User = Depends(require_user), db: Session = Depends(get_db),
+                         after: int = Query(0, ge=0)):
+    administrator = user.role in {"admin", "owner"}
+    allowed_actions = list(_NOTIFICATION_ACTIONS) if administrator else [
+        action for action, definition in _NOTIFICATION_ACTIONS.items() if definition[3]]
+    criteria = [AccountAudit.action.in_(allowed_actions),
+                AccountAudit.created_at >= now() - timedelta(days=30)]
+    if not administrator:
+        criteria.append(AccountAudit.subject_id == user.id)
+    rows = list(db.scalars(select(AccountAudit).where(*criteria)
+                           .order_by(AccountAudit.id.desc()).limit(100)))
+    unread = db.scalar(select(func.count()).select_from(AccountAudit).where(
+        *criteria, AccountAudit.id > after)) or 0
+    items = []
+    for event in rows:
+        category, en, ar, _ = _NOTIFICATION_ACTIONS[event.action]
+        items.append({"id": event.id, "category": category, "title_en": en,
+                      "title_ar": ar, "created_at": event.created_at,
+                      "unread": event.id > after})
+    return {"items": items, "unread": unread,
+            "latest": rows[0].id if rows else 0}

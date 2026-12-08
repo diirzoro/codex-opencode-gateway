@@ -2416,3 +2416,16 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:checked::after{inset-inline-start:auto;inset-inline-end:3px;}
 .provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:disabled{opacity:.5;cursor:not-allowed;}
 .provider-drawer .provider-connected-models .provider-model-choice>input.provider-account-switch:focus-visible{outline:2px solid #7653ed;outline-offset:3px;}
+
+/* Account-scoped notification center; uses the existing shell theme. */
+.gateway-notification-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;}
+.gateway-notification-bell[hidden],.gateway-notification-bell small[hidden]{display:none!important;}
+.gateway-notification-bell small{position:absolute;inset-block-start:-4px;inset-inline-end:-6px;background:#b91c1c;color:white;border-radius:20px;min-width:18px;padding:2px 4px;font-size:10px;text-align:center;}
+.gateway-notification-dialog{width:min(460px,calc(100vw - 24px));max-height:85dvh;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);}
+.gateway-notification-dialog::backdrop{background:#0005;}
+.gateway-notification-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.gateway-notification-dialog h2{font-size:19px;margin:0;}
+.gateway-notification-list{max-height:55dvh;overflow:auto;margin-top:10px;}
+.gateway-notification-item{display:flex;flex-direction:column;gap:5px;padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
+.gateway-notification-item.unread{background:var(--panel2);border-inline-start:3px solid var(--primary);}
+.gateway-notification-item small,.gateway-notification-status{color:var(--muted);font-size:12px;}

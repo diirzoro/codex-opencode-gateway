@@ -1069,7 +1069,8 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
       if (adminNav) adminNav.hidden = !(authed && role === 'admin');
       all('[data-header-guest]').forEach(function (node) { node.hidden = authed; });
       all('[data-header-auth]').forEach(function (node) { node.hidden = !authed; });
-      var who = byId('appUser');
+      if (window.syncGatewayNotifications) window.syncGatewayNotifications();
+    var who = byId('appUser');
       if (who) who.textContent = authed ? (currentUser.username + ' · ' + currentUser.role) : '';
     }
     var baseUpdateNavigation = updateNavigation;
@@ -1228,5 +1229,72 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
   })();
   },{once:true});
   </script>
+
+  <script>
+  (function(){
+    let owner=null, cursor=0, latest=0, data=null, pending=false, generation=0, bell=null, dialog=null, poll=null;
+    const label=(en,ar)=>typeof lang!=='undefined'&&lang==='ar'?ar:en;
+    function element(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;}
+    function key(){return 'og-notifications-read:'+owner;}
+    function paint(){
+      if(!bell)return;
+      const count=bell.querySelector('small');
+      count.textContent=data?.unread>99?'99+':String(data?.unread||0);
+      count.hidden=!data?.unread;
+      bell.title=label('Notifications','الإشعارات');bell.setAttribute('aria-label',bell.title);
+    }
+    async function load(){
+      if(!owner||pending||document.hidden)return;
+      const token=generation;pending=true;
+      try{
+        const result=await api('/api/notifications?after='+cursor);
+        if(token!==generation||currentUser?.id!==owner)return;
+        data=result;latest=result.latest||0;paint();if(dialog?.open)render();
+      }catch(error){if(token===generation&&dialog?.open){const status=dialog.querySelector('.gateway-notification-status');if(status)status.textContent=label('Could not load notifications','تعذر تحميل الإشعارات');}}
+      finally{if(token===generation)pending=false;}
+    }
+    function render(){
+      if(!dialog?.open)return;
+      const list=dialog.querySelector('.gateway-notification-list');
+      const status=dialog.querySelector('.gateway-notification-status');
+      status.textContent='';
+      list.replaceChildren();
+      if(!data){status.textContent=label('Loading…','جارٍ التحميل…');return;}
+      if(!data.items.length)status.textContent=label('No notifications in the last 30 days','لا توجد إشعارات خلال آخر 30 يوماً');
+      for(const item of data.items){
+        const row=element('article','','gateway-notification-item'+(item.id>cursor?' unread':''));
+        row.append(element('strong',label(item.title_en,item.title_ar)),element('small',new Date(item.created_at).toLocaleString(lang==='ar'?'ar':'en')));
+        list.append(row);
+      }
+      dialog.querySelector('.gateway-notification-read').disabled=!data.unread;
+    }
+    function open(){
+      if(!owner)return;
+      if(!dialog){
+        dialog=element('dialog','','gateway-notification-dialog');
+        const head=element('header'),title=element('h2'),close=element('button','×','button ghost');
+        title.className='gateway-notification-title';close.type='button';close.onclick=()=>dialog.close();head.append(title,close);
+        const read=element('button','','button ghost gateway-notification-read');read.type='button';
+        read.onclick=()=>{if(!owner)return;cursor=Math.max(cursor,latest);try{localStorage.setItem(key(),String(cursor));}catch{}if(data){data.unread=0;paint();render();}void load();};
+        const status=element('p','','gateway-notification-status');status.setAttribute('role','status');
+        dialog.append(head,read,status,element('div','','gateway-notification-list'));document.body.append(dialog);
+      }
+      dialog.dir=lang==='ar'?'rtl':'ltr';
+      dialog.querySelector('.gateway-notification-title').textContent=label('Notifications','الإشعارات');
+      dialog.querySelector('.gateway-notification-read').textContent=label('Mark all as read','تحديد الكل كمقروء');
+      if(!dialog.open)dialog.showModal();render();void load();
+    }
+    window.syncGatewayNotifications=function(){
+      const next=typeof currentUser!=='undefined'?currentUser?.id:null;
+      if(next!==owner){generation++;owner=next;pending=false;data=null;latest=0;cursor=0;if(dialog?.open)dialog.close();if(dialog){dialog.remove();dialog=null;}if(poll){clearInterval(poll);poll=null;}if(owner){try{cursor=Math.max(0,Number(localStorage.getItem(key()))||0);}catch{}poll=setInterval(load,45000);void load();}}
+      const host=document.querySelector('#app-header .topbar-actions');
+      if(host&&!bell){bell=element('button','','icon gateway-notification-bell');bell.type='button';bell.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>';bell.append(element('small'));bell.onclick=open;host.append(bell);}
+      if(bell){bell.hidden=!owner;paint();}
+    };
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void load();});
+    document.addEventListener('DOMContentLoaded',()=>window.syncGatewayNotifications());
+  })();
+  </script>
+
 </body>
 </html>
