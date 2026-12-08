@@ -1999,7 +1999,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const sourceStats=textElement('div','','source-control-stats'),sourceRepo=textElement('div','','source-control-repo');
   const sourceBody=textElement('div','','source-control-body');
   sourceBody.append(sourceRepo,sourceStats,gitSummary,changedFiles,diffView,commitMessage,gitActions,sourceNotice);
-  sourceForm.append(sourceHeader,sourceBody);sourceControl.append(publishToggle);changesPanel.append(sourceControl);pane.append(sourceForm);
+  sourceForm.append(sourceHeader,sourceBody);sourceControl.append(publishToggle);changesPanel.append(sourceControl);
   function closeSourcePopover(restore=false){sourceForm.hidden=true;publishToggle.setAttribute('aria-expanded','false');if(restore&&publishToggle.getClientRects().length)publishToggle.focus();}
   function positionSourcePopover(){if(sourceForm.hidden)return;const p=pane.getBoundingClientRect(),a=publishToggle.getBoundingClientRect(),v=window.visualViewport, vw=v?.width||innerWidth,vh=v?.height||innerHeight,left=v?.offsetLeft||0,top=v?.offsetTop||0;const x=Math.max(left+8,p.left+8),right=Math.min(left+vw-8,p.right-8);if(right-x<100||!publishToggle.getClientRects().length){closeSourcePopover();return;}const y=Math.max(top+8,Math.min(a.bottom+8,top+vh- Math.min(320,vh-16)));sourceForm.style.left=x+'px';sourceForm.style.top=y+'px';sourceForm.style.width=(right-x)+'px';sourceForm.style.maxHeight=Math.max(100,top+vh-y-8)+'px';}
   const sourceResizeObserver=new ResizeObserver(positionSourcePopover);sourceResizeObserver.observe(pane);
@@ -2648,7 +2648,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   const projectPanelBrand=textElement('div','','workspace-project-brand');projectPanelBrand.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-github"/></svg>';projectPanelBrand.append(text('span','Projects & Preview','المشاريع والمعاينة'));
   const projectArchiveShortcut=btn('sidebarArchivedProjects','Archived projects','المشاريع المؤرشفة',()=>showArchivedProjects());
-  placeCurrentProject();pane.replaceChildren(projectPanelBrand,modes,projectArchiveShortcut,projectGroups,previewPanel);
+  placeCurrentProject();pane.replaceChildren(projectPanelBrand,modes,projectArchiveShortcut,projectGroups,previewPanel,sourceForm);
   projectGroups.hidden=false;
   pane.append(paneResizer);
   // Reuse the actual Dashboard navigation and its handlers, never duplicate it.
