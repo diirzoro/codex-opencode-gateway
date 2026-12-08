@@ -528,6 +528,7 @@ def test_external_discovery_busy_lock_prevents_network(monkeypatch):
 
 
 def test_external_import_rejects_unregistered_provider(monkeypatch):
+    monkeypatch.setattr(management, "_ai_connected_provider_ids", lambda db: {"unknown"})
     monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [])
     monkeypatch.setattr(management, "_ai_refresh_selected_provider", lambda *a, **k: pytest.fail("Unsupported provider must not import"))
     with pytest.raises(HTTPException) as exc:
@@ -536,6 +537,7 @@ def test_external_import_rejects_unregistered_provider(monkeypatch):
 
 
 def test_external_import_passes_only_explicit_candidates(monkeypatch):
+    monkeypatch.setattr(management, "_ai_connected_provider_ids", lambda db: {"fixture"})
     monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: [{"id": "fixture"}])
     def refresh(db, provider_id, *, online, candidates):
         assert provider_id == "fixture" and online is True and candidates == {"new"}
@@ -556,3 +558,22 @@ def test_external_candidate_metadata_is_catalog_active_not_runtime():
 def test_external_saved_candidates_do_not_repeat_discovery():
     result = management._ai_compare_external_models({"fixture"}, {}, {"fixture": {"id": "fixture", "models": {"new": {"id": "new"}}}}, inactive={"fixture": {"new"}})
     assert result[0]["new_count"] == 0
+
+
+def test_external_import_rejects_unlinked_catalog_provider(monkeypatch):
+    monkeypatch.setattr(management, "_ai_connected_provider_ids", lambda db: set())
+    monkeypatch.setattr(management, "_ai_pi_supported_providers", lambda db: pytest.fail("Unlinked provider must not reach Pi"))
+    with pytest.raises(HTTPException) as exc:
+        management.ai_admin_import_external_models("unlinked", management.AiExternalImportIn(model_ids=["new"]), actor=None, db=None)
+    assert exc.value.status_code == 404
+
+
+def test_connected_provider_scope_uses_verified_active_account_links():
+    def scalars(statement):
+        sql = str(statement)
+        assert "ai_user_connections" in sql and "JOIN users" in sql
+        assert "auth_status" in sql and "users.status" in sql and "DISTINCT" in sql
+        assert "verified" in statement.compile().params.values()
+        assert "active" in statement.compile().params.values()
+        return ["fixture", "fixture", "customer-provider"]
+    assert management._ai_connected_provider_ids(SimpleNamespace(scalars=scalars)) == {"fixture", "customer-provider"}

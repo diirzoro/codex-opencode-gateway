@@ -2083,11 +2083,19 @@ def _ai_is_external_candidate(model):
         return False
 
 
+def _ai_connected_provider_ids(db):
+    """Only providers actually linked by a verified account, across all users."""
+    return set(db.scalars(select(AiUserConnection.provider_id)
+                          .join(User, User.id == AiUserConnection.user_id)
+                          .where(AiUserConnection.auth_status == "verified",
+                                 User.status == "active").distinct()))
+
+
 @router.post("/admin/ai-catalog/external-save")
 def ai_admin_save_external_models(actor: User = Depends(require_admin),
                                   db: Session = Depends(get_db)):
-    """Persist public candidates dynamically; Pi maintenance promotes exact IDs.
-    The existing active flag remains an execution guard, not catalog visibility.
+    """Persist public models only for verified linked providers across accounts.
+    Existing unrelated catalog rows are retained, not refreshed or deleted.
     """
     _ai_schema(db)
     for lock_id in (732062612, 732062611):
@@ -2095,7 +2103,9 @@ def ai_admin_save_external_models(actor: User = Depends(require_admin),
                           {"lock_id": lock_id}).scalar_one():
             db.rollback()
             raise HTTPException(409, "Catalog maintenance is already running")
-    providers = {row.id: row for row in db.scalars(select(AiProviderCatalog))}
+    linked_ids = _ai_connected_provider_ids(db)
+    providers = {row.id: row for row in db.scalars(
+        select(AiProviderCatalog).where(AiProviderCatalog.id.in_(linked_ids)))}
     if len(providers) > 2000:
         raise HTTPException(422, "Saved provider count exceeds discovery limit")
     try:
@@ -2174,15 +2184,14 @@ def ai_admin_saved_external_models(provider_id: str, _: User = Depends(require_a
 @router.post("/admin/ai-catalog/external-discovery")
 def ai_admin_external_discovery(actor: User = Depends(require_admin),
                                 db: Session = Depends(get_db)):
-    """Explicit independent comparison of ALL saved/linked providers.
+    """Explicit independent comparison of verified linked providers only.
     No Pi call, inference, customer credentials, publishing or deletion.
     Reuse the existing fixed public metadata origin and advisory lock.
     """
     _ai_schema(db)
     if not db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(732062612)")).scalar_one():
         raise HTTPException(409, "External catalog maintenance is already running")
-    ids = set(db.scalars(select(AiProviderCatalog.id)))
-    ids.update(db.scalars(select(AiUserConnection.provider_id).distinct()))
+    ids = _ai_connected_provider_ids(db)
     if len(ids) > 2000:
         raise HTTPException(422, "Saved provider count exceeds discovery limit")
     saved, inactive = {}, {}
@@ -2217,6 +2226,8 @@ def ai_admin_import_external_models(provider_id: str, data: AiExternalImportIn,
     ids = set(data.model_ids)
     if len(ids) != len(data.model_ids) or any(not 0 < len(mid) <= 300 for mid in ids):
         raise HTTPException(422, "Invalid or duplicate model ID")
+    if provider_id not in _ai_connected_provider_ids(db):
+        raise HTTPException(404, "Provider has no active verified connection")
     if provider_id not in {p["id"] for p in _ai_pi_supported_providers(db)}:
         raise HTTPException(404, "Provider is not supported by installed Pi")
     return _ai_refresh_selected_provider(db, provider_id, online=True, candidates=ids)

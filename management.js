@@ -1069,7 +1069,7 @@
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
       const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
       if(platform&&admin()){
-        const discover=button(tr('Force external refresh','تحديث إجباري للجميع'),async()=>{
+        const discover=button(tr('Refresh connected providers','تحديث المزودين المرتبطين'),async()=>{
           const result=await api('/api/admin/ai-catalog/external-discovery',{method:'POST'});
           if(!alive())return;
           const dialog=node('dialog','','provider-drawer provider-discovery-dialog');
@@ -1084,7 +1084,7 @@
           function renderDiscovery(result){
           const providers=(result.providers||[]).filter(item=>item.status==='compared'&&item.new_count>0);
           scroll.replaceChildren();
-          summary.replaceChildren(node('p',tr('Providers checked: ','المزودون المفحوصون: ')+result.provider_count),
+          summary.replaceChildren(node('p',tr('Connected providers checked: ','المزودون المرتبطون المفحوصون: ')+result.provider_count),
             node('p',tr('Compared successfully: ','تمت مقارنتهم: ')+result.compared_count),
             node('strong',tr('New models: ','النماذج الجديدة: ')+result.new_count));
           if(result.checked_at)summary.append(node('p',tr('Checked at: ','وقت الفحص: ')+new Date(result.checked_at).toLocaleString(lang==='ar'?'ar':'en')));
@@ -1117,8 +1117,8 @@
           renderDiscovery(result);
           const footer=node('footer','','provider-drawer-footer');
           const applyStatus=node('p','','provider-picker-help');applyStatus.setAttribute('role','status');
-          const apply=button(tr('Execute update for all new models','تنفيذ تحديث جميع النماذج الجديدة'),async()=>{
-            if(!await window.confirmAction(tr('Save all newly discovered models in the database and expose them under existing provider permissions?','حفظ جميع النماذج الجديدة المكتشفة في قاعدة البيانات وإتاحتها حسب صلاحيات المزود الحالية؟')))return;
+          const apply=button(tr('Update connected providers','تنفيذ تحديث المزودين المرتبطين'),async()=>{
+            if(!await window.confirmAction(tr('Save newly discovered models for connected providers only, under existing account permissions?','حفظ النماذج الجديدة للمزودين المرتبطين فقط وإتاحتها حسب صلاحيات الحسابات الحالية؟')))return;
             applyStatus.textContent=tr('Saving external catalog…','جارٍ حفظ الفهرس الخارجي…');
             const receipt=await api('/api/admin/ai-catalog/external-save',{method:'POST'});
             if(!alive()||!dialog.open)return;
