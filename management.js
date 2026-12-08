@@ -449,14 +449,14 @@
     // Provider credentials are account-wide and must not switch projects.
     let snapshot=null;
     async function accountCatalogRows(){
-      const result=await api('/api/opencode/catalog/providers?connected_only=true');
+      const result=await api('/api/opencode/catalog/providers?connected_only=true&include_connected_models=true');
       return (result.all||[]).filter(p=>p&&typeof p.id==='string').map(p=>({
         id:p.id,name:p.name||p.id,model_count:p.model_count||0,
         connected:p.connected===true,personal_connected:p.personal_connected===true,
         personal_status:p.personal_status||'not_connected',
         platform:p.platform===true,platform_models:p.platform_models||[],
         verified:p.verified===true,credit_status:p.credit_status||'unknown',
-        connection_last4:p.connection_last4||null
+        connection_last4:p.connection_last4||null,allowed:p.allowed!==false,last_synced_at:p.last_synced_at||null,models:Object.values(p.models||{}).map(m=>({id:m.id,enabled:m.enabled===true}))
       }));
     }
     const message=(text,error=false)=>{
@@ -954,6 +954,7 @@
       const raw=JSON.parse(localStorage.getItem(key)||'[]'),values=new Set(Array.isArray(raw)?raw:[]);
       for(const model of models){const id=JSON.stringify(model===undefined?[provider]:[provider,model]);if(visible)values.delete(id);else values.add(id);}
       localStorage.setItem(key,JSON.stringify([...values]));for(const control of document.querySelectorAll('.provider-eye-action'))if(control.dataset.providerVisibility===provider&&typeof control.repaintVisibility==='function')control.repaintVisibility();
+      connectedBox.onProviderVisibilityChanged?.();
       if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',true).catch(()=>{});
     }
     function eyeButton(provider,model){
@@ -1003,12 +1004,34 @@
     }
     function renderConnected(){
       closeProviderDrawer();
-      connectedBox.replaceChildren(node('h2',tr('Connected providers and models','المزوّدون المربوطون والنماذج')));
+      connectedBox.classList.add('provider-reference-section');
+      connectedBox.replaceChildren();
       const rows=(snapshot?.providers||[]).filter(p=>p.platform||p.personal_connected||
         p.personal_status==='admin_disabled');
       if(!rows.length)
         connectedBox.append(node('p',tr('No providers are connected yet.','لا توجد مزوّدات مربوطة بعد.')));
+      const heading=node('div','','provider-page-heading'),headingText=node('div');
+      const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
+      headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
+      const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));heading.append(headingText,add);
+      const visibleCount=p=>p.connected&&p.allowed&&chatVisible(p.id)?p.models.filter(m=>m.enabled&&chatVisible(p.id,m.id)).length:0;
+      const stats=node('div','','provider-page-stats'),statValues=[];
+      for(const [label,icon,kind] of [[tr('Active providers','مزوداً مفعّلاً'),'icon-grid','active'],[tr('Available models','نموذجاً متاحاً'),'icon-file','models'],[tr('Visible in conversations','ظاهر في المحادثات'),'icon-eye','visible']]){
+        const item=node('div','','provider-stat provider-stat-'+kind),value=node('strong','0'),desc=node('div');desc.append(value,node('small',label));item.append(gridIcon(icon),desc);stats.append(item);statValues.push(value);
+      }
+      const filters=node('div','','provider-page-filters'),search=node('input');search.type='search';search.placeholder=tr('Search providers…','بحث عن مزود…');search.setAttribute('aria-label',search.placeholder);
+      function picker(label,options){const control=node('select');control.setAttribute('aria-label',label);for(const [key,title] of options)control.add(new Option(title,key));return control;}
+      const stateFilter=picker(tr('Connection status','حالة الاتصال'),[['',tr('All statuses','جميع الحالات')],['active',tr('Connected','متصل')],['off',tr('Suspended','موقوف')],['hidden',tr('Hidden in chat','مخفي في الدردشة')]]);
+      const sourceFilter=picker(tr('Connection source','نوع الاتصال'),[['',tr('All connection types','جميع أنواع الاتصال')],['platform',tr('Platform','المنصة')],['personal',tr('Personal','شخصي')],['both',tr('Platform + personal','المنصة + شخصي')]]);
+      const order=picker(tr('Sort providers','ترتيب المزودين'),[['name',tr('Sort: name','الترتيب: الاسم')],['recent',tr('Recently synced','آخر تحديث')],['count',tr('Most models','الأكثر نماذج')]]);
+      filters.append(search,stateFilter,sourceFilter,order);connectedBox.append(heading,stats,filters);
       const grid=node('div','','provider-connected-grid');connectedBox.append(grid);
+      const cards=[];
+      const empty=node('p',tr('No matching providers.','لا توجد مزودات مطابقة.'),'provider-filter-empty');empty.hidden=true;connectedBox.append(empty);
+      function updateStats(){statValues[0].textContent=rows.filter(p=>p.connected&&p.allowed).length;statValues[1].textContent=rows.reduce((n,p)=>n+(p.connected&&p.allowed?p.models.filter(m=>m.enabled).length:0),0);statValues[2].textContent=rows.reduce((n,p)=>n+visibleCount(p),0);for(const {p,visible} of cards)visible.textContent=visibleCount(p)+' '+tr('visible','ظاهر');}
+      function applyFilters(){const q=search.value.trim().toLowerCase();let count=0;const sorted=[...cards].sort((a,b)=>order.value==='count'?b.p.model_count-a.p.model_count:order.value==='recent'?String(b.p.last_synced_at||'').localeCompare(String(a.p.last_synced_at||'')):a.p.name.localeCompare(b.p.name));for(const {p,card} of sorted){const active=p.connected&&p.allowed;card.hidden=!(p.name+' '+p.id).toLowerCase().includes(q)||(stateFilter.value==='active'&&!active)||(stateFilter.value==='off'&&active)||(stateFilter.value==='hidden'&&chatVisible(p.id))||(sourceFilter.value==='platform'&&!p.platform)||(sourceFilter.value==='personal'&&!p.personal_connected)||(sourceFilter.value==='both'&&!(p.platform&&p.personal_connected));if(!card.hidden)count++;grid.append(card);}empty.hidden=count!==0;}
+      for(const el of [search,stateFilter,sourceFilter,order])el.addEventListener(el===search?'input':'change',applyFilters);
+      connectedBox.onProviderVisibilityChanged=()=>{updateStats();applyFilters();};
       for(const p of rows){
         const details=node('div','','provider-connected-detail');
         // Always start collapsed. Only the customer's click may expand this list.
@@ -1036,8 +1059,11 @@
         const openHint=button(tr('Manage models','إدارة النماذج'),()=>openModels(openHint));openHint.classList.add('provider-manage-models');
         const chevron=node('span','⌄','provider-expand-chevron');
         chevron.setAttribute('aria-hidden','true');
-        summaryAction.append(countLabel,openHint);
-        summary.append(providerBrand(p),summaryInfo,summaryAction);
+        const visible=node('small','','provider-visible-count');visible.append(gridIcon('icon-eye'));
+        const metrics=node('div','','provider-card-metrics');metrics.append(countLabel,visible);
+        const brandRow=node('div','','provider-brand-row');const badge=node('span',p.connected&&p.allowed?tr('Connected','متصل'):tr('Suspended','موقوف'),'provider-card-state'+(p.connected&&p.allowed?'':' provider-state-off'));brandRow.append(providerBrand(p),badge);
+        summaryAction.append(openHint);
+        summary.append(brandRow,summaryInfo,metrics,summaryAction);
         const content=node('div','','provider-connected-content');
         const actions=node('div','','manage-actions');
         if(p.personal_connected){
@@ -1078,13 +1104,13 @@
         content.append(models);
         const card=node('div','','provider-grid-card'),quick=node('div','','provider-card-actions');
         if(platform&&admin()&&p.platform){const unpublish=button(tr('Remove platform access','إلغاء نشر المزود للمنصة'),async()=>{if(!await window.confirmAction(tr('Remove all shared models for this provider? Personal connections will remain.','إلغاء نشر جميع نماذج هذا المزود للمنصة؟ ستبقى الاتصالات الشخصية.')))return;await api('/api/admin/ai-defaults/'+encodeURIComponent(p.id),{method:'PUT',body:JSON.stringify({model_ids:[]})});await reload();});unpublish.classList.add('provider-action-danger');unpublish.prepend(gridIcon('icon-stop'));actions.append(unpublish);}
-        quick.append(node('span',p.personal_status==='admin_disabled'?tr('Suspended','موقوف'):tr('Connected','متصل'),'provider-card-state'),eyeButton(p.id));
+        quick.append(eyeButton(p.id));
         if(p.personal_connected){const edit=button('',()=>openGatewayLogin(p,true).catch(error=>message(error.message,true)));edit.title=tr('Replace my API key','استبدال مفتاحي');edit.setAttribute('aria-label',edit.title);edit.append(gridIcon('icon-edit',edit.title));quick.append(edit);
           if(!p.platform||!platform||!admin()){const unlink=button('',()=>disconnectGateway(p));unlink.title=tr('Disconnect my key','فصل مفتاحي');unlink.setAttribute('aria-label',unlink.title);unlink.append(gridIcon('icon-link',unlink.title));quick.append(unlink);}}
         else {const lock=node('span','🔒');lock.title=tr('Platform managed','تديره المنصة');quick.append(lock);}
         const more=node('button','⋯','button ghost provider-more-action');more.type='button';more.title=tr('Manage provider','إدارة المزود');more.setAttribute('aria-label',more.title);more.onclick=()=>openModels(more);quick.append(more);
         if(p.personal_connected){const refresh=button('',async()=>{await openModels(refresh);const target=actions.querySelector('[data-provider-refresh]');if(target&&!target.disabled)target.click();});refresh.title=tr('Refresh models','تحديث النماذج');refresh.setAttribute('aria-label',refresh.title);refresh.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-4l2 2M19 15a8 8 0 0 1-13 4l-2-2"/></svg>';quick.insertBefore(refresh,more);}
-        details.append(summary);card.append(details,quick);grid.append(card);
+        details.append(summary);card.append(details,quick);grid.append(card);cards.push({p,card,visible});
         async function openModels(trigger){
           if(providerDrawer?.open&&providerDrawer.contains(content))return;
           const dialog=openProviderDrawer(p,content,trigger);
@@ -1096,6 +1122,7 @@
         }
 
       }
+      updateStats();applyFilters();
       if(platform&&admin()){
         const overview=node('div','','provider-admin-overview');
         connectedBox.append(overview);
@@ -1160,8 +1187,7 @@
         }).catch(error=>{if(alive()&&overview.isConnected)overview.append(node('p',error.message));});
       }
     }
-    box.append(button(tr('Connect provider','ربط مزوّد'),
-      ()=>openGatewayLogin(null,false)));
+    // The main provider heading now owns the add-provider action.
     async function refresh(){
       if(!alive())return;
       view.ready=false;
