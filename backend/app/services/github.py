@@ -149,7 +149,17 @@ def begin_fresh_link(db, user, auth_session_id):
     return begin_authorization(db, user, auth_session_id=auth_session_id)
 
 
-def begin_authorization(db, user, *, auth_session_id, connection_id=None, expected_identity=None):
+def begin_reauthorization(db,user,auth_session_id):
+    require_advanced(db,user)
+    lock_owner(db,user)
+    row=connection_for(db,user)
+    if not row.github_user_id:
+        raise HTTPException(409,'Original GitHub identity requires review')
+    return begin_authorization(db,user,auth_session_id=auth_session_id,
+        connection_id=row.id,expected_identity=row.github_user_id,renew_existing=True)
+
+
+def begin_authorization(db, user, *, auth_session_id, connection_id=None, expected_identity=None, renew_existing=False):
     cfg = github_app_config.effective(settings, db)
     require_configured(cfg)
     state = 'oauth_' + secrets.token_urlsafe(32)
@@ -157,7 +167,7 @@ def begin_authorization(db, user, *, auth_session_id, connection_id=None, expect
         connection_id=connection_id or uuid.uuid4(),
         expires_at=datetime.now(timezone.utc)+timedelta(minutes=STATE_TTL_MINUTES))
     if expected_identity:
-        record.pending_payload = credentials.encrypt(json.dumps({'expected_identity': expected_identity}))
+        record.pending_payload = credentials.encrypt(json.dumps({'expected_identity': expected_identity,'renew_existing':renew_existing}))
     db.add(record)
     db.commit()
     params = urlencode({'client_id':cfg.github_client_id, 'redirect_uri':cfg.github_callback_url,
@@ -196,6 +206,7 @@ def connection_status(db, user, auth_session_id=None) -> dict:
         result.update(linked=True,github_login=row.github_user_login,account_login=row.account_login)
         try:
             installation_token(row)
+            db.refresh(row)
             result['renewal_available']=bool(row.refresh_token)
         except HTTPException:
             result['reauthorization_required']=True
@@ -312,9 +323,9 @@ def handle_callback(db, state, installation_id, setup_action, code=None, *, user
     if not state: raise HTTPException(422, 'Missing GitHub authorization parameters')
     record=_state(db,state,user,auth_session_id)
     require_advanced(db,user)
-    expected=None
-    if record.pending_payload:
-        expected=json.loads(credentials.decrypt(record.pending_payload)).get('expected_identity')
+    previous=json.loads(credentials.decrypt(record.pending_payload)) if record.pending_payload else {}
+    expected=previous.get('expected_identity')
+    renew_existing=previous.get('renew_existing') is True
     # Single use even when the vendor rejects a code. Owner lock prevents races.
     record.consumed=True
     record.pending_payload=None
@@ -336,6 +347,20 @@ def handle_callback(db, state, installation_id, setup_action, code=None, *, user
             eligible=[item for item in eligible if item['id']==installation_id]
             if not eligible: raise HTTPException(403,'Installation is not authorized for this GitHub user')
         _assert_identity_available(db,user,identity['id'],eligible)
+        if renew_existing:
+            row=db.scalar(select(GithubConnection).where(GithubConnection.id==record.connection_id,GithubConnection.user_id==user.id).with_for_update())
+            if not row or row.suspended or row.github_user_id!=identity['id'] or row.app_id!=cfg.github_app_id or row.installation_id not in {item['id'] for item in eligible}:
+                raise HTTPException(403,'Original GitHub identity or installation unavailable')
+            email=_verified_primary_email(token['access_token'],identity['id'])
+            _require_gateway_email_matches_github(user,email)
+            row.user_token=credentials.encrypt(token['access_token'])
+            row.token_expires_at=datetime.now(timezone.utc)+timedelta(seconds=int(token['expires_in'])) if token.get('expires_in') is not None else None
+            row.refresh_token=credentials.encrypt(token['refresh_token']) if token.get('refresh_token') else None
+            row.refresh_token_expires_at=datetime.now(timezone.utc)+timedelta(seconds=int(token['refresh_token_expires_in'])) if token.get('refresh_token_expires_in') is not None else None
+            row.github_user_login=identity['login']
+            _audit_authorization(db,user,identity['id'],'renewed')
+            db.commit()
+            return {'renewed':True}
         # Never save an active connection from a callback. No repository access
         # until a same-origin authenticated POST confirms this exact identity.
         payload={'identity':{'id':identity['id'],'login':identity['login']},
