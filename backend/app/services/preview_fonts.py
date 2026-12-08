@@ -62,7 +62,10 @@ def rewrite_google_fonts(body, relay_prefix):
                 for name in family.split('|'):
                     slug = FAMILY_SLUGS.get(name.partition(':')[0].strip().casefold())
                     if not slug or not _available(slug):
-                        return match.group(0)
+                        # Keep installed faces usable even if another requested
+                        # family is not approved or not installed. CSS fallback
+                        # remains the customer's choice; no remote font fetch.
+                        continue
                     if slug not in slugs:
                         slugs.append(slug)
             if not slugs:
