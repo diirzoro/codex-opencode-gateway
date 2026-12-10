@@ -203,7 +203,8 @@ class DockerProvisioner:
                 raise PreviewProvisioningError("Invalid preview browser action")
         try:
             result = self.run(
-                (self.docker_binary, "exec", "-i", container_id, "node", "-e", PROGRAM),
+                (self.docker_binary, "exec", "-i", "--env", "HOME=/tmp",
+                 container_id, "node", "-e", PROGRAM),
                 input=json.dumps(steps), capture_output=True, text=True, check=True, timeout=36,
             )
             if len(result.stdout) > 32768:
