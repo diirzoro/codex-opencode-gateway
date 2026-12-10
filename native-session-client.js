@@ -1097,6 +1097,7 @@
       agents:agents.filter(a=>a?.name&&!a.hidden&&['primary','all'].includes(a.mode)),
       default_agent:null,generation:'pi-native',revision:'pi-catalog',
       policy_revision:'pi-native',free_default_provider:providers.free_default_provider||null,
+      preferred_customer_model:providers.preferred_customer_model||null,
       budget_modes:providers.budget_modes||{analysis:false,execution:false},
       providers:first.map(p=>({
         ...p,connected:connected.has(p.id),allowed:p.allowed!==false,visible:true,

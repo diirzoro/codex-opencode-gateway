@@ -482,6 +482,48 @@
       };
       if(canCurate)showInventory().catch(error=>{if(alive())status.textContent=error.message||String(error);});
     }
+    if(platform&&admin()){
+      const defaultBox=section(body,tr('Default model for customers','النموذج الافتراضي للعملاء'));
+      const status=node('p');
+      status.setAttribute('role','status');
+      const choose=button(tr('Choose provider and model','اختيار المزوّد والنموذج'),async()=>{
+        const catalog=await api('/api/admin/ai-defaults');
+        const published=catalog.active_models||{};
+        const ids=Object.keys(published);
+        if(!ids.length){
+          status.textContent=tr('Publish a platform model first.','انشر نموذجًا للمنصة أولًا.');
+          return;
+        }
+        const preferred=catalog.preferred_customer_model;
+        const provider=await window.requestForm(tr('Default provider','المزوّد الافتراضي'),[
+          {name:'provider',label:tr('Provider','المزوّد'),options:ids.map(id=>({value:id,label:id})),
+           value:ids.includes(preferred?.provider_id)?preferred.provider_id:ids[0]}
+        ]);
+        if(!provider?.provider)return;
+        const models=published[provider.provider];
+        const model=await window.requestForm(tr('Default model','النموذج الافتراضي'),[
+          {name:'model',label:tr('Model','النموذج'),options:models.map(id=>({value:id,label:id})),
+           value:models.includes(preferred?.model_id)?preferred.model_id:models[0]}
+        ]);
+        if(!model?.model)return;
+        const result=await api('/api/admin/ai-defaults/preferred',{method:'PUT',
+          body:JSON.stringify({provider_id:provider.provider,model_id:model.model})});
+        showPreferred(result.preferred_customer_model);
+      });
+      const clear=button(tr('Use automatic selection','استخدام الاختيار التلقائي'),async()=>{
+        const result=await api('/api/admin/ai-defaults/preferred',{method:'PUT',body:'null'});
+        showPreferred(result.preferred_customer_model);
+      });
+      function showPreferred(preferred){
+        clear.hidden=!preferred;
+        status.textContent=preferred?preferred.provider_id+' / '+preferred.model_id:
+          tr('Automatic selection','الاختيار التلقائي');
+      }
+      defaultBox.append(status,choose,clear);
+      showPreferred(null);
+      api('/api/admin/ai-defaults').then(result=>{if(alive())showPreferred(result.preferred_customer_model);})
+        .catch(error=>{if(alive())status.textContent=error.message;});
+    }
     const connectedBox=section(body,tr('Connected providers and models','المزوّدون المربوطون والنماذج'));
     // Provider credentials are account-wide and must not switch projects.
     let snapshot=null;

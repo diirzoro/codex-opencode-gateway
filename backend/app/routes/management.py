@@ -1163,9 +1163,21 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
     # Do not advertise a hardcoded global provider list as Pi's inventory.
     # Native suggestions are fetched only with explicit pi_supported=true.
     defaults = _ai_free_platform_defaults(rows)
+    rules = _ai_policy(db)
+    preferred = rules.get("preferred_customer_model")
+    if (not isinstance(preferred, dict) or not isinstance(preferred.get("model_id"), str)
+            or not any(
+        provider.get("id") == preferred.get("provider_id")
+        and provider.get("platform") and provider.get("allowed")
+        and (model := provider.get("models", {}).get(preferred.get("model_id"), {})).get("enabled") is True
+        and model.get("platform_locked") is True
+        for provider in rows
+    )):
+        preferred = None
     return {"all": rows, "connected": [p["id"] for p in rows if p["connected"]],
             "default": defaults, "free_default_provider": "opencode" if "opencode" in defaults
             else next(iter(defaults), None),
+            "preferred_customer_model": preferred,
             "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
             "stale_after_days": _AI_STALE_DAYS,
             "budget_modes": _ai_policy(db)["budget_modes"]}
@@ -2422,7 +2434,9 @@ def ai_platform_default_status(_: User = Depends(require_admin),
                                db: Session = Depends(get_db)):
     _ai_schema(db)
     active = _ai_active_platform_defaults(db)
-    return {"defaults": [{
+    return {"preferred_customer_model": _ai_policy(db).get("preferred_customer_model"),
+            "active_models": {pid: sorted(item["models"]) for pid, item in active.items()},
+            "defaults": [{
         "provider_id": pid, "models": list(item["models"]),
         "active": pid in active,
         "owner_is_current": item["owner_id"] == str(_.id),
@@ -2436,6 +2450,42 @@ def ai_platform_refresh_provider(provider_id: str, _: User = Depends(require_adm
         raise HTTPException(422, "Invalid provider")
     return {"provider_id": provider_id,
             "models": _ai_refresh_selected_provider(db, provider_id, online=True)}
+
+
+class AiPreferredCustomerModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider_id: str = Field(min_length=1, max_length=120)
+    model_id: str = Field(min_length=1, max_length=300)
+
+
+@router.put("/admin/ai-defaults/preferred")
+def ai_platform_set_preferred(
+    data: AiPreferredCustomerModel | None = None,
+    user: User = Depends(require_admin), db: Session = Depends(get_db),
+):
+    _ai_schema(db)
+    from ..models import PlatformPolicy
+    _ai_get_policy(db)
+    policy = db.scalar(select(PlatformPolicy).where(PlatformPolicy.id == 1)
+                       .with_for_update().execution_options(populate_existing=True))
+    if data is not None:
+        active = _ai_active_platform_defaults(db).get(data.provider_id, {})
+        if data.model_id not in active.get("models", set()):
+            raise HTTPException(422, "Choose a published and active platform model")
+    raw = json.loads(policy.allowed_providers or "[]")
+    if isinstance(raw, list):
+        raw = {"allowed": raw, "hidden": []}
+    if not isinstance(raw, dict):
+        raise HTTPException(503, "Invalid platform policy")
+    preferred = data.model_dump() if data is not None else None
+    if preferred is None:
+        raw.pop("preferred_customer_model", None)
+    else:
+        raw["preferred_customer_model"] = preferred
+    policy.allowed_providers = json.dumps(raw, separators=(",", ":"))
+    audit(db, user, "ai.platform_models.preferred")
+    db.commit()
+    return {"preferred_customer_model": preferred}
 
 
 @router.put("/admin/ai-defaults/{provider_id}")

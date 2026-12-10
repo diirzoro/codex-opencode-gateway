@@ -3388,13 +3388,18 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!chosenProvider){
       const configured=snapshot.config?.model;
       const connected=providers.filter(p=>p.connected&&p.allowed!==false);
+      const preferred=snapshot.preferred_customer_model;
+      const preferredProvider=connected.find(p=>p.id===preferred?.provider_id&&
+        p.models?.some(m=>m.id===preferred.model_id&&m.platform_locked===true&&m.allowed!==false&&
+          !hidden.has(modelVisibilityId(p.id,m.id))));
       const configuredProvider=connected.find(p=>typeof configured==='string'&&configured.startsWith(p.id+'/'));
       const freeProviders=connected.filter(p=>p.default_model&&
         p.models?.some(m=>m.id===p.default_model&&m.allowed!==false&&
           !hidden.has(modelVisibilityId(p.id,m.id))));
       const freeProvider=freeProviders.find(p=>p.id===snapshot.free_default_provider)||freeProviders[0];
-      chosenProvider=configuredProvider?.id||freeProvider?.id||connected[0]?.id||providers[0]?.id||'';
+      chosenProvider=configuredProvider?.id||preferredProvider?.id||freeProvider?.id||connected[0]?.id||providers[0]?.id||'';
       if(configuredProvider)chosenModel=configured.slice(configuredProvider.id.length+1);
+      else if(preferredProvider)chosenModel=preferred.model_id;
     }
     if(providers.some(p=>p.id===chosenProvider))q('providerSelect').value=chosenProvider;
     q('providerSelect').onchange=()=>{chosenProvider=q('providerSelect').value;chosenModel=rememberedProviderModel(chosenProvider);models();};q('modelSelect').onchange=()=>{chosenModel=q('modelSelect').value;persistBudgetModel(q('providerSelect').value,chosenModel);renderNativeVariants();saveNativeSelection();updateSend();};models();

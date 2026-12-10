@@ -62,6 +62,7 @@ class PlatformPolicy(Base):
             # Provider/model IDs enabled by an administrator for all accounts.
             # The owner_id points to an encrypted, verified administrator key;
             # NEVER include the key itself in this policy.
+            "preferred_customer_model": provider_rules.get("preferred_customer_model") if isinstance(provider_rules,dict) else None,
             "platform_defaults": provider_rules.get('platform_defaults',{}) if isinstance(provider_rules,dict) else {},
             "allowed_tools": load(self.allowed_tools),
             "require_tool_approval": bool(self.require_tool_approval),

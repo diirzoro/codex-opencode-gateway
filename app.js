@@ -253,6 +253,7 @@ window.nativeDirectTest=(()=>{
         connected:all.filter(p=>available.has(p.id)).map(p=>p.id),
         default:value.default&&typeof value.default==='object'?value.default:{},
         free_default_provider:value.free_default_provider||null,
+        preferred_customer_model:value.preferred_customer_model||null,
         public_free:[],
         budget_modes:value.budget_modes||{analysis:false,execution:false}
       };
