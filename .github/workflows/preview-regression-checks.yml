@@ -56,6 +56,17 @@ jobs:
         run: |
           python -m compileall -q app tests
           python -m pytest -q tests/test_preview_autobuild.py tests/test_preview_node_postgres.py tests/test_preview_java.py tests/test_preview_resource_guards.py tests/test_preview_static_artifact.py tests/test_preview_ticket_security.py tests/test_preview_package_approval.py tests/test_ai_native_provider_connections.py tests/test_github_renewal.py
+  browser-login:
+    # Keep the browser fixture on a Playwright-supported runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verify browser login relay with synthetic data
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2
