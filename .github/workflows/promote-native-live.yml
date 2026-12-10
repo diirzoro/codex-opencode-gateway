@@ -102,7 +102,7 @@ jobs:
           [[ "$image" =~ ^([a-z0-9._/-]+@)?sha256:[0-9a-f]{64}$ ]]
           docker() { runuser -u preview-worker -- docker -H "$sock" "$@"; }
           docker info --format 'preview architecture={{.Architecture}}'
-          docker image inspect --format 'node image={{.Id}} repo_digests={{join .RepoDigests ","}}' "$image"
+          docker image inspect --format 'node image={{.Id}} repo_digests={{json .RepoDigests}}' "$image"
           active="$(docker ps -q --filter label=opencode.preview.managed=true | wc -l)"
           echo "active preview containers=$active"
           docker run --rm --network none --read-only --user 10001:10001 \
