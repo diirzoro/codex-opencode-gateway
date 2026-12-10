@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       preview_browser_namespace_probe:
-        description: "Test the loaded candidate with Chromium's unprivileged namespace sandbox"
+        description: "Test Chromium in a temporary browser-only sandbox profile"
         type: boolean
         default: false
       preview_browser_candidate:
@@ -222,7 +222,7 @@ jobs:
           REMOTE
           } | ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s -- '$remote_dir'"
 
-      - name: Test Chromium namespace sandbox under current preview policy
+      - name: Test Chromium in a temporary browser-only profile
         if: inputs.preview_browser_namespace_probe
         shell: bash
         env:
@@ -233,15 +233,53 @@ jobs:
         run: |
           set -euo pipefail
           port="${VPS_SSH_PORT:-22}"
+          policy="$(mktemp)"
+          trap 'rm -f -- "$policy"' EXIT
+          curl --fail --silent --show-error --proto '=https' --max-time 25 \
+            https://raw.githubusercontent.com/microsoft/playwright/v1.58.2/utils/docker/seccomp_profile.json \
+            -o "$policy"
+          python3 - "$policy" <<'VALIDATE'
+          import json, sys
+          policy=json.load(open(sys.argv[1]))
+          assert policy["defaultAction"] == "SCMP_ACT_ERRNO"
+          assert any({"clone","setns","unshare"} <= set(rule["names"]) and
+              rule["action"] == "SCMP_ACT_ALLOW" for rule in policy["syscalls"])
+          VALIDATE
           {
             printf '%s\n' "$VPS_SUDO_PASSWORD"
+            printf 'seccomp_b64=%q\n' "$(base64 -w0 "$policy")"
             cat <<'REMOTE'
           set -euo pipefail
+          stage="$(mktemp -d /run/opencode-preview-browser-probe.XXXXXX)"
+          loaded=0
+          cleanup() {
+            if [[ "$loaded" == 1 ]]; then apparmor_parser -R "$stage/apparmor" || true; fi
+            rm -rf -- "$stage"
+          }
+          trap cleanup EXIT
+          printf '%s' "$seccomp_b64" | base64 -d > "$stage/seccomp.json"
+          profile=opencode-preview-browser-probe
+          python3 - "$stage/apparmor" "$profile" <<'PROFILE'
+          from pathlib import Path
+          import sys
+          source=Path("/etc/apparmor.d/opencode-preview").read_text()
+          old="profile opencode-preview "
+          assert source.count(old)==1
+          result=source.replace(old,"profile "+sys.argv[2]+" ",1)
+          result=result.replace("peer=opencode-preview","peer="+sys.argv[2])
+          old="  #include <abstractions/base>"
+          assert result.count(old)==1
+          Path(sys.argv[1]).write_text(result.replace(old,old+"\n  userns,",1))
+          PROFILE
+          apparmor_parser -a "$stage/apparmor"
+          loaded=1
+          chmod 0711 "$stage"
+          chmod 0644 "$stage/seccomp.json"
           docker() { runuser -u preview-worker -- docker -H unix:///run/preview-worker/docker.sock "$@"; }
           candidate="$(docker image inspect --format '{{.Id}}' gateway-preview-browser:candidate)"
           [[ "$candidate" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker run --rm --network none --read-only --user 10001:10001 \
-            --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=opencode-preview \
+            --cap-drop ALL --security-opt no-new-privileges --security-opt "apparmor=$profile" --security-opt "seccomp=$stage/seccomp.json" \
             --memory 256m --memory-swap 256m --pids-limit 128 --cpus 0.5 \
             --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$candidate" -e '
               const { chromium } = require("/opt/gateway-preview-browser/node_modules/playwright");
