@@ -3,6 +3,10 @@ name: LIVE | Deploy Pi Gateway from master
 on:
   workflow_dispatch:
     inputs:
+      preview_browser_inventory:
+        description: "Check the existing preview runtime for browser prerequisites without deploying"
+        type: boolean
+        default: false
       vps_username:
         description: "Production VPS SSH user (must match the existing VPS_USER secret)"
         required: true
@@ -77,7 +81,51 @@ jobs:
           ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" 'test "$HOME" = /home/tahir && mkdir -p "$HOME/opencode-gateway-release"'
 
+      - name: Inspect existing preview browser prerequisites
+        if: inputs.preview_browser_inventory
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ inputs.vps_username }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SUDO_PASSWORD: ${{ secrets.VPS_SUDO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          port="${VPS_SSH_PORT:-22}"
+          {
+            printf '%s\n' "$VPS_SUDO_PASSWORD"
+            cat <<'REMOTE'
+          set -euo pipefail
+          sock=unix:///run/preview-worker/docker.sock
+          worker_env=/etc/opencode-preview-worker-test.env
+          image="$(awk -F= '$1=="PREVIEW_IMAGE_NODE" {print $2}' "$worker_env")"
+          [[ "$image" =~ ^([a-z0-9._/-]+@)?sha256:[0-9a-f]{64}$ ]]
+          docker() { runuser -u preview-worker -- docker -H "$sock" "$@"; }
+          docker info --format 'preview architecture={{.Architecture}}'
+          docker image inspect --format 'node image={{.Id}} repo_digests={{join .RepoDigests ","}}' "$image"
+          active="$(docker ps -q --filter label=opencode.preview.managed=true | wc -l)"
+          echo "active preview containers=$active"
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=opencode-preview \
+            --memory 256m --memory-swap 256m --pids-limit 64 \
+            --tmpfs /tmp:rw,nosuid,noexec,size=64m --entrypoint /bin/sh "$image" -c '
+              . /etc/os-release
+              printf "runtime=%s %s node=%s\n" "$ID" "$VERSION_ID" "$(node --version)"
+              for executable in chromium chromium-browser google-chrome; do
+                if command -v "$executable" >/dev/null; then echo "browser=$executable"; fi
+              done
+              if test -d /opt/gateway-preview-browser/node_modules/playwright; then
+                echo "playwright=present"
+              else
+                echo "playwright=absent"
+              fi
+            '
+          REMOTE
+          } | ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s"
+
       - name: Stage full master source without production secrets
+        if: ${{ !inputs.preview_browser_inventory }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -98,6 +146,7 @@ jobs:
             ./ "$VPS_USER@$VPS_HOST:/home/tahir/opencode-gateway-release/"
 
       - name: Replace LIVE OpenCode source with Pi Gateway
+        if: ${{ !inputs.preview_browser_inventory }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -117,6 +166,7 @@ jobs:
             "LIVE_SUDO_PASS_STDIN=1 LIVE_PI_SOURCE_SHA=$TARGET_SHA bash /home/tahir/opencode-gateway-release/scripts/live-pi-promote.sh"
 
       - name: Verify LIVE HTTP and Pi session boundary
+        if: ${{ !inputs.preview_browser_inventory }}
         shell: bash
         run: |
           set -euo pipefail
