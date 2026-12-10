@@ -616,13 +616,17 @@
       accountId.pattern='[0-9a-fA-F]{32}';accountId.maxLength=32;accountId.autocomplete='off';
       const gatewayId=input(f,tr('Cloudflare Gateway ID','معرّف بوابة Cloudflare'),'gateway_id');
       gatewayId.pattern='[a-z0-9_\\-]{1,64}';gatewayId.maxLength=64;gatewayId.autocomplete='off';
-      let currentProviderId=null;
+      let currentProviderId=null, keyProviderId=null;
       const updateConnectionFields=provider=>{
         const providerId=provider?.id||null;
         if(providerId!==currentProviderId){
-          key.value=accountId.value=gatewayId.value='';
+          accountId.value=gatewayId.value='';
           setKeyVisible(false);
           currentProviderId=providerId;
+        }
+        if(provider?.api_key_supported===true){
+          if(keyProviderId&&providerId!==keyProviderId)key.value='';
+          keyProviderId=providerId;
         }
         for(const field of [accountId,gatewayId]){
           const active=provider?.api_key_supported===true&&provider.connection_fields?.includes(field.name);
@@ -640,29 +644,22 @@
         'اختر مزوّدًا لمعرفة طرق المصادقة المتاحة.');
       f.append(methodHint);
       f.append(node('p',tr('The key is verified with the provider before encrypted storage. It is never returned to your browser.','يتم التحقق من المفتاح لدى المزوّد قبل حفظه مشفرًا، ولا يُعاد إلى المتصفح.')));
-      const feedback=node('p','','provider-feedback');feedback.setAttribute('role','status');f.append(feedback);
+      const feedback=node('p','','provider-feedback');feedback.setAttribute('role','status');keyActions.after(feedback);
       const submit=node('button',replaceExisting?tr('Verify and replace','تحقق واستبدل'):tr('Verify and connect','تحقق واربط'),'button');
       submit.type='submit';f.append(submit);
       host.append(f);document.body.append(host);
       const dialog=window.mountFormDialog(host,f,replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):tr('Connect provider','ربط المزوّد'));
       f.dialogTrigger.hidden=true;
-      const canEditKey=()=>{
-        if(!key.disabled)return true;
-        feedback.textContent=tr('Select a supported provider first.','اختر مزوّدًا مدعومًا أولًا.');
-        return false;
-      };
       revealKey.onclick=()=>{
-        if(!canEditKey())return;
         setKeyVisible(key.type==='password');
         key.focus();
       };
       selectKey.onclick=()=>{
-        if(!canEditKey())return;
         key.focus();
         key.select();
       };
       copyKey.onclick=async()=>{
-        if(!canEditKey()||!key.value)return;
+        if(!key.value)return;
         const providerId=currentProviderId;
         try{
           await navigator.clipboard.writeText(key.value);
@@ -676,12 +673,11 @@
         }
       };
       pasteKey.onclick=async()=>{
-        if(!canEditKey())return;
         const providerId=currentProviderId;
         try{
           // Request clipboard access before moving focus or opening the mobile keyboard.
           const value=(await navigator.clipboard.readText()).trim();
-          if(!dialog.open||key.disabled||currentProviderId!==providerId)return;
+          if(!dialog.open||currentProviderId!==providerId)return;
           if(!value||value.length>key.maxLength||/[\r\n]/.test(value)){
             feedback.textContent=tr('Copy a single API key, then try again.','انسخ مفتاح API واحدًا ثم أعد المحاولة.');
             return;
@@ -703,7 +699,7 @@
         setKeyVisible(false);
       });
       if(providerField){
-        submit.disabled=key.disabled=true;
+        submit.disabled=true;
         const showMatches=()=>{
           if(!dialog.open||!catalogReady)return;
           const query=providerField.value.trim();
@@ -726,7 +722,7 @@
               providerHint.textContent=tr('Selected provider: ','المزوّد المختار: ')+item.name;
               updateConnectionFields(item);
               methodHint.textContent=authDescription(item);
-              submit.disabled=key.disabled=!item.api_key_supported;
+              submit.disabled=!item.api_key_supported;
               if(item.api_key_supported)key.focus();
             };
             suggestions.append(option);
@@ -751,7 +747,7 @@
               'تظهر الأسماء من الدليل العام وتكاملات Pi. يبدأ التحقق من المفتاح عند طلب الربط.');
           updateConnectionFields(matched);
           methodHint.textContent=authDescription(matched);
-          submit.disabled=key.disabled=matched?.api_key_supported!==true;
+          submit.disabled=matched?.api_key_supported!==true;
         };
         // Clicking Search explicitly opens real, backend-supported names.
         // Typing continues to filter the same list; neither action contacts
@@ -805,13 +801,13 @@
           if(host.isConnected){
             providerHint.textContent=tr('Could not load provider availability. Try again later.',
               'تعذّر تحميل حالة المزوّدين. حاول مرة أخرى لاحقًا.');
-            submit.disabled=key.disabled=true;
+            submit.disabled=true;
           }
         });
       }
       f.onsubmit=async event=>{
         event.preventDefault();
-        if(providerMutation||!alive()||!dialog.open||!f.reportValidity())return;
+        if(providerMutation||submit.disabled||!alive()||!dialog.open||!f.reportValidity())return;
         if(providerField&&!selectedProvider()){
           feedback.textContent=tr('Choose a supported provider from the results before linking.',
             'اختر مزوّدًا صحيحًا من النتائج قبل الربط.');return;
