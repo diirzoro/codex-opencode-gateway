@@ -774,7 +774,11 @@ def undo_local_commit(workspace, branch, expected_head, upstream):
         ):
             raise HTTPException(409, "Undo would overwrite a workspace file. Move it first.")
 
-    git(workspace, "reset", "--keep", parent_sha)
+    # The isolated Git process has no host account identity for the reflog.
+    result = git(workspace, "-c", "user.name=Gateway", "-c", "user.email=gateway@localhost",
+                 "reset", "--keep", parent_sha, check=False)
+    if result.returncode:
+        raise HTTPException(409, "Git could not restore the previous commit safely.")
     return status(workspace)
 
 
