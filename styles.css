@@ -2438,3 +2438,4 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-drawer-footer:has(.provider-publish-actions){flex-wrap:wrap;}
 
 .provider-secret-input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.provider-key-actions{display:flex;flex-wrap:wrap;gap:.5rem}

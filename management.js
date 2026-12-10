@@ -596,9 +596,22 @@
       key.type='password';key.required=true;key.autocomplete='off';key.maxLength=8192;
       key.spellcheck=false;key.autocapitalize='none';key.dir='ltr';
       key.classList.add('provider-secret-input');
+      const keyActions=node('div','','provider-key-actions');
+      keyActions.setAttribute('role','group');
+      keyActions.setAttribute('aria-label',tr('API key editing','تحرير مفتاح API'));
       const pasteKey=node('button',tr('Paste API key','لصق مفتاح API'),'button ghost');
-      pasteKey.type='button';
-      key.closest('label').after(pasteKey);
+      const copyKey=node('button',tr('Copy','نسخ'),'button ghost');
+      const selectKey=node('button',tr('Select all','تحديد الكل'),'button ghost');
+      const revealKey=node('button',tr('Show key for editing','إظهار المفتاح للتحرير'),'button ghost');
+      for(const button of [pasteKey,copyKey,selectKey,revealKey])button.type='button';
+      keyActions.append(pasteKey,copyKey,selectKey,revealKey);
+      key.closest('label').after(keyActions);
+      const setKeyVisible=visible=>{
+        key.type=visible?'text':'password';
+        revealKey.textContent=visible?tr('Hide key','إخفاء المفتاح'):tr('Show key for editing','إظهار المفتاح للتحرير');
+        revealKey.setAttribute('aria-pressed',String(visible));
+      };
+      setKeyVisible(false);
       const accountId=input(f,tr('Cloudflare Account ID','معرّف حساب Cloudflare'),'account_id');
       accountId.pattern='[0-9a-fA-F]{32}';accountId.maxLength=32;accountId.autocomplete='off';
       const gatewayId=input(f,tr('Cloudflare Gateway ID','معرّف بوابة Cloudflare'),'gateway_id');
@@ -608,6 +621,7 @@
         const providerId=provider?.id||null;
         if(providerId!==currentProviderId){
           key.value=accountId.value=gatewayId.value='';
+          setKeyVisible(false);
           currentProviderId=providerId;
         }
         for(const field of [accountId,gatewayId]){
@@ -632,14 +646,40 @@
       host.append(f);document.body.append(host);
       const dialog=window.mountFormDialog(host,f,replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):tr('Connect provider','ربط المزوّد'));
       f.dialogTrigger.hidden=true;
-      pasteKey.onclick=async()=>{
-        if(key.disabled){
-          feedback.textContent=tr('Select a supported provider first.','اختر مزوّدًا مدعومًا أولًا.');
-          return;
-        }
-        const providerId=currentProviderId;
+      const canEditKey=()=>{
+        if(!key.disabled)return true;
+        feedback.textContent=tr('Select a supported provider first.','اختر مزوّدًا مدعومًا أولًا.');
+        return false;
+      };
+      revealKey.onclick=()=>{
+        if(!canEditKey())return;
+        setKeyVisible(key.type==='password');
         key.focus();
+      };
+      selectKey.onclick=()=>{
+        if(!canEditKey())return;
+        key.focus();
+        key.select();
+      };
+      copyKey.onclick=async()=>{
+        if(!canEditKey()||!key.value)return;
+        const providerId=currentProviderId;
         try{
+          await navigator.clipboard.writeText(key.value);
+          if(dialog.open&&currentProviderId===providerId)feedback.textContent=tr('API key copied.','تم نسخ مفتاح API.');
+        }catch{
+          if(!dialog.open||currentProviderId!==providerId)return;
+          feedback.textContent=tr(
+            'Show the key for editing, then touch and hold it and choose Copy.',
+            'اضغط إظهار المفتاح للتحرير، ثم اضغط مطولًا داخل الحقل واختر نسخ.'
+          );
+        }
+      };
+      pasteKey.onclick=async()=>{
+        if(!canEditKey())return;
+        const providerId=currentProviderId;
+        try{
+          // Request clipboard access before moving focus or opening the mobile keyboard.
           const value=(await navigator.clipboard.readText()).trim();
           if(!dialog.open||key.disabled||currentProviderId!==providerId)return;
           if(!value||value.length>key.maxLength||/[\r\n]/.test(value)){
@@ -647,12 +687,21 @@
             return;
           }
           key.value=value;
+          key.focus();
           feedback.textContent='';
         }catch{
           if(!dialog.open||currentProviderId!==providerId)return;
-          feedback.textContent=tr('Touch and hold the key field, then choose Paste.','اضغط مطولًا داخل حقل المفتاح ثم اختر لصق.');
+          key.focus();
+          feedback.textContent=tr(
+            'Touch and hold the field and choose Paste. If it is missing, tap Show key for editing and try again.',
+            'اضغط مطولًا داخل الحقل واختر لصق. إذا لم يظهر الخيار، اضغط إظهار المفتاح للتحرير ثم جرّب مجددًا.'
+          );
         }
       };
+      dialog.addEventListener('close',()=>{
+        key.value='';
+        setKeyVisible(false);
+      });
       if(providerField){
         submit.disabled=key.disabled=true;
         const showMatches=()=>{
