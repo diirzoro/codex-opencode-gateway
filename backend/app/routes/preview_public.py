@@ -10,9 +10,31 @@ router = APIRouter(tags=['preview-browser'])
 API_METHODS = {'GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'}
 MAX_REQUEST = 65536
 
+_ACCESS_CHECK = 'api/__gateway_preview_access__'
+
+
+def _access_check_response(status: int):
+    # Only an opaque preview frame can read this bounded status response.
+    # No worker call, ticket renewal, project data, or browser credentials.
+    headers = {'Access-Control-Allow-Origin': 'null', 'Cache-Control': 'no-store',
+               'Vary': 'Origin'}
+    if status == 204:
+        return Response(status_code=204, headers=headers)
+    return JSONResponse({'error': 'preview_access_unavailable'}, status_code=status, headers=headers)
+
 @router.api_route('/preview/{ticket}/{asset_path:path}', methods=list(API_METHODS))
 async def browser_asset(ticket: str, asset_path: str, request: Request, db: Session = Depends(get_db)):
-    workspace, gateway, lease = await run_in_threadpool(preview_access.authorize,ticket,request,db)
+    access_check = (asset_path == _ACCESS_CHECK and request.method == 'GET'
+                    and request.headers.get('origin') == 'null'
+                    and preview_access.is_preview_host(request))
+    try:
+        workspace, gateway, lease = await run_in_threadpool(preview_access.authorize,ticket,request,db)
+    except HTTPException as error:
+        if access_check and error.status_code in {401, 404, 409, 503}:
+            return _access_check_response(error.status_code)
+        raise
+    if access_check:
+        return _access_check_response(204)
     path = '/' + asset_path
     api_path = path == '/api' or path.startswith('/api/')
     mutation = request.method not in {'GET','HEAD'}
