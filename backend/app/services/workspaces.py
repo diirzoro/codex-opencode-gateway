@@ -750,6 +750,34 @@ def push_remote(workspace, remote_url, branch, token):
     if result.returncode:
         raise HTTPException(409, "Git push was rejected; the remote was not updated")
 
+def undo_local_commit(workspace, branch, expected_head, upstream):
+    state = status(workspace)
+    if not state["clean"] or state["branch"] != branch or state["head"] != expected_head:
+        raise HTTPException(409, "Workspace changed or has uncommitted files. Refresh and review before undoing.")
+
+    parent = git(workspace, "rev-parse", "--verify", "HEAD^", check=False)
+    if parent.returncode or upstream == expected_head:
+        raise HTTPException(409, "There is no unpublished commit to undo on this branch.")
+    parent_sha = parent.stdout.strip()
+    if git(workspace, "merge-base", "--is-ancestor", upstream, parent_sha, check=False).returncode:
+        raise HTTPException(409, "The branch history differs from GitHub. Undo was stopped.")
+
+    # Git reset --keep can overwrite ignored files when restoring a tracked path.
+    root = root_for(workspace)
+    additions = git(workspace, "diff", "--name-only", "--no-renames", "--diff-filter=A",
+                    "-z", expected_head, parent_sha, "--").stdout
+    for relative in filter(None, additions.split("\x00")):
+        path = root / relative
+        if os.path.lexists(path) or any(
+            item.is_symlink() or (item.exists() and not item.is_dir())
+            for item in path.parents if item != root and root in item.parents
+        ):
+            raise HTTPException(409, "Undo would overwrite a workspace file. Move it first.")
+
+    git(workspace, "reset", "--keep", parent_sha)
+    return status(workspace)
+
+
 def sync_remote(workspace, remote_url, branch, token):
     if not status(workspace)["clean"]:
         raise HTTPException(409, "Commit or export your uncommitted work before syncing; nothing was discarded")

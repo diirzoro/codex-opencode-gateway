@@ -20,7 +20,7 @@ from ..config import settings
 from ..security.origins import same_origin
 from ..database import get_db
 from ..models import AuthSession, ExecutionEvent, Project, ProjectNativeSessionBinding, User, Workspace, WorkspaceSession
-from ..services import github, policy, preview, attachment_reader
+from ..services import github, policy, preview, attachment_reader, platform_locks
 from ..services import workspaces as manager
 from ..services.entitlements import access_payload, require_advanced
 from .dependencies import require_user, require_workspace_entitlement
@@ -442,32 +442,61 @@ def workspace_git_status(workspace_id:uuid.UUID,user:User=Depends(require_user),
 def workspace_git_commit(workspace_id:uuid.UUID,data:GitCommitRequest,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
     _git_origin(request)
     workspace,project=_git_project(db,user,workspace_id)
-    require_advanced(db,user)
-    if project.source_type!="github":
-        raise HTTPException(409,"Not a linked GitHub project")
-    return manager.commit(workspace,user,data.message)
+    with platform_locks.workspace_lock(workspace):
+        require_advanced(db,user)
+        if project.source_type!="github":
+            raise HTTPException(409,"Not a linked GitHub project")
+        return manager.commit(workspace,user,data.message)
 
 
 @router.post("/workspaces/{workspace_id}/git/push")
 def workspace_git_push(workspace_id:uuid.UUID,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
     _git_origin(request)
     workspace,project=_git_project(db,user,workspace_id)
-    url,branch,token=_git_remote(db,user,project)
-    state=manager.status(workspace)
-    if state.get("branch")!=branch or not state.get("head") or state.get("behind",0):
-        raise HTTPException(409,"Selected branch differs or has diverged; local commits preserved")
-    manager.push_remote(workspace,url,branch,token)
-    return {"pushed":True,"branch":branch,"head":state["head"]}
+    with platform_locks.workspace_lock(workspace):
+        url,branch,token=_git_remote(db,user,project)
+        state=manager.status(workspace)
+        if state.get("branch")!=branch or not state.get("head") or state.get("behind",0):
+            raise HTTPException(409,"Selected branch differs or has diverged; local commits preserved")
+        manager.push_remote(workspace,url,branch,token)
+        return {"pushed":True,"branch":branch,"head":state["head"]}
 
 
 @router.post("/workspaces/{workspace_id}/git/sync")
 def workspace_git_sync(workspace_id:uuid.UUID,request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
     _git_origin(request)
     workspace,project=_git_project(db,user,workspace_id)
-    url,branch,token=_git_remote(db,user,project)
-    if manager.status(workspace).get("branch")!=branch:
-        raise HTTPException(409,"Selected branch differs")
-    return manager.sync_remote(workspace,url,branch,token)
+    with platform_locks.workspace_lock(workspace):
+        url,branch,token=_git_remote(db,user,project)
+        if manager.status(workspace).get("branch")!=branch:
+            raise HTTPException(409,"Selected branch differs")
+        return manager.sync_remote(workspace,url,branch,token)
+
+
+class UndoLocalCommitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    head: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+@router.post("/workspaces/{workspace_id}/git/undo-local-commit")
+def workspace_git_undo_local_commit(
+    workspace_id: uuid.UUID, data: UndoLocalCommitRequest, request: Request,
+    user: User = Depends(require_user), db: Session = Depends(get_db),
+):
+    _git_origin(request)
+    workspace, project = _git_project(db, user, workspace_id)
+    with platform_locks.workspace_lock(workspace):
+        _, branch, _ = _git_remote(db, user, project)
+        upstream = manager.git(
+            workspace, "rev-parse", "--verify", f"refs/remotes/origin/{branch}", check=False
+        )
+        connection = github.connection_for(db, user)
+        upstream_sha = upstream.stdout.strip()
+        if upstream.returncode or not github.verify_remote_commit(
+            connection, project.repository, branch, upstream_sha
+        ):
+            raise HTTPException(409, "GitHub branch changed. Sync and review before undoing.")
+        return manager.undo_local_commit(workspace, branch, data.head, upstream_sha)
 
 
 @router.get("/workspaces/{workspace_id}/diff")

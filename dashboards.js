@@ -2063,6 +2063,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     q('commitButton').disabled=!valid||state.clean||!commitMessage.value.trim();
     q('pushButton').disabled=!valid||!state.push_available;
     syncGit.disabled=!valid||!state.clean||!state.github_access;
+    undoGit.disabled=!valid||!state.clean||!state.push_available;
     commitPush.disabled=!valid||!state.github_access||state.branch!==state.remote_branch||!!state.behind||(state.clean?!state.push_available:!commitMessage.value.trim());
   }
   commitMessage.addEventListener('input',updateSourceButtons);
@@ -2750,6 +2751,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(action==='push'||action==='commitPush'||action==='sync'){
         if(!await window.confirmAction(action==='sync'?tr('Sync the selected branch (fast-forward only)?','مزامنة الفرع المحدد دون حذف التعديلات؟'):tr('Push saved commits to '+project.repository+' / '+state.remote_branch+'?','رفع الالتزامات إلى '+project.repository+' / '+state.remote_branch+'؟')))return;
       }
+      if(action==='undo'&&!await window.confirmAction(tr(
+        'Undo unpublished commit '+state.head.slice(0,7)+' and restore its previous files?',
+        'التراجع عن الالتزام المحلي '+state.head.slice(0,7)+' واستعادة الملفات إلى حالتها السابقة؟'
+      )))return;
       if(activeWorkspace?.id!==workspace.id)return;
       const endpoint='/api/workspaces/'+workspace.id+'/git/';
       if(action==='commit'||(action==='commitPush'&&!state.clean)){
@@ -2759,6 +2764,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(action==='push'||action==='commitPush'){
         const result=await api(endpoint+'push',{method:'POST'});
         if(result.pushed!==true)throw Error(tr('Push not confirmed','لم يتم تأكيد الرفع'));
+      }else if(action==='undo'){
+        await api(endpoint+'undo-local-commit',{method:'POST',body:JSON.stringify({head:state.head})});
+        if(activeWorkspace?.id===workspace.id)await loadFiles();
+        toast(tr('Local commit undone','تم التراجع عن الالتزام المحلي'));
+        return;
       }else if(action==='sync'){await api(endpoint+'sync',{method:'POST'});if(activeWorkspace?.id===workspace.id)await loadFiles();}
       toast(action==='commit'?tr('Commit saved locally','تم الحفظ محلياً'):action==='sync'?tr('Sync completed','تمت المزامنة'):tr('GitHub push completed','تم الرفع إلى GitHub'));
     }catch(error){toast((committed?tr('Commit saved locally; push failed: ','تم الحفظ محلياً؛ فشل الرفع: '):'')+error.message);}
@@ -2767,8 +2777,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   q('commitButton').textContent='Commit ✓';q('commitButton').onclick=()=>runSourceAction('commit');
   q('pushButton').onclick=()=>runSourceAction('push');
   const syncGit=btn('syncWorkspaceGit','Pull / Sync ↻','Pull / Sync ↻',()=>runSourceAction('sync'));
+  const undoGit=btn('undoLocalWorkspaceCommit','Undo local commit','تراجع عن آخر حفظ محلي',()=>runSourceAction('undo'));
   const commitPush=btn('commitPushWorkspaceGit','Commit & Push ↑','Commit & Push ↑',()=>runSourceAction('commitPush'),'button source-commit-push');
-  q('commitButton').disabled=q('pushButton').disabled=syncGit.disabled=commitPush.disabled=true;
+  q('commitButton').disabled=q('pushButton').disabled=syncGit.disabled=undoGit.disabled=commitPush.disabled=true;
   exportSource=btn('exportWorkspaceSource','Download ZIP','تنزيل المشروع ZIP',()=>downloadProjectSource(activeWorkspace,activeProject));
   deleteActiveProject=btn('delete-active-project','Delete project','حذف المشروع',async()=>{
     const owner=currentUser?.id,project=activeProject;
@@ -2795,7 +2806,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   const detachActive=btn('detach-active-repository','Disconnect repository','فصل المستودع',()=>detachWorkspaceRepository(activeProject));
   projectRoot.insertBefore(exportSource,filesSection);projectRoot.insertBefore(deleteActiveProject,filesSection);projectRoot.insertBefore(detachActive,filesSection);projectKindControls();
   const reviewPR=textElement('a',tr('Review PR / Merge in GitHub','مراجعة PR / Merge في GitHub'),'button ghost small');reviewPR.target='_blank';reviewPR.rel='noopener noreferrer';reviewPR.hidden=true;
-  gitActions.replaceChildren(commitPush,q('commitButton'),syncGit,q('pushButton'));sourceBody.append(reviewPR);
+  gitActions.replaceChildren(commitPush,q('commitButton'),syncGit,q('pushButton'),undoGit);sourceBody.append(reviewPR);
   let providers=[],chosenAgent='',chosenProvider='',chosenModel='',discovery=0,modelRequest=0,runtimeReady=false,agentsReady=false,modelsReady=false;
   const retryModels=btn('retryWorkspaceModels','Retry models','أعد تحميل النماذج',()=>models());retryModels.hidden=true;controls.append(retryModels);
   // Presentation only: move existing controls with their IDs and handlers intact.
