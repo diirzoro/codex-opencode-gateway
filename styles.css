@@ -2436,3 +2436,5 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .provider-publish-actions .provider-publish-save:disabled{opacity:.6;cursor:default;}
 .provider-publish-status[data-dirty="true"]{color:#b45309;font-weight:600;}
 .provider-drawer-footer:has(.provider-publish-actions){flex-wrap:wrap;}
+
+.provider-secret-input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}

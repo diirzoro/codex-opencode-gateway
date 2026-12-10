@@ -594,6 +594,11 @@
       }
       const key=input(f,tr('Personal API key','مفتاح API الشخصي'),'api_key');
       key.type='password';key.required=true;key.autocomplete='off';key.maxLength=8192;
+      key.spellcheck=false;key.autocapitalize='none';key.dir='ltr';
+      key.classList.add('provider-secret-input');
+      const pasteKey=node('button',tr('Paste API key','لصق مفتاح API'),'button ghost');
+      pasteKey.type='button';
+      key.closest('label').after(pasteKey);
       const accountId=input(f,tr('Cloudflare Account ID','معرّف حساب Cloudflare'),'account_id');
       accountId.pattern='[0-9a-fA-F]{32}';accountId.maxLength=32;accountId.autocomplete='off';
       const gatewayId=input(f,tr('Cloudflare Gateway ID','معرّف بوابة Cloudflare'),'gateway_id');
@@ -627,6 +632,27 @@
       host.append(f);document.body.append(host);
       const dialog=window.mountFormDialog(host,f,replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):tr('Connect provider','ربط المزوّد'));
       f.dialogTrigger.hidden=true;
+      pasteKey.onclick=async()=>{
+        if(key.disabled){
+          feedback.textContent=tr('Select a supported provider first.','اختر مزوّدًا مدعومًا أولًا.');
+          return;
+        }
+        const providerId=currentProviderId;
+        key.focus();
+        try{
+          const value=(await navigator.clipboard.readText()).trim();
+          if(!dialog.open||key.disabled||currentProviderId!==providerId)return;
+          if(!value||value.length>key.maxLength||/[\r\n]/.test(value)){
+            feedback.textContent=tr('Copy a single API key, then try again.','انسخ مفتاح API واحدًا ثم أعد المحاولة.');
+            return;
+          }
+          key.value=value;
+          feedback.textContent='';
+        }catch{
+          if(!dialog.open||currentProviderId!==providerId)return;
+          feedback.textContent=tr('Touch and hold the key field, then choose Paste.','اضغط مطولًا داخل حقل المفتاح ثم اختر لصق.');
+        }
+      };
       if(providerField){
         submit.disabled=key.disabled=true;
         const showMatches=()=>{
