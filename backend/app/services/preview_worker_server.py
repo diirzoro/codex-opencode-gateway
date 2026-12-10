@@ -280,7 +280,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.reply(401, {"error": "unauthorized"})
             return
         operation = self.path.removeprefix("/v1/")
-        if self.path != "/v1/" + operation or operation not in ("prepare", "start", "stop", "status", "logs", "fetch"):
+        if self.path != "/v1/" + operation or operation not in ("prepare", "start", "stop", "status", "logs", "fetch", "browser"):
             self.reply(404, {"error": "not_found"})
             return
         try:
@@ -631,6 +631,18 @@ class WorkerHandler(BaseHTTPRequestHandler):
                               "failure_code":job.get('failure_code'),
                               "source_digest":job.get('source_digest'), "resource_limits":job.get('resource_limits'),
                               "browser_lease": (job.get('artifact_lease') if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest() if cid else None) if state=='running' else None}
+                elif operation == "browser":
+                    self.server.reap_expired()
+                    cid = job.get("container_id")
+                    lease = request.get("browser_lease")
+                    if not cid or job["state"] != "running" or job.get("family") != "node":
+                        self.reply(409, {"error": "not_running"})
+                        return
+                    if not isinstance(lease, str) or not hmac.compare_digest(lease, hashlib.sha256(cid.encode()).hexdigest()):
+                        self.reply(403, {"error": "stale_preview_lease"})
+                        return
+                    result = self.server.provisioner.browse(cid, job_id, request.get("steps"))
+                    job["activity_monotonic"] = self.server.clock()
                 elif operation == "fetch":
                     # Enforce the deadline on the read itself, even between
                     # reaper ticks. A cached browser grant cannot extend it.

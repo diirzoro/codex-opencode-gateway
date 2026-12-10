@@ -179,6 +179,42 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
+    def browse(self, container_id, job_id, steps):
+        """Run a bounded browser batch in the existing isolated preview container."""
+        import json
+        from .preview_browser_program import PROGRAM
+
+        self._require_owned(container_id, job_id)
+        if not isinstance(steps, list) or len(steps) > 6:
+            raise PreviewProvisioningError("Invalid preview browser steps")
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step.get("target"), str) or not 0 < len(step["target"]) <= 300:
+                raise PreviewProvisioningError("Invalid preview browser target")
+            action = step.get("action")
+            if action == "navigate":
+                valid = set(step) == {"action", "target"} and step["target"].startswith("/") and not step["target"].startswith("//")
+            elif action == "click":
+                valid = set(step) == {"action", "target", "role"} and step.get("role") in ("button", "link", "tab", "option", "checkbox", "radio")
+            elif action == "fill":
+                valid = set(step) == {"action", "target", "value"} and isinstance(step.get("value"), str) and len(step["value"]) <= 512
+            else:
+                valid = action == "expect" and set(step) == {"action", "target"}
+            if not valid:
+                raise PreviewProvisioningError("Invalid preview browser action")
+        try:
+            result = self.run(
+                (self.docker_binary, "exec", "-i", container_id, "node", "-e", PROGRAM),
+                input=json.dumps(steps), capture_output=True, text=True, check=True, timeout=36,
+            )
+            if len(result.stdout) > 32768:
+                raise ValueError("Browser result exceeds limit")
+            payload = json.loads(result.stdout)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid browser result")
+            return payload
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return {"error": "preview_browser_unavailable"}
+
     def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None, family='python'):
         """Fixed loopback relay. Only ephemeral sandbox cookies; never browser/account cookies."""
         import base64,json

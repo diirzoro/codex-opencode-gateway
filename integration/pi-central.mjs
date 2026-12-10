@@ -886,7 +886,7 @@ class SdkAgent {
       if(Type?.Object&&Type?.Literal)
         todoFallback=[piTodoExtension(Type)];
       if(Type?.Object&&Type?.Literal)
-        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status")])});
+        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status"),Type.Literal("browse")]),steps:Type.Optional(Type.Array(Type.Object({action:Type.Union(["navigate","click","fill","expect"].map(v=>Type.Literal(v))),target:Type.String({maxLength:300}),role:Type.Optional(Type.String()),value:Type.Optional(Type.String({maxLength:512}))}),{maxItems:6}))});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
@@ -999,22 +999,24 @@ class SdkAgent {
       customTools.push({
         name:"project_preview",
         label:"Project Preview",
-        description:"Start the isolated live preview for the current project or read its status and HTTP readiness. Use when the user requests a preview. No shell, browser automation, database setup, or file edits.",
+        description:"Start or inspect the current isolated preview. Use browse with up to six navigate, click, fill or expect steps to test a Node app in its isolated browser. Each batch begins at the homepage. Use only synthetic preview accounts. Empty steps read the rendered page.",
         parameters:previewParameters,
-        execute:async(_id,{operation},signal)=>{
-          if(agent?.budgetStage==="analysis"||!["start","status"].includes(operation))
+        execute:async(_id,{operation,steps},signal)=>{
+          if(agent?.budgetStage==="analysis"||!["start","status","browse"].includes(operation))
             throw new Error("Project preview is unavailable in this mode.");
           const account=assertProjectAuthority(scope);
           const secret=process.env.PI_GATEWAY_LIVE_TOKEN||process.env.PI_GATEWAY_INTERNAL_TOKEN;
           if(!secret||secret.length<32)throw new Error("Preview service is not configured.");
           const expires=Math.floor(Date.now()/1000)+45;
-          const message=`preview-v1:${scope.workspaceId}:${account.auth_session_id}:${operation}:${expires}`;
+          let message=`preview-v1:${scope.workspaceId}:${account.auth_session_id}:${operation}:${expires}`;
+          const browser_steps=operation==="browse"?JSON.stringify(steps||[]):"";
+          if(operation==="browse")message+=":"+createHash("sha256").update(browser_steps).digest("hex");
           const signature=createHmac("sha256",secret).update(message).digest("hex");
           const timeout=AbortSignal.timeout(110000);
           const response=await fetch(account.origin+"/api/pi/workspaces/"+scope.workspaceId+"/preview",{
             method:"POST",redirect:"error",
             headers:{"content-type":"application/json","x-pi-preview-signature":signature},
-            body:JSON.stringify({login_id:account.auth_session_id,operation,expires}),
+            body:JSON.stringify({login_id:account.auth_session_id,operation,expires,...(browser_steps?{browser_steps}:{})}),
             signal:signal?AbortSignal.any([signal,timeout]):timeout
           });
           if(!response.ok)throw new Error("Preview request failed (HTTP "+response.status+").");
