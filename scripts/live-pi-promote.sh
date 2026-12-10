@@ -292,6 +292,8 @@ pi_backup=
 pi_source_touched=0
 pi_restart_attempted=0
 rollback=
+preview_rollback=
+preview_updated=
 install_pi_file() {
   local source="$1" staged
   staged="$(sudo_operator /usr/bin/mktemp "${pi_file}.release.XXXXXX")" || return 1
@@ -316,6 +318,8 @@ finish_release() {
     fi
   fi
   [[ -z "$rollback" ]] || rm -f -- "$rollback"
+  [[ -z "$preview_rollback" ]] || rm -f -- "$preview_rollback"
+  [[ -z "$preview_updated" ]] || rm -f -- "$preview_updated"
   exit "$result"
 }
 trap finish_release EXIT
@@ -327,6 +331,53 @@ if ! grep -Fq "configuration file $SNIPPET:" <<< "$nginx_before"; then
   exit 4
 fi
 unset nginx_before
+
+# The isolated preview host has its own method allowlist. Forward API methods
+# to the Gateway so its existing ticket, origin and API-route checks can run.
+preview_vhost="$(realpath -e /etc/nginx/sites-enabled/zz-opencode-preview-test)"
+case "$preview_vhost" in
+  /etc/nginx/sites-available/*|/etc/nginx/sites-enabled/zz-opencode-preview-test) ;;
+  *) echo "Unexpected preview Nginx configuration path" >&2; exit 4 ;;
+esac
+preview_rollback="$(mktemp)"
+preview_updated="$(mktemp)"
+sudo_operator /usr/bin/cat "$preview_vhost" > "$preview_rollback"
+"$APP/.venv/bin/python" - "$preview_rollback" "$preview_updated" <<'PY_NGINX_PREVIEW'
+from pathlib import Path
+import re
+import sys
+
+source = Path(sys.argv[1]).read_text()
+if not re.search(r"(?m)^\s*server_name\s+preview-test\.opencode-gateway\.codes\s*;", source):
+    raise SystemExit("Unexpected preview virtual host")
+locations = list(re.finditer(r"(?m)^([ \t]*)location\s+/preview/\s*\{[^\n]*\n", source))
+if len(locations) != 1:
+    raise SystemExit("Expected one existing preview proxy location")
+location = locations[0]
+end = re.search(r"(?m)^" + re.escape(location[1]) + r"\}[ \t]*(?:#.*)?$", source[location.end():])
+if end is None:
+    raise SystemExit("Cannot identify the end of the preview proxy location")
+start, stop = location.end(), location.end() + end.start()
+block = source[start:stop]
+allowed = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")
+allowlists = (
+    (r"(?m)^[ \t]*limit_except[ \t]+([A-Z \t]+)(?=\{)", None),
+    (r"""(?m)^[ \t]*if\s*\(\s*\$request_method\s*!~\*?\s*["']?\^\(([A-Z|]+)\)\$["']?\s*\)\s*\{\s*return\s+403\s*;\s*\}""", "|"),
+)
+matches = [(rule, separator) for pattern, separator in allowlists
+           for rule in re.finditer(pattern, block)]
+if len(matches) != 1:
+    raise SystemExit("Expected one existing preview method allowlist")
+rule, separator = matches[0]
+methods = rule[1].split(separator)
+if "GET" not in methods or any(method not in allowed for method in methods):
+    raise SystemExit("Unexpected preview method allowlist")
+replacement = (separator or " ").join(dict.fromkeys((*methods, *allowed[2:])))
+if separator is None:
+    replacement += " "
+Path(sys.argv[2]).write_text(source[:start] + block[:rule.start(1)] + replacement +
+                            block[rule.end(1):] + source[stop:])
+PY_NGINX_PREVIEW
 
 # Validate production identity without printing database credentials or secrets.
 "$APP/.venv/bin/python" - "$APP/.env" <<'PY'
@@ -503,17 +554,22 @@ if ! curl -fsS --max-time 10 --connect-timeout 3 --retry 15 \
   exit 8
 fi
 
-# Replace only the existing LIVE Nginx snippet. Keep a temporary copy only
+# Update the existing LIVE snippet and isolated preview method allowlist. Keep temporary copies only
 # long enough to restore it if validation or reload fails.
 rollback="$(mktemp)"
 chmod 600 "$rollback"
 sudo_operator /usr/bin/cat "$SNIPPET" > "$rollback"
 restore_nginx() {
   sudo_operator /usr/bin/install -m 644 "$rollback" "$SNIPPET"
+  sudo_operator /usr/bin/install -m 644 "$preview_rollback" "$preview_vhost"
   sudo_operator /usr/sbin/nginx -t >/dev/null
   sudo_operator /usr/bin/systemctl reload nginx
 }
-sudo_operator /usr/bin/install -m 644 "$RELEASE/ops/native-direct/nginx-live.conf" "$SNIPPET"
+if ! sudo_operator /usr/bin/install -m 644 "$RELEASE/ops/native-direct/nginx-live.conf" "$SNIPPET" ||
+   ! sudo_operator /usr/bin/install -m 644 "$preview_updated" "$preview_vhost"; then
+  restore_nginx
+  exit 6
+fi
 if ! sudo_operator /usr/sbin/nginx -t; then
   restore_nginx
   echo "New LIVE Nginx configuration rejected; original restored" >&2
@@ -522,6 +578,28 @@ fi
 if ! sudo_operator /usr/bin/systemctl reload nginx; then
   restore_nginx
   echo "LIVE Nginx reload failed; original restored" >&2
+  exit 7
+fi
+
+# A deliberately invalid public ticket must reach the Gateway and be rejected.
+# Without this check a healthy homepage can hide a blocked browser preflight.
+preview_probe="$(mktemp)"
+preview_methods_ok=0
+for attempt in {1..5}; do
+  if curl -sS --max-time 5 --resolve preview-test.opencode-gateway.codes:443:127.0.0.1 \
+      -X OPTIONS -H 'Origin: null' -H 'Access-Control-Request-Method: POST' \
+      -H 'Access-Control-Request-Headers: content-type' -o "$preview_probe" \
+      https://preview-test.opencode-gateway.codes/preview/diagnostic-invalid-ticket/api/auth/login &&
+     grep -Fq 'Preview access expired' "$preview_probe"; then
+    preview_methods_ok=1
+    break
+  fi
+  sleep 1
+done
+rm -f -- "$preview_probe"
+if [[ "$preview_methods_ok" != 1 ]]; then
+  restore_nginx
+  echo "Preview preflight did not reach the Gateway; original Nginx configuration restored" >&2
   exit 7
 fi
 
