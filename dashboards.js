@@ -1086,7 +1086,6 @@
     for(const project of uniqueRepositoryProjects(data.projects||[],activeProject?.id)){for(const workspace of project.workspaces){const row=textElement('div','','home-project-row');row.append(textElement('strong',project.name),textElement('small',(project.repository||tr('Local project','مشروع محلي'))+' · '+workspace.status));if(workspace.cache?.warning||workspace.cache?.expired)row.append(textElement('small',window.workspaceRetentionNotice(workspace.cache),'project-retention-warning'));row.append(btn('home-open-'+workspace.id,'Open workspace','فتح مساحة العمل',()=>openWorkspace(project,workspace)));projects.append(row);}}
     if(!projects.children.length)projects.append(text('p','No projects yet. Create your first workspace.','لا توجد مشاريع بعد. أنشئ مساحة عملك الأولى.','home-empty'));
     renderEntitlement();
-    showDemoInvite();
   }
   function selectConnectionsTab(kind){const github=kind==='github';q('connectionsProviderPanel').hidden=github;q('connectionsGithubPanel').hidden=!github;for(const button of q('connectionsTabs').children){const selected=button.dataset.kind===kind;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;}}
   for(const [kind,en,ar,descriptionEn,descriptionAr] of [['providers','AI providers','ربط المزودين','Models and credentials','النماذج وطرق المصادقة'],['github','GitHub connection','الربط بـ GitHub','Repositories and authorization','المستودعات والتفويض']]){const button=document.createElement('button');button.type='button';button.dataset.kind=kind;button.setAttribute('role','tab');button.setAttribute('aria-controls',kind==='github'?'connectionsGithubPanel':'connectionsProviderPanel');button.append(textElement('strong',tr(en,ar)),textElement('small',tr(descriptionEn,descriptionAr)));button.onclick=()=>selectConnectionsTab(kind);q('connectionsTabs').append(button);}q('connectionsTabs').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const kind=event.key==='Home'?'providers':event.key==='End'?'github':event.target.dataset.kind==='github'?'providers':'github';selectConnectionsTab(kind);q('connectionsTabs').querySelector('[data-kind="'+kind+'"]').focus();});selectConnectionsTab(new URLSearchParams(location.search).has('github')?'github':'providers');
@@ -1295,34 +1294,7 @@
     document.querySelectorAll('#workspacePage .new-session,#sessionList .session').forEach(n=>n.disabled=!workAccess);
     if(!workAccess){q('sendMessage').disabled=true;q('commitButton').disabled=true;q('pushButton').disabled=true;}
   }
-  const shownDemoInvites=new Set();
-  function showDemoInvite(){
-    const owner=currentUser?.id;
-    if(!owner||!workAccess||admin()||shownDemoInvites.has(owner)||
-      !q('workspaceHomePage').classList.contains('active')||document.querySelector('dialog[open]'))return;
-    const key='og-cafe-demo-invite:'+owner;
-    try{if(sessionStorage.getItem(key))return;}catch{}
-    const dialog=document.createElement('dialog');
-    dialog.className='workspace-project-chooser project-demo-invite';
-    const heading=textElement('h2',tr('Make the Aden Café site your own','طوّر موقع مقهى عدن بطريقتك'));
-    heading.id='cafe-demo-invite-title';
-    dialog.setAttribute('aria-labelledby',heading.id);
-    const close=textElement('button','×','icon-btn project-demo-close');
-    close.type='button';close.setAttribute('aria-label',tr('Close invitation','إغلاق الدعوة'));
-    close.onclick=()=>dialog.close();
-    const start=textElement('button',tr('Try the demo','جرّب المشروع الآن'),'button project-demo-button');
-    start.type='button';
-    start.onclick=()=>{dialog.close();if(currentUser?.id===owner)void window.chooseNewProject('demo');};
-    dialog.append(close,heading,textElement('p',tr(
-      'Open a ready-made site, preview it, and ask Pi to make your first change.',
-      'افتح موقعًا جاهزًا، عاينه، واطلب من Pi تنفيذ أول تعديل.')),start);
-    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-    document.body.append(dialog);
-    dialog.showModal();
-    shownDemoInvites.add(owner);
-    try{sessionStorage.setItem(key,'1');}catch{}
-  }
-  async function refreshEntitlement(){if(!currentUser||admin())return;entitlement=await api('/api/profile/access');workAccess=entitlement.access.allowed;if(!workAccess){if(activeSession&&!q('stopAgent').disabled){try{await api('/api/sessions/'+activeSession.id+'/stop',{method:'POST'});}catch(error){toast(error.message);}q('stopAgent').disabled=true;}stopEvents();}renderEntitlement();showDemoInvite();}
+  async function refreshEntitlement(){if(!currentUser||admin())return;entitlement=await api('/api/profile/access');workAccess=entitlement.access.allowed;if(!workAccess){if(activeSession&&!q('stopAgent').disabled){try{await api('/api/sessions/'+activeSession.id+'/stop',{method:'POST'});}catch(error){toast(error.message);}q('stopAgent').disabled=true;}stopEvents();}renderEntitlement();}
   const previousPage=page;page=async function(id){await authReady;await interfaceReady;if(admin()&&['workspaceHomePage','connectionsPage'].includes(id))id='adminPage';if(id==='workspacePage'&&currentUser&&!admin())initializeWorkspace();await previousPage(id);if(!currentUser)return;if(!admin()&&['workspaceHomePage','workspacePage','onboarding'].includes(id))refreshEntitlement().then(()=>updateSend()).catch(error=>toast(error.message));if(!admin()&&id==='workspacePage'&&activeWorkspace){refreshChoices().catch(error=>toast(error.message));loadWorkspaceDetails();}if(admin())return;if(q(id)?.classList.contains('active')){if(id==='workspaceHomePage')loadHome().catch(error=>toast(error.message));if(id==='connectionsPage')loadConnections().catch(error=>toast(error.message));}};
   const previousShow=showPage;showPage=function(id){closeQuickSupport();if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
   const lazyOpenWorkspace=async function(project,workspace,options={}){
