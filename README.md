@@ -64,13 +64,13 @@ do not mean the OpenCode engine is installed or supported.
 
 ## Source and deployment
 
-- Active development branch: `updates`
+- Current project work branch: `master`
 - Pi bridge source: `integration/pi-central.mjs`
 - TEST routing snippet source: `ops/native-direct/nginx.conf`
 - TEST in-place deployment helper:
   `ops/native-direct/update-existing-test-nginx.sh`
 - TEST release workflow: `.github/workflows/deploy-updates-test.yml`
-- Implementation memo: `docs/PI_CENTRAL_MIGRATION_AR.md`
+- [Unified project memo (Arabic)](docs/PI_CENTRAL_MIGRATION_AR.md)
 
 Do not run the old OpenCode Native installation or discovery workflows.
 Pi tool processes inherit the existing VPS account's permissions.
