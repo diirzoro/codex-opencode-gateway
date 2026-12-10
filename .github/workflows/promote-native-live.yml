@@ -3,6 +3,10 @@ name: LIVE | Deploy Pi Gateway from master
 on:
   workflow_dispatch:
     inputs:
+      preview_browser_candidate:
+        description: "Build and smoke-test the preview browser image without activating it"
+        type: boolean
+        default: false
       preview_browser_inventory:
         description: "Check the existing preview runtime for browser prerequisites without deploying"
         type: boolean
@@ -124,8 +128,98 @@ jobs:
           } | ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s"
 
+      - name: Build and test candidate browser image on the preview daemon
+        if: inputs.preview_browser_candidate
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ inputs.vps_username }}
+          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SUDO_PASSWORD: ${{ secrets.VPS_SUDO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          port="${VPS_SSH_PORT:-22}"
+          base='sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402'
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          ssh_args=(-p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          if ! docker pull "node@$base"; then
+            {
+              printf '%s\n' "$VPS_SUDO_PASSWORD"
+              cat <<'REMOTE'
+          set -euo pipefail
+          image="$(awk -F= '$1=="PREVIEW_IMAGE_NODE" {print $2}' /etc/opencode-preview-worker-test.env)"
+          [[ "$image" =~ ^([a-z0-9._/-]+@)?sha256:[0-9a-f]{64}$ ]]
+          runuser -u preview-worker -- docker -H unix:///run/preview-worker/docker.sock image save "$image"
+          REMOTE
+            } | ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s" | docker load
+            docker tag "$base" gateway-preview-local-base:verified
+            base_ref=gateway-preview-local-base:verified
+          else
+            base_ref="node@$base"
+          fi
+          [[ "$(docker image inspect --format '{{.Id}}' "$base_ref")" == "$base" ]]
+          cat > "$work/Dockerfile" <<'DOCKERFILE'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          USER root
+          RUN apk add --no-cache chromium && \
+              mkdir -p /opt/gateway-preview-browser && \
+              ln -s "$(command -v chromium || command -v chromium-browser)" /opt/gateway-preview-browser/chromium && \
+              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix /opt/gateway-preview-browser \
+                --omit=dev --no-audit --no-fund --no-package-lock playwright@1.58.2 && \
+              npm cache clean --force
+          DOCKERFILE
+          docker build --build-arg "BASE_IMAGE=$base_ref" -t gateway-preview-browser:candidate "$work"
+          docker save gateway-preview-browser:candidate | gzip -1 > "$work/image.tar.gz"
+          remote_dir="$(ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" 'mktemp -d /home/tahir/preview-browser-probe.XXXXXX')"
+          [[ "$remote_dir" =~ ^/home/tahir/preview-browser-probe\.[a-zA-Z0-9]+$ ]]
+          cleanup_remote() {
+            ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "rm -rf -- '$remote_dir'" || true
+            rm -rf -- "$work"
+          }
+          trap cleanup_remote EXIT
+          scp -P "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$work/image.tar.gz" "$VPS_USER@$VPS_HOST:$remote_dir/image.tar.gz"
+          {
+            printf '%s\n' "$VPS_SUDO_PASSWORD"
+            cat <<'REMOTE'
+          set -euo pipefail
+          archive="$1/image.tar.gz"
+          [[ "$archive" =~ ^/home/tahir/preview-browser-probe\.[a-zA-Z0-9]+/image\.tar\.gz$ ]]
+          docker() { runuser -u preview-worker -- docker -H unix:///run/preview-worker/docker.sock "$@"; }
+          # Load via standard input so the daemon's service user cannot read the SSH staging directory.
+          docker load < "$archive"
+          candidate="$(docker image inspect --format '{{.Id}}' gateway-preview-browser:candidate)"
+          [[ "$candidate" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run --rm --network none --read-only --user 10001:10001 \
+            --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=opencode-preview \
+            --memory 256m --memory-swap 256m --pids-limit 128 --cpus 0.5 \
+            --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$candidate" -e '
+              const { chromium } = require("/opt/gateway-preview-browser/node_modules/playwright");
+              const http = require("node:http");
+              (async () => {
+                const server = http.createServer((_req,res) => res.end("<h1>Browser isolation test</h1>"));
+                await new Promise(resolve => server.listen(8080,"127.0.0.1",resolve));
+                let browser;
+                try {
+                  browser = await chromium.launch({executablePath:"/opt/gateway-preview-browser/chromium",chromiumSandbox:true,timeout:10000});
+                  const page = await browser.newPage();
+                  await page.goto("http://127.0.0.1:8080/");
+                  if (await page.locator("h1").innerText() !== "Browser isolation test") process.exitCode=1;
+                  else console.log("PREVIEW_BROWSER_SANDBOX_SMOKE=PASS");
+                } finally {
+                  await browser?.close();
+                  server.close();
+                }
+              })().catch(error => { console.error(error.message);process.exitCode=1; });
+            '
+          echo "PREVIEW_BROWSER_CANDIDATE=$candidate"
+          REMOTE
+          } | ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s -- '$remote_dir'"
+
       - name: Stage full master source without production secrets
-        if: ${{ !inputs.preview_browser_inventory }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -146,7 +240,7 @@ jobs:
             ./ "$VPS_USER@$VPS_HOST:/home/tahir/opencode-gateway-release/"
 
       - name: Replace LIVE OpenCode source with Pi Gateway
-        if: ${{ !inputs.preview_browser_inventory }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -166,7 +260,7 @@ jobs:
             "LIVE_SUDO_PASS_STDIN=1 LIVE_PI_SOURCE_SHA=$TARGET_SHA bash /home/tahir/opencode-gateway-release/scripts/live-pi-promote.sh"
 
       - name: Verify LIVE HTTP and Pi session boundary
-        if: ${{ !inputs.preview_browser_inventory }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         run: |
           set -euo pipefail
