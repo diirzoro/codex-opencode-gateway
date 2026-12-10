@@ -633,7 +633,17 @@ from ..models import AiProviderCatalog, AiProviderModel, AiUserConnection, Proje
 from ..models.platform import get_policy as _ai_get_policy
 
 _AI_TABLES = ("ai_provider_catalog", "ai_provider_models", "ai_user_connections")
+# Match the region and product of the installed provider ID. Coding-plan
+# keys and Moonshot Open Platform keys belong to different API services.
+_AI_KIMI_MODEL_URLS = {
+    "kimi-coding": "https://api.kimi.com/coding/v1/models",
+    "kimi-code-plan-cn": "https://api.kimi.com/coding/v1/models",
+    "kimi-code-plan-global": "https://api.kimi.ai/coding/v1/models",
+    "moonshotai": "https://api.moonshot.ai/v1/models",
+    "moonshotai-cn": "https://api.moonshot.cn/v1/models",
+}
 _AI_VERIFY_URLS = {
+    **_AI_KIMI_MODEL_URLS,
     "openrouter": "https://openrouter.ai/api/v1/key",
     "deepseek": "https://api.deepseek.com/user/balance",
     "openai": "https://api.openai.com/v1/models",
@@ -1299,6 +1309,12 @@ def _ai_verify(provider_id, key):
     if provider_id == "google":
         if not isinstance(document.get("models"), list):
             raise HTTPException(503, "Google Gemini model verification was inconclusive")
+    elif provider_id in _AI_KIMI_MODEL_URLS:
+        models = document.get("data")
+        if not isinstance(models, list) or not models or any(
+                not isinstance(model, dict) or not isinstance(model.get("id"), str)
+                or not model["id"].strip() for model in models):
+            raise HTTPException(503, "Kimi did not return an authenticated model list; key was not stored")
     elif provider_id == "nvidia":
         # NGC authenticates the key independently of inference entitlement.
         account = document.get("user")
