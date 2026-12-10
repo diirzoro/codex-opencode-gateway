@@ -3,10 +3,6 @@ name: LIVE | Deploy Pi Gateway from master
 on:
   workflow_dispatch:
     inputs:
-      preview_browser_namespace_probe:
-        description: "Test the loaded candidate with Chromium's unprivileged namespace sandbox"
-        type: boolean
-        default: false
       preview_browser_candidate:
         description: "Build and smoke-test the preview browser image without activating it"
         type: boolean
@@ -222,49 +218,8 @@ jobs:
           REMOTE
           } | ssh -T "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s -- '$remote_dir'"
 
-      - name: Test Chromium namespace sandbox under current preview policy
-        if: inputs.preview_browser_namespace_probe
-        shell: bash
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ inputs.vps_username }}
-          VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
-          VPS_SUDO_PASSWORD: ${{ secrets.VPS_SUDO_PASSWORD }}
-        run: |
-          set -euo pipefail
-          port="${VPS_SSH_PORT:-22}"
-          {
-            printf '%s\n' "$VPS_SUDO_PASSWORD"
-            cat <<'REMOTE'
-          set -euo pipefail
-          docker() { runuser -u preview-worker -- docker -H unix:///run/preview-worker/docker.sock "$@"; }
-          candidate="$(docker image inspect --format '{{.Id}}' gateway-preview-browser:candidate)"
-          [[ "$candidate" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker run --rm --network none --read-only --user 10001:10001 \
-            --cap-drop ALL --security-opt no-new-privileges --security-opt apparmor=opencode-preview \
-            --memory 256m --memory-swap 256m --pids-limit 128 --cpus 0.5 \
-            --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$candidate" -e '
-              const { chromium } = require("/opt/gateway-preview-browser/node_modules/playwright");
-              (async () => {
-                const browser = await chromium.launch({
-                  executablePath:"/opt/gateway-preview-browser/chromium",
-                  chromiumSandbox:true,args:["--disable-setuid-sandbox"],timeout:10000
-                });
-                try {
-                  const page = await browser.newPage();
-                  await page.setContent("<h1>Browser isolation test</h1>");
-                  if (await page.locator("h1").innerText() !== "Browser isolation test") process.exitCode=1;
-                  else console.log("PREVIEW_BROWSER_NAMESPACE_SMOKE=PASS");
-                } finally { await browser.close(); }
-              })().catch(error => { console.error(error.message);process.exitCode=1; });
-            '
-          echo "PREVIEW_BROWSER_CANDIDATE=$candidate"
-          REMOTE
-          } | ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" "sudo -S -p '' /usr/bin/bash -s"
-
       - name: Stage full master source without production secrets
-        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate && !inputs.preview_browser_namespace_probe }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -285,7 +240,7 @@ jobs:
             ./ "$VPS_USER@$VPS_HOST:/home/tahir/opencode-gateway-release/"
 
       - name: Replace LIVE OpenCode source with Pi Gateway
-        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate && !inputs.preview_browser_namespace_probe }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -305,7 +260,7 @@ jobs:
             "LIVE_SUDO_PASS_STDIN=1 LIVE_PI_SOURCE_SHA=$TARGET_SHA bash /home/tahir/opencode-gateway-release/scripts/live-pi-promote.sh"
 
       - name: Verify LIVE HTTP and Pi session boundary
-        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate && !inputs.preview_browser_namespace_probe }}
+        if: ${{ !inputs.preview_browser_inventory && !inputs.preview_browser_candidate }}
         shell: bash
         run: |
           set -euo pipefail
