@@ -762,21 +762,10 @@ def undo_local_commit(workspace, branch, expected_head, upstream):
     if git(workspace, "merge-base", "--is-ancestor", upstream, parent_sha, check=False).returncode:
         raise HTTPException(409, "The branch history differs from GitHub. Undo was stopped.")
 
-    # Git reset --keep can overwrite ignored files when restoring a tracked path.
-    root = root_for(workspace)
-    additions = git(workspace, "diff", "--name-only", "--no-renames", "--diff-filter=A",
-                    "-z", expected_head, parent_sha, "--").stdout
-    for relative in filter(None, additions.split("\x00")):
-        path = root / relative
-        if os.path.lexists(path) or any(
-            item.is_symlink() or (item.exists() and not item.is_dir())
-            for item in path.parents if item != root and root in item.parents
-        ):
-            raise HTTPException(409, "Undo would overwrite a workspace file. Move it first.")
-
-    # The isolated Git process has no host account identity for the reflog.
+    # Checkout updates the branch only after the worktree can be switched.
+    # Refuse to overwrite ignored files at paths restored by the parent.
     result = git(workspace, "-c", "user.name=Gateway", "-c", "user.email=gateway@localhost",
-                 "reset", "--keep", parent_sha, check=False)
+                 "checkout", "--no-overwrite-ignore", "-B", branch, parent_sha, check=False)
     if result.returncode:
         raise HTTPException(409, "Git could not restore the previous commit safely.")
     return status(workspace)
