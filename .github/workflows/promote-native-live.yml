@@ -244,6 +244,11 @@ jobs:
           assert policy["defaultAction"] == "SCMP_ACT_ERRNO"
           assert any({"clone","setns","unshare"} <= set(rule["names"]) and
               rule["action"] == "SCMP_ACT_ALLOW" for rule in policy["syscalls"])
+          # Chromium chroots its renderer after creating its own user namespace.
+          # The browser container still has no initial capabilities or host mounts.
+          policy["syscalls"].append({"names":["chroot"],"action":"SCMP_ACT_ALLOW","args":[]})
+          with open(sys.argv[1], "w") as out:
+              json.dump(policy, out)
           VALIDATE
           {
             printf '%s\n' "$VPS_SUDO_PASSWORD"
