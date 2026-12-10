@@ -487,28 +487,66 @@
       const status=node('p');
       status.setAttribute('role','status');
       const choose=button(tr('Choose provider and model','اختيار المزوّد والنموذج'),async()=>{
-        const catalog=await api('/api/admin/ai-defaults');
+        const [catalog,connected]=await Promise.all([
+          api('/api/admin/ai-defaults'),accountCatalogRows()
+        ]);
+        if(!alive())return;
         const published=catalog.active_models||{};
-        const ids=Object.keys(published);
-        if(!ids.length){
-          status.textContent=tr('Publish a platform model first.','انشر نموذجًا للمنصة أولًا.');
+        const providers=connected.filter(p=>p.connected||published[p.id]?.length);
+        if(!providers.length){
+          status.textContent=tr('Connect a provider first.','اربط مزوّدًا أولًا.');
           return;
         }
         const preferred=catalog.preferred_customer_model;
-        const provider=await window.requestForm(tr('Default provider','المزوّد الافتراضي'),[
-          {name:'provider',label:tr('Provider','المزوّد'),options:ids.map(id=>({value:id,label:id})),
-           value:ids.includes(preferred?.provider_id)?preferred.provider_id:ids[0]}
-        ]);
-        if(!provider?.provider)return;
-        const models=published[provider.provider];
-        const model=await window.requestForm(tr('Default model','النموذج الافتراضي'),[
-          {name:'model',label:tr('Model','النموذج'),options:models.map(id=>({value:id,label:id})),
-           value:models.includes(preferred?.model_id)?preferred.model_id:models[0]}
-        ]);
-        if(!model?.model)return;
-        const result=await api('/api/admin/ai-defaults/preferred',{method:'PUT',
-          body:JSON.stringify({provider_id:provider.provider,model_id:model.model})});
-        showPreferred(result.preferred_customer_model);
+        const host=node('div');
+        const title=node('h2',tr('Default model for customers','النموذج الافتراضي للعملاء'));
+        title.hidden=true;
+        host.append(title);
+        defaultBox.append(host);
+        let providerField,modelField,notice;
+        const picker=form(host,fields=>{
+          providerField=select(fields,tr('Provider','المزوّد'),'provider_id',
+            providers.map(p=>[p.id,p.name]));
+          modelField=select(fields,tr('Model','النموذج'),'model_id',[]);
+          providerField.required=modelField.required=true;
+          modelField.dir='ltr';
+          notice=node('p','','provider-picker-help');
+          notice.setAttribute('role','status');
+          fields.append(notice);
+        },tr('Save default','حفظ الافتراضي'),async data=>{
+          const result=await api('/api/admin/ai-defaults/preferred',{method:'PUT',body:JSON.stringify(data)});
+          if(alive())showPreferred(result.preferred_customer_model);
+        });
+        const save=picker.querySelector('button[type="submit"]');
+        const updateSave=()=>{save.disabled=!modelField.value;};
+        function updateModels(){
+          const provider=providers.find(p=>p.id===providerField.value);
+          const available=new Set(published[provider?.id]||[]);
+          const models=new Map((provider?.models||[]).map(m=>[m.id,m.name||m.id]));
+          for(const id of available)if(!models.has(id))models.set(id,provider?.platform_model_names?.[id]||id);
+          modelField.replaceChildren(new Option(tr('Choose a model','اختر نموذجًا'),''));
+          for(const [id,label] of models){
+            const eligible=available.has(id);
+            const option=new Option(label+(eligible?'':tr(' · Unpublished',' · غير منشور')),id);
+            option.disabled=!eligible;
+            modelField.append(option);
+          }
+          if(provider?.id===preferred?.provider_id&&available.has(preferred.model_id)){
+            modelField.value=preferred.model_id;
+          }
+          notice.textContent=available.size?
+            tr('Choose a model published for customers.','اختر نموذجًا منشورًا للعملاء.'):
+            tr('Publish a model from this provider to use it as the customer default.','انشر أحد نماذج هذا المزوّد لاختياره افتراضيًا للعملاء.');
+          updateSave();
+        }
+        providerField.addEventListener('change',updateModels);
+        modelField.addEventListener('change',updateSave);
+        if(providers.some(p=>p.id===preferred?.provider_id))providerField.value=preferred.provider_id;
+        updateModels();
+        picker.formDialog?.addEventListener('close',()=>host.remove(),{once:true});
+        picker.formDialog?.setAttribute('aria-label',tr('Default model for customers','النموذج الافتراضي للعملاء'));
+        picker.dialogTrigger.hidden=true;
+        picker.openDialog();
       });
       const clear=button(tr('Use automatic selection','استخدام الاختيار التلقائي'),async()=>{
         const result=await api('/api/admin/ai-defaults/preferred',{method:'PUT',body:'null'});
@@ -545,7 +583,7 @@
         personal_status:p.personal_status||'not_connected',
         platform:p.platform===true,platform_models:p.platform_models||[],platform_model_names:p.platform_model_names||{},
         verified:p.verified===true,credit_status:p.credit_status||'unknown',
-        connection_last4:p.connection_last4||null,allowed:p.allowed!==false,last_synced_at:p.last_synced_at||null,models:Object.values(p.models||{}).map(m=>({id:m.id,enabled:m.enabled===true}))
+        connection_last4:p.connection_last4||null,allowed:p.allowed!==false,last_synced_at:p.last_synced_at||null,models:Object.values(p.models||{}).map(m=>({id:m.id,name:m.name||m.id,enabled:m.enabled===true}))
       }));
     }
     const message=(text,error=false)=>{
