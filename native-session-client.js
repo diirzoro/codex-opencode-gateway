@@ -477,10 +477,11 @@
     const view=piLive.get(id);if(!view)return;piLive.delete(id);
     if(view.frame)cancelAnimationFrame(view.frame);view.node.remove();
   }
-  async function start(){
-    stop();const id=activeSession?.id,user=owner();if(!id)return;
-    const row=await context(id);if(!current(id,user))return;
-    await window.nativeDirectTest.ensureSession();
+  async function start({force=false}={}){
+    stop();const id=activeSession?.id,user=owner(),generation=epoch;if(!id)return;
+    const row=await context(id);if(!current(id,user)||epoch!==generation)return;
+    await window.nativeDirectTest.ensureSession({force});
+    if(!current(id,user)||epoch!==generation)return;
     const source=new EventSource(url(row.workspace_id,'event'));stream=source;streamId=id;let timer,fileTimer,pending=false,lastMessageRead=0,opened=false,needsSnapshot=false;const eventIDs=new Set(),changedTools=new Set(),liveTools=new Map();
     let began=0,lastActivity=0,stage='',disconnected=false;
     function updateActivity(){
@@ -852,6 +853,25 @@
       return {status:'idle'};
     });
   }
+  function waitForPiStream(source){
+    if(!source||source.readyState===EventSource.CLOSED)return Promise.resolve(false);
+    if(source.readyState===EventSource.OPEN)return Promise.resolve(true);
+    return new Promise(resolve=>{
+      const finish=(open)=>{
+        clearTimeout(timer);
+        source.removeEventListener('open',opened);
+        source.removeEventListener('error',failed);
+        resolve(open);
+      };
+      const opened=()=>finish(true);
+      const failed=()=>{if(source.readyState===EventSource.CLOSED)finish(false);};
+      const timer=setTimeout(()=>finish(false),12000);
+      source.addEventListener('open',opened,{once:true});
+      source.addEventListener('error',failed);
+      if(source.readyState===EventSource.OPEN)opened();
+      else failed();
+    });
+  }
   async function send(id,{text,providerID,modelID,agent,variant,files=[],budget=null}){
     const row=await context(id);
     if(!activeProject||!activeWorkspace||!activeSession||
@@ -864,17 +884,18 @@
     const user=owner(),sendEpoch=epoch,sendGeneration=sendGenerations.get(id)||0,seenStatus=statusEvents.get(id)||0;
     if(!budget)select(id,{providerID,modelID,agent,variant});
     if(streamId!==id)await start();
-    const liveSource=stream;
-    if(!liveSource||streamId!==id)throw Error(label('Pi event stream unavailable. Request not sent.','اتصال الرد المباشر غير متاح. لم يُرسل الطلب.'));
-    if(liveSource.readyState!==EventSource.OPEN){
-      await new Promise((resolve,reject)=>{
-        let timer;const cleanup=()=>{clearTimeout(timer);liveSource.removeEventListener('open',opened);};
-        const opened=()=>{cleanup();resolve();};
-        timer=setTimeout(()=>{cleanup();reject(Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.')));},12000);
-        liveSource.addEventListener('open',opened,{once:true});if(liveSource.readyState===EventSource.OPEN)opened();
-      });
+    let liveSource=stream;
+    let opened=streamId===id&&await waitForPiStream(liveSource);
+    const unchanged=()=>current(id,user)&&epoch===sendEpoch&&
+      (sendGenerations.get(id)||0)===sendGeneration;
+    if(!opened&&unchanged()){
+      // Refresh a stale Pi cookie/closed SSE before the POST. No prompt has been dispatched.
+      await start({force:true});
+      liveSource=stream;
+      opened=streamId===id&&await waitForPiStream(liveSource);
     }
-    if(!current(id,user)||epoch!==sendEpoch||stream!==liveSource||(sendGenerations.get(id)||0)!==sendGeneration)throw Error(label('Conversation changed. Request not sent.','تغيّرت المحادثة. لم يُرسل الطلب.'));
+    if(!unchanged()||stream!==liveSource)throw Error(label('Conversation changed. Request not sent.','تغيّرت المحادثة. لم يُرسل الطلب.'));
+    if(!opened)throw Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.'));
     const bytes=new Uint8Array(14);crypto.getRandomValues(bytes);const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const messageID='msg_'+((BigInt(Date.now())*4096n)&0xffffffffffffn).toString(16).padStart(12,'0')+Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');
     const parts=[{type:'text',text},...files.map(f=>({
@@ -971,7 +992,7 @@
     // Pi continues on the server after navigation or browser disconnect.
     void window.refreshWorkspaceQueue?.();
     return {queued:receipt?.queued===true,handled:receipt?.handled===true,
-      pending:receipt?.pending||0,settled:['idle','failed'].includes(statuses.get(id))};
+      pending:receipt?.pending||0,unavailableImages:receipt?.unavailableImages||0,settled:['idle','failed'].includes(statuses.get(id))};
   }
   // Native owns both cancellation and subsequent execution. Never touch another session.
   async function replaceRunningModel(id,providerID,modelID){

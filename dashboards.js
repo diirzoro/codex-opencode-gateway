@@ -1670,9 +1670,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
 
       releasePreview(item);
     }
-    attachments=[];attachmentList.replaceChildren();
+    attachments=[];attachmentList.replaceChildren();q('promptInput').required=true;
   };
   const renderAttachments=()=>{
+    q('promptInput').required=!attachments.some(item=>item.state==='ready'&&!item.cancelled);
     attachmentList.replaceChildren();for(const item of attachments){const card=textElement('div','','composer-attachment');
       if(item.preview){const image=document.createElement('img');image.src=item.preview;image.alt='';card.append(image);}
       const label=textElement('span',item.name);label.dir='auto';label.append(textElement('small',item.error|| (item.path?item.type+' · '+Math.ceil(item.size/1024)+' KB':tr('Uploading…','جارٍ رفع الملف…'))));
@@ -1687,21 +1688,21 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   };
   window.restoreComposerAttachments=files=>{if(sending||pendingSubmission)return;clearAttachments();attachments=(files||[]).slice(0,10).filter(file=>!file.nativeInline).map(file=>({name:file.name,path:file.path,size:file.size,type:file.mime||file.type||tr('File','ملف'),temporary:file.temporary,id:file.id,owner:currentUser?.id,workspaceId:activeWorkspace?.id,state:'ready'}));renderAttachments();};
   const sentAttachments=payload=>{const paths=new Set((payload?.attachments||[]).map(a=>a.path));for(const item of attachments.filter(a=>paths.has(a.path)))releasePreview(item);attachments=attachments.filter(a=>!paths.has(a.path));renderAttachments();};
-  async function openAttachPicker(){
+  function openAttachPicker(){
     if(!activeWorkspace||window.workspaceSubmissionBlocked?.())return;
     if(!window.nativeSession?.active()){toast(tr('Pi Native is unavailable; no file was sent.','اتصال Pi Native غير متاح؛ لم يُرسل أي ملف.'));return;}
-    const scope=activeWorkspace.id;
-    const accepted=await window.confirmAction(tr(
-      'Supported attachments: PNG, JPEG, WebP and PDF (25 MB total), TXT and MD (256 KB per file).',
-      'الملفات المدعومة: PNG وJPEG وWebP وPDF (25 ميجابايت إجمالًا)، وTXT وMD (256 كيلوبايت لكل ملف).'));
-    if(!accepted||activeWorkspace?.id!==scope||window.workspaceSubmissionBlocked?.())return;
-    if(!activeSession)await createSession();
+    const workspaceId=activeWorkspace.id,sessionId=activeSession?.id,owner=currentUser?.id,revision=attachmentRevision;
+    const sameComposer=()=>revision===attachmentRevision&&workspaceId===activeWorkspace?.id&&
+      sessionId===activeSession?.id&&owner===currentUser?.id;
+    // Open inside the tap handler. Waiting for a dialog or a session request
+    // first loses the browser's user activation on some phones.
     const picker=document.createElement('input');picker.type='file';picker.multiple=true;picker.hidden=true;picker.accept='.png,.jpg,.jpeg,.webp,.pdf,.txt,.md';
     picker.oncancel=()=>picker.remove();picker.onchange=async()=>{
-      const files=[...(picker.files||[])],workspaceId=activeWorkspace.id,sessionId=activeSession?.id,owner=currentUser?.id,revision=attachmentRevision;picker.remove();
+      const files=[...(picker.files||[])];picker.remove();
+      if(!sameComposer())return;
       if(files.length+attachments.length>10){toast(tr('Attach up to 10 files per message.','أرفق حتى 10 ملفات لكل رسالة.'));return;}
       for(const file of files){
-        if(revision!==attachmentRevision||workspaceId!==activeWorkspace?.id||owner!==currentUser?.id)break;
+        if(!sameComposer())break;
         const temporary=true;
         const extension=file.name.split('.').at(-1)?.toLowerCase();
         const pendingBytes=attachments.filter(a=>!a.cancelled&&!a.error)
@@ -1711,19 +1712,18 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           toast(tr('Pi supports PNG/JPEG/WebP/PDF up to 25 MB combined per message; TXT/MD up to 256 KB per file.',
             'Pi يدعم الصور وPDF بحد 25 ميجابايت إجمالًا لكل رسالة، وTXT/MD حتى 256 كيلوبايت لكل ملف.'));continue;
         }
+        const controller=new AbortController();
         const item={name:file.name,size:file.size,type:file.type||'application/octet-stream',
-          temporary,owner,workspaceId,state:'uploading',
+          temporary,owner,workspaceId,state:'uploading',controller,
           preview:['image/png','image/jpeg','image/webp'].includes(file.type)?URL.createObjectURL(file):null};
         attachments.push(item);renderAttachments();
-        const valid=()=>revision===attachmentRevision&&workspaceId===activeWorkspace?.id&&sessionId===activeSession?.id&&owner===currentUser?.id&&!item.cancelled;
-        let timer;
+        const valid=()=>sameComposer()&&!item.cancelled;
         try{
-          let data;
           // Gateway checks file security and ownership ONLY before Pi receives
           // the bytes; it never evaluates the user's prompt or Pi's response.
           const form=new FormData();form.append('file',file,file.name);
           const checked=await api('/api/workspaces/'+encodeURIComponent(workspaceId)+
-            '/attachments/pi-preflight',{method:'POST',body:form});
+            '/attachments/pi-preflight',{method:'POST',body:form,signal:controller.signal});
           if(!valid())continue;
           if(!checked?.accepted||!checked.mime)throw Error('Pi attachment preflight was not confirmed');
           if(checked.antivirus==='not_installed')submissionStatus.textContent=tr(
@@ -1743,7 +1743,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             throw Error('Unsupported attachment encoding');
           const nativeDataUrl=dataUrl.replace(/^data:[^;,]*;base64,/i,
             'data:'+checked.mime+';base64,');
-          data={path:'__native_inline__/'+crypto.randomUUID()+'/'+file.name,
+          const data={path:'__native_inline__/'+crypto.randomUUID()+'/'+file.name,
             url:nativeDataUrl,size:file.size,mime:checked.mime,name:file.name};
           item.nativeInline=true;
           if(!valid())continue;item.path=data.path;item.url=data.url;item.size=data.size;item.type=data.mime||item.type;item.state='ready';
@@ -1760,7 +1760,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
 
           }
         }
-        finally{clearTimeout(timer);delete item.controller;if(revision===attachmentRevision){renderAttachments();saveNativeDraft();}}
+        finally{delete item.controller;if(sameComposer()){renderAttachments();saveNativeDraft();}}
       }
       if(revision===attachmentRevision)loadStorage().catch(()=>{});
     };document.body.append(picker);picker.click();
@@ -1769,7 +1769,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   q('openTools').onclick=()=>window.openConnections('providers');q('openTools').title=tr('Open Pi provider and workspace setup','\u0641\u062a\u062d \u0625\u0639\u062f\u0627\u062f \u0645\u0632\u0648\u062f Pi \u0648\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0639\u0645\u0644');q('chatGithub').onclick=()=>openConnections('github');
   // Project files and preview share the single persistent Project conversation.
   let sessionRows=[],sessionListPending=null,sessionCreating=null,sending=false,queuing=false,queueCount=0,queueSignature='',queueRevision=0,historyRevision=0,pendingSubmission=null,cancelRequested=false,statusPending=null;
-  const submissionStatus=textElement('p','','muted-small');submissionStatus.setAttribute('role','status');q('promptForm').before(submissionStatus);
+  const submissionStatus=textElement('p','','muted-small');submissionStatus.id='submissionStatus';submissionStatus.setAttribute('role','status');q('promptForm').before(submissionStatus);
   const piLiveActivity=textElement('p','','muted-small');piLiveActivity.id='piLiveActivity';piLiveActivity.hidden=true;submissionStatus.after(piLiveActivity);
   const recoverConversation=btn('recoverNativeConversation','Recover Conversation','استعادة المحادثة',async()=>{
     const id=activeSession?.id,owner=currentUser?.id;if(!id||!window.nativeSession?.active())return;
@@ -3868,6 +3868,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         }
         if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
         if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…'))submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
+        if(receipt?.unavailableImages&&!submissionStatus.dataset.piProviderError)submissionStatus.textContent=tr(
+          'Pi received the message. The selected model cannot read the attached images.',
+          'استلم Pi الرسالة. النموذج المختار لا يستطيع قراءة الصور المرفقة.');
         // Pi SSE owns reply presentation. The same Pi session now continues.
         return {accepted:true,queued:false};
       }catch(error){clearSendingPreview();toast(error.message);if(!submissionStatus.dataset.piProviderError)submissionStatus.textContent=error.message;
