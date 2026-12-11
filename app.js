@@ -299,6 +299,7 @@ window.nativeDirectTest=(()=>{
       invalid_key:[ 'The provider rejected the API key.','المزوّد رفض مفتاح API.' ],
       model_unavailable:[ 'The selected model is unavailable.','النموذج المختار غير متاح لدى المزوّد.' ],
       access_denied:[ 'The provider rejected access.','رفض المزوّد صلاحية الوصول.' ],
+      image_turn_failed:['The provider returned an error while processing the image request. Image contents could not be verified.','أعاد المزوّد خطأ أثناء معالجة طلب الصورة؛ لم يتم التحقق من محتواها.'],
       network:[ 'Pi could not connect to the provider.','تعذر اتصال Pi بالمزوّد.' ]
     };
     if(messages[kind])return {kind,message:messages[kind][lang==='ar'?1:0]};
