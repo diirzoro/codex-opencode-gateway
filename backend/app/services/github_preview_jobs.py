@@ -1,4 +1,4 @@
-"""GitHub-first builds; only explicitly small local frontend builds use the VPS."""
+"""Build supported static previews on GitHub and serve the resulting files."""
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -112,29 +112,6 @@ def enabled(db):
     return bool((records.get(active) or {}).get("app"))
 
 
-def external_fallback(error):
-    return error.status_code == 402 or (isinstance(error.detail, dict) and (
-        (error.status_code == 422 and error.detail.get('code') == 'preview_packages_not_cached')
-        or (error.status_code == 413 and error.detail.get('code') == 'preview_combined_budget_exceeded')))
-
-
-
-# A conservative policy for the one-core VPS, not a customer plan limit.
-SMALL_LOCAL_PACKAGES = 20
-SMALL_LOCAL_MIB = 5
-
-def small_local_build(snapshot):
-    """Read a bounded lockfile only; never resolve dependencies over the network."""
-    import tarfile
-    from . import preview_npm_cache as packages
-    if len(snapshot) > SMALL_LOCAL_MIB * 1024 * 1024:
-        return False
-    try:
-        return len(packages._snapshot_packages(snapshot)) <= SMALL_LOCAL_PACKAGES
-    except (packages.PackagePreparationError, tarfile.TarError, ValueError, OSError, KeyError, TypeError):
-        return False
-
-
 def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, external_approved=False):
     from .storage_policy import preview_resource_limits
     resource = preview_resource_limits(db, user)
@@ -150,50 +127,17 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             preview_snapshot_delivery.revoke(UUID(job["request_id"]))
             path.unlink()
         info = preview_runner.launch_options(workspace)
-        source_bytes = None
-        digest = None
-        github_node = info.get('node_postgres') and info.get('node_offline')
-        # The local build switch must never disable GitHub routing. A direct
-        # request for existing dist is handled separately by the prebuilt path.
-        github_static = info['framework'] in {'vite', 'react'}
-        supported_build = github_node or github_static
-        if not supported_build:
-            # Do not silently install a large dependency tree locally just
-            # because its remote runtime artifact profile is not implemented.
-            if info.get('node_offline'):
-                snapshot = frontend_snapshot(workspace, info['source_subdir'])
-                if project.source_type == 'github' or not small_local_build(snapshot):
-                    raise HTTPException(422, 'GitHub build required; this Node runtime artifact profile is not yet supported')
-                limits = (min(limits[0], SMALL_LOCAL_PACKAGES), min(limits[1], SMALL_LOCAL_MIB)) if limits else (SMALL_LOCAL_PACKAGES, SMALL_LOCAL_MIB)
-            # Only the existing administrator queue can authorize missing packages.
-            # This path is already limited to small supported local runtimes.
-            return preview_runner.start(workspace, fresh=fresh, limits=limits, request_package_approval=True, **resource_kwargs)
-        source_bytes = frontend_snapshot(workspace, info['source_subdir'])
+        if info["framework"] not in {"vite", "react"} or info.get("node_postgres"):
+            raise HTTPException(422, {
+                "code": "external_preview_profile_unavailable",
+                "message": "This project does not have a supported GitHub Actions static preview profile",
+            })
+        source_bytes = frontend_snapshot(workspace, info["source_subdir"])
         digest = hashlib.sha256(source_bytes).hexdigest()
-        small_local = (not github_node and info.get('build_static')
-                       and project.source_type != 'github' and small_local_build(source_bytes))
-        if github_node and resource and resource['ram_mb'] < 512:
-            raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM')
-        cached = read_cache(path, ('node-' if github_node else '') + digest) if enabled(db) else None
+        cached = read_cache(path, digest) if enabled(db) and not fresh else None
         if cached is not None:
-            if github_node:
-                return preview_runner.start_external_node(workspace,source_bytes,cached,fresh=fresh, **resource_kwargs)
-            return preview_runner.start_external_artifact(workspace,info['framework'],cached,frontend_digest=digest,fresh=fresh, **resource_kwargs)
-        if small_local:
-            # Local builds are deliberately bounded, even when a plan allows
-            # hundreds of packages. Preparation can read verified archives only.
-            local_limits = (min(limits[0], SMALL_LOCAL_PACKAGES), min(limits[1], SMALL_LOCAL_MIB)) if limits else (SMALL_LOCAL_PACKAGES, SMALL_LOCAL_MIB)
-            try:
-                return preview_runner.start(workspace, fresh=fresh, limits=local_limits,
-                                            request_package_approval=False, **resource_kwargs)
-            except HTTPException as error:
-                offload_busy_build = error.status_code == 503 and error.detail in (
-                    'Preview worker start failed: preview_host_headroom_insufficient',
-                    'Preview worker start failed: preview_capacity_reached',
-                    'Preview worker start failed: preview_account_runtime_busy',
-                )
-                if not external_fallback(error) and not offload_busy_build:
-                    raise
+            return preview_runner.start_external_artifact(
+                workspace, info["framework"], cached, frontend_digest=digest, **resource_kwargs)
         if not enabled(db):
             raise HTTPException(503, 'GitHub build is required for this project but is not configured; local heavy builds are disabled')
         if not external_approved:
@@ -204,14 +148,6 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         job = {"request_id": request_id.hex, "created_at": time.time(),
                "source_directory": directory, "framework": info["framework"],
                "uploaded": project.source_type != "github", "frontend_digest": digest}
-        if github_node:
-            job['artifact_kind'] = 'node_postgres'
-            if not job['uploaded']:
-                sha = revision(workspace)
-                # The installed customer workflow only builds static frontends.
-                # Verify the linked repository and revision, then use the approved platform snapshot.
-                build.build_target(db, user, project, sha=sha, source_directory=directory, require_workflow=False)
-                job['uploaded'] = True
         if not job["uploaded"]:
             sha = revision(workspace)
             try:
@@ -224,12 +160,11 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                 job["sha"] = sha
         if job["uploaded"]:
             repository, token = build.zip_runner_credentials(db, write=True)
-            snapshot_token = preview_snapshot_delivery.create(request_id, source_bytes if source_bytes is not None else frontend_snapshot(workspace,directory))
+            snapshot_token = preview_snapshot_delivery.create(request_id, source_bytes)
             job["repository"] = repository
             dispatch = lambda: build.dispatch_zip(
                 repository, token, request_id=request_id, snapshot_token=snapshot_token,
                 source_origin=settings.public_base_url,
-                **({'artifact_kind': 'node_postgres'} if github_node else {}),
             )
         else:
             dispatch = lambda: build.dispatch(connection, repository=project.repository,
@@ -261,6 +196,11 @@ def status(db, user, workspace):
             preview_snapshot_delivery.revoke(UUID(job["request_id"]))
             path.unlink()
             return {"state": "failed", "mode": MODE, "failure_code": "preview_build_timeout", "launch": {}}
+        if job.get("artifact_kind") == "node_postgres":
+            preview_snapshot_delivery.revoke(UUID(job["request_id"]))
+            path.unlink(missing_ok=True)
+            return {"state": "failed", "mode": MODE,
+                    "failure_code": "external_preview_profile_unavailable", "launch": {}}
         project = workspaces.owned(db, Project, workspace.project_id, user.id)
         try:
             request_id = UUID(job["request_id"])
@@ -290,21 +230,18 @@ def status(db, user, workspace):
             artifact = build.matching_artifact(connection, repository=repository,
                                                run_id=run["id"], request_id=request_id, token=token)
             snapshot = build.download_artifact(connection, repository=repository,
-                                               artifact_id=artifact["id"], token=token,
-                                               **({'artifact_kind': 'node_postgres'} if job.get('artifact_kind') == 'node_postgres' else {}))
+                                               artifact_id=artifact["id"], token=token)
             if sha and revision(workspace) != sha:
                 raise HTTPException(409, "Workspace changed during preview build")
             digest = job.get("frontend_digest")
             current_source = frontend_snapshot(workspace,job['source_directory']) if digest else None
             if digest and hashlib.sha256(current_source).hexdigest()!=digest:
                 raise HTTPException(409,"Frontend changed during build; start preview again")
-            node_artifact = job.get('artifact_kind') == 'node_postgres'
-            if digest: store_cache(path,('node-' if node_artifact else '') + digest,snapshot)
+            if digest:
+                store_cache(path, digest, snapshot)
             path.unlink(missing_ok=True)
-            if node_artifact:
-                result = preview_runner.start_external_node(workspace,current_source,snapshot, **resource_kwargs)
-            else:
-                result = preview_runner.start_external_artifact(workspace, job["framework"], snapshot,frontend_digest=digest, **resource_kwargs)
+            result = preview_runner.start_external_artifact(
+                workspace, job["framework"], snapshot, frontend_digest=digest, **resource_kwargs)
         except HTTPException as error:
             if error.status_code < 500:
                 path.unlink(missing_ok=True)

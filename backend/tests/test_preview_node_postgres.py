@@ -124,44 +124,30 @@ def test_prebuilt_postgres_driver_does_not_install_packages():
     assert '127.0.0.1:5432' in script
 
 
-def test_node_github_fallback_requires_consent_and_checks_repository(monkeypatch, tmp_path):
+def test_node_postgres_is_blocked_when_only_static_preview_is_available(monkeypatch, tmp_path):
     from contextlib import contextmanager
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.services import github_preview_jobs as jobs, storage_policy
-    project = SimpleNamespace(source_type='github', repository='owner/project', remote_branch='main')
-    workspace = SimpleNamespace(id='fixture', project_id='project')
-    user = SimpleNamespace(id='owner')
-    path = tmp_path/'job.json'
-    calls = []
+
     @contextmanager
-    def job_file(workspace):
-        yield path
-    def local(*args, **kwargs):
-        pytest.fail('GitHub-first build must not attempt local preparation')
-    def verify(*args, **kwargs):
-        assert kwargs['require_workflow'] is False
-        calls.append('verify')
-    def dispatch(*args, **kwargs):
-        assert kwargs['artifact_kind'] == 'node_postgres'
-        calls.append('dispatch')
-    monkeypatch.setattr(jobs, 'enabled', lambda db: True)
-    monkeypatch.setattr(storage_policy, 'preview_resource_limits', lambda db,user: None)
-    monkeypatch.setattr(jobs.workspaces, 'owned', lambda *args: project)
-    monkeypatch.setattr(jobs, 'job_file', job_file)
-    monkeypatch.setattr(jobs, 'frontend_snapshot', lambda *args: b'fixture')
-    monkeypatch.setattr(jobs, 'read_cache', lambda *args: None)
-    monkeypatch.setattr(jobs, 'revision', lambda *args: 'a'*40)
-    monkeypatch.setattr(jobs.preview_runner, 'launch_options', lambda *args: {
-        'framework':'node','node_postgres':True,'node_offline':True,'source_subdir':None})
-    monkeypatch.setattr(jobs.preview_runner, 'start', local)
-    monkeypatch.setattr(jobs.build, 'build_target', verify)
-    monkeypatch.setattr(jobs.build, 'zip_runner_credentials', lambda *args, **kwargs: ('platform/build','fixture'))
-    monkeypatch.setattr(jobs.preview_snapshot_delivery, 'create', lambda *args: calls.append('snapshot') or 'fixture')
-    monkeypatch.setattr(jobs.build, 'dispatch_zip', dispatch)
+    def job_file(_):
+        yield tmp_path / "job.json"
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A preview requiring a local runtime must not be built or started")
+
+    monkeypatch.setattr(storage_policy, "preview_resource_limits", lambda *args: None)
+    monkeypatch.setattr(jobs.workspaces, "owned", lambda *args: SimpleNamespace(source_type="github"))
+    monkeypatch.setattr(jobs, "job_file", job_file)
+    monkeypatch.setattr(jobs.preview_runner, "launch_options", lambda *args: {
+        "framework": "node", "node_postgres": True, "source_subdir": None})
+    monkeypatch.setattr(jobs.preview_runner, "start", unexpected)
+    monkeypatch.setattr(jobs.preview_runner, "start_external_node", unexpected)
+    monkeypatch.setattr(jobs.build, "dispatch_zip", unexpected)
+
     with pytest.raises(HTTPException) as error:
-        jobs.start(None,user,workspace)
-    assert error.value.status_code == 409
-    assert not calls
-    assert jobs.start(None,user,workspace,external_approved=True)['state'] == 'building'
-    assert calls == ['verify','snapshot','dispatch']
+        jobs.start(None, SimpleNamespace(id="owner"), SimpleNamespace(project_id="project"),
+                   external_approved=True)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "external_preview_profile_unavailable"

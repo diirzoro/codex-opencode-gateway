@@ -1,11 +1,14 @@
-import json, secrets, uuid
+import hashlib, json, logging, secrets, uuid
 from urllib.parse import urlsplit
 import ipaddress
-from typing import Literal
+from contextlib import contextmanager
+import re
+from typing import Annotated, Literal
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 from sqlalchemy import select, update, func
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, AuthSession, Workspace, GithubConnection, Country, Region, City
@@ -548,12 +551,13 @@ def delete_method(method_id:uuid.UUID,platform:bool=False,user:User=Depends(requ
 
 @router.get('/account/logs')
 def logs(user:User=Depends(require_user),db:Session=Depends(get_db),before:int|None=None):
-    query=select(AccountAudit).where(AccountAudit.subject_id==user.id)
+    query=select(AccountAudit).where(AccountAudit.subject_id==user.id,
+                                         ~AccountAudit.action.startswith("notification.a:"))
     if before is not None: query=query.where(AccountAudit.id<before)
     return list(db.scalars(query.order_by(AccountAudit.id.desc()).limit(100)))
 @router.get('/admin/logs')
 def admin_logs(user:User=Depends(require_admin),db:Session=Depends(get_db),before:int|None=None):
-    query=select(AccountAudit)
+    query=select(AccountAudit).where(~AccountAudit.action.startswith("notification.a:"))
     if before is not None: query=query.where(AccountAudit.id<before)
     return list(db.scalars(query.order_by(AccountAudit.id.desc()).limit(100)))
 @router.get('/admin/connections')
@@ -2785,12 +2789,12 @@ def ai_workspace_models(workspace_id: uuid.UUID, provider_id: str,
     return rows[0]
 
 
-# In-app notifications: read-only projection of committed events. Unlike email
-# delivery receipts, these events never send mail or change account entitlements.
+# In-app notifications from committed events and current account state.
 _NOTIFICATION_ACTIONS = {
+    "account.registered_pending": ("account", "New registration awaiting verification", "تسجيل جديد بانتظار التوثيق", False),
     "account.registered_active": ("account", "New account registered", "تسجيل حساب جديد", True),
     "account.email_verified": ("account", "Account verified", "تم توثيق الحساب", True),
-    "support.feedback_attempt": ("support", "New support message", "رسالة دعم جديدة", True),
+    "support.feedback_attempt": ("support", "New support message", "رسالة دعم جديدة", False),
     "support.feedback_reply": ("support", "Support replied", "وصل رد من الدعم", True),
     "ai.connection.verified": ("providers", "Provider connection verified", "تم توثيق اتصال مزود", True),
     "ai.connection.deleted": ("providers", "Provider disconnected", "تم فصل مزود", True),
@@ -2814,86 +2818,173 @@ _NOTIFICATION_ACTIONS = {
 }
 
 
-@router.get("/notifications")
-def in_app_notifications(user: User = Depends(require_user), db: Session = Depends(get_db),
-                         after: int = Query(0, ge=0)):
-    from ..models import Subscription, PreviewRuntimeLease, HomepageItem, ExecutionEvent, WorkspaceSession
-    from sqlalchemy import or_
+_NOTIFICATION_LOG = logging.getLogger(__name__)
+
+
+def _notification_criteria(user, checked):
     administrator = user.role in {"admin", "owner"}
-    allowed_actions = list(_NOTIFICATION_ACTIONS) if administrator else [
-        action for action, definition in _NOTIFICATION_ACTIONS.items() if definition[3]]
-    criteria = [AccountAudit.action.in_(allowed_actions),
-                AccountAudit.created_at >= now() - timedelta(days=30)]
+    actions = [action for action, definition in _NOTIFICATION_ACTIONS.items()
+               if administrator or definition[3]]
+    criteria = [AccountAudit.action.in_(actions),
+                AccountAudit.created_at >= checked - timedelta(days=30)]
     if not administrator:
         criteria.append(AccountAudit.subject_id == user.id)
-    rows = list(db.scalars(select(AccountAudit).where(*criteria)
-                           .order_by(AccountAudit.id.desc()).limit(100)))
-    unread = db.scalar(select(func.count()).select_from(AccountAudit).where(
-        *criteria, AccountAudit.id > after)) or 0
-    items = []
-    for event in rows:
-        category, en, ar, _ = _NOTIFICATION_ACTIONS[event.action]
-        items.append({"id": event.id, "category": category, "title_en": en,
-                      "title_ar": ar, "created_at": event.created_at,
-                      "unread": event.id > after})
+    return criteria
+
+
+def _notification_receipt(key):
+    return "notification.a:" + hashlib.sha256(key.encode()).hexdigest()
+
+
+def _notification_receipts(db, user, actions):
+    if not actions:
+        return set()
+    return set(db.scalars(select(AccountAudit.action).where(
+        AccountAudit.actor_id == user.id, AccountAudit.subject_id == user.id,
+        AccountAudit.action.in_(actions))))
+
+
+def _notification_alerts(db, user, checked):
+    from ..models import Subscription, PreviewRuntimeLease, HomepageItem, ExecutionEvent, WorkspaceSession
+    from sqlalchemy import or_
+
+    administrator = user.role in {"admin", "owner"}
     # Current-state alerts have stable source identities, separate from audit IDs.
     # No billing mutation, provider calls, tokens, project content or new tables.
-    checked = now()
     alerts = []
     def add(key, category, en, ar, stamp):
         alerts.append({"key": key, "category": category, "title_en": en,
                        "title_ar": ar, "created_at": stamp})
-    scope = [] if administrator else [Subscription.user_id == user.id]
-    for sub in db.scalars(select(Subscription).where(*scope,
-            Subscription.plan_id.is_not(None),
-            Subscription.status.in_(["active", "cancelled", "expired"]),
-            Subscription.current_period_end >= checked - timedelta(days=7),
-            Subscription.current_period_end <= checked + timedelta(days=7))
-            .order_by(Subscription.current_period_end).limit(100)):
-        stamp = aware(sub.current_period_end)
-        expired = stamp <= checked
-        add("subscription:"+str(sub.id)+":"+stamp.isoformat()+":"+str(expired), "billing",
-            "Subscription expired" if expired else "Subscription expires within seven days",
-            "انتهى الاشتراك" if expired else "ينتهي الاشتراك خلال سبعة أيام",
-            min(stamp, checked))
-    scope = [] if administrator else [GithubConnection.user_id == user.id]
-    for link in db.scalars(select(GithubConnection).where(*scope,
-            GithubConnection.suspended.is_(False),
-            or_(GithubConnection.refresh_token_expires_at <= checked + timedelta(days=7),
-                (GithubConnection.refresh_token.is_(None) &
-                 (GithubConnection.token_expires_at <= checked + timedelta(days=7)))))
-            .limit(100)):
-        expiry = link.refresh_token_expires_at if link.refresh_token else link.token_expires_at
-        if expiry is None:
-            continue
-        stamp = aware(expiry)
-        expired = stamp <= checked
-        add("github:"+str(link.id)+":"+stamp.isoformat()+":"+str(expired), "github",
-            "GitHub authorization expired" if expired else "GitHub authorization expires soon",
-            "انتهى تفويض GitHub" if expired else "اقترب انتهاء تفويض GitHub",
-            min(stamp, checked))
-    scope = [] if administrator else [PreviewRuntimeLease.user_id == user.id]
-    for lease in db.scalars(select(PreviewRuntimeLease).where(*scope,
-            PreviewRuntimeLease.state == "failed",
-            PreviewRuntimeLease.updated_at >= checked - timedelta(days=30))
-            .order_by(PreviewRuntimeLease.updated_at.desc()).limit(100)):
-        add("preview:"+str(lease.id)+":"+str(lease.generation), "preview",
-            "Preview failed", "تعذر تشغيل المعاينة", lease.updated_at)
-    scope = [] if administrator else [WorkspaceSession.user_id == user.id]
-    for event in db.scalars(select(ExecutionEvent).join(WorkspaceSession,
-            WorkspaceSession.id == ExecutionEvent.session_id).where(*scope,
-            ExecutionEvent.kind == "failed",
-            ExecutionEvent.created_at >= checked - timedelta(days=30))
-            .order_by(ExecutionEvent.id.desc()).limit(100)):
-        add("execution:"+str(event.id), "preview",
-            "Workspace execution failed", "تعذر تنفيذ مهمة مساحة العمل", event.created_at)
-    for item in db.scalars(select(HomepageItem).where(
-            HomepageItem.enabled.is_(True), HomepageItem.item_type.in_(["announcement", "update"]),
-            or_(HomepageItem.starts_at.is_(None), HomepageItem.starts_at <= checked),
-            or_(HomepageItem.ends_at.is_(None), HomepageItem.ends_at > checked),
-            HomepageItem.updated_at >= checked - timedelta(days=30))
-            .order_by(HomepageItem.updated_at.desc()).limit(50)):
-        add("announcement:"+str(item.id)+":"+str(item.updated_at), "platform",
-            item.title_en, item.title_ar, item.updated_at)
-    return {"items": items, "unread": unread, "alerts": alerts,
-            "latest": rows[0].id if rows else 0}
+    @contextmanager
+    def notification_source(source):
+        count = len(alerts)
+        try:
+            with db.begin_nested():
+                yield
+        except DBAPIError as error:
+            del alerts[count:]
+            _NOTIFICATION_LOG.warning("Notification source %s failed (%s)", source, type(error).__name__)
+
+    with notification_source("subscription"):
+        scope = [] if administrator else [Subscription.user_id == user.id]
+        for sub in db.scalars(select(Subscription).where(*scope,
+                Subscription.plan_id.is_not(None),
+                Subscription.status.in_(["active", "cancelled", "expired"]),
+                Subscription.current_period_end >= checked - timedelta(days=7),
+                Subscription.current_period_end <= checked + timedelta(days=7))
+                .order_by(Subscription.current_period_end).limit(100)):
+            stamp = aware(sub.current_period_end)
+            expired = stamp <= checked
+            add("subscription:"+str(sub.id)+":"+stamp.isoformat()+":"+str(expired), "billing",
+                "Subscription expired" if expired else "Subscription expires within seven days",
+                "انتهى الاشتراك" if expired else "ينتهي الاشتراك خلال سبعة أيام",
+                min(stamp, checked))
+
+    with notification_source("github"):
+        scope = [] if administrator else [GithubConnection.user_id == user.id]
+        for link in db.scalars(select(GithubConnection).where(*scope,
+                GithubConnection.suspended.is_(False),
+                or_(GithubConnection.refresh_token_expires_at <= checked + timedelta(days=7),
+                    (GithubConnection.refresh_token.is_(None) &
+                     (GithubConnection.token_expires_at <= checked + timedelta(days=7)))))
+                .limit(100)):
+            expiry = link.refresh_token_expires_at if link.refresh_token else link.token_expires_at
+            if expiry is None:
+                continue
+            stamp = aware(expiry)
+            expired = stamp <= checked
+            add("github:"+str(link.id)+":"+stamp.isoformat()+":"+str(expired), "github",
+                "GitHub authorization expired" if expired else "GitHub authorization expires soon",
+                "انتهى تفويض GitHub" if expired else "اقترب انتهاء تفويض GitHub",
+                min(stamp, checked))
+
+    with notification_source("preview"):
+        scope = [] if administrator else [PreviewRuntimeLease.user_id == user.id]
+        for lease in db.scalars(select(PreviewRuntimeLease).where(*scope,
+                PreviewRuntimeLease.state == "failed",
+                PreviewRuntimeLease.updated_at >= checked - timedelta(days=30))
+                .order_by(PreviewRuntimeLease.updated_at.desc()).limit(100)):
+            add("preview:"+str(lease.id)+":"+str(lease.generation), "preview",
+                "Preview failed", "تعذر تشغيل المعاينة", lease.updated_at)
+
+    with notification_source("execution"):
+        scope = [] if administrator else [WorkspaceSession.user_id == user.id]
+        for event in db.scalars(select(ExecutionEvent).join(WorkspaceSession,
+                WorkspaceSession.id == ExecutionEvent.session_id).where(*scope,
+                ExecutionEvent.kind == "failed",
+                ExecutionEvent.created_at >= checked - timedelta(days=30))
+                .order_by(ExecutionEvent.id.desc()).limit(100)):
+            add("execution:"+str(event.id), "preview",
+                "Workspace execution failed", "تعذر تنفيذ مهمة مساحة العمل", event.created_at)
+
+    with notification_source("announcement"):
+        for item in db.scalars(select(HomepageItem).where(
+                HomepageItem.enabled.is_(True), HomepageItem.item_type.in_(["announcement", "update"]),
+                or_(HomepageItem.starts_at.is_(None), HomepageItem.starts_at <= checked),
+                or_(HomepageItem.ends_at.is_(None), HomepageItem.ends_at > checked),
+                HomepageItem.updated_at >= checked - timedelta(days=30))
+                .order_by(HomepageItem.updated_at.desc()).limit(50)):
+            add("announcement:"+str(item.id)+":"+str(item.updated_at), "platform",
+                item.title_en, item.title_ar, item.updated_at)
+    return alerts
+
+
+@router.get("/notifications")
+def in_app_notifications(user: User = Depends(require_user), db: Session = Depends(get_db),
+                         after: int | None = Query(None, ge=0)):
+    checked = now()
+    criteria = _notification_criteria(user, checked)
+    rows = list(db.scalars(select(AccountAudit).where(*criteria)
+                           .order_by(AccountAudit.id.desc()).limit(100)))
+    items = []
+    for event in rows:
+        category, en, ar, _ = _NOTIFICATION_ACTIONS[event.action]
+        items.append({"id": event.id, "key": f"audit:{event.id}", "category": category,
+                      "title_en": en, "title_ar": ar, "created_at": event.created_at})
+    alerts = _notification_alerts(db, user, checked)
+    if after is not None:
+        # Keep older open tabs on their cursor-based API until they reload.
+        for item in items:
+            item["unread"] = item["id"] > after
+        unread = db.scalar(select(func.count()).select_from(AccountAudit).where(
+            *criteria, AccountAudit.id > after)) or 0
+        return {"items": items, "unread": unread, "alerts": alerts,
+                "latest": rows[0].id if rows else 0}
+    visible = items + alerts
+    actions = {item["key"]: _notification_receipt(item["key"]) for item in visible}
+    receipts = _notification_receipts(db, user, list(actions.values()))
+    for item in visible:
+        item["unread"] = actions[item["key"]] not in receipts
+    return {"items": items, "unread": sum(item["unread"] for item in visible),
+            "alerts": alerts, "latest": rows[0].id if rows else 0}
+
+
+class NotificationRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keys: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1, max_length=550)
+
+
+@router.post("/notifications/read")
+def mark_notifications_read(body: NotificationRead, user: User = Depends(require_user),
+                            db: Session = Depends(get_db)):
+    # A PostgreSQL row lock serializes receipts across requests for this account.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    checked = now()
+    requested = set(body.keys)
+    audit_ids = [int(key[6:]) for key in requested if re.fullmatch(r"audit:[1-9][0-9]{0,9}", key)
+                 and int(key[6:]) <= 2147483647]
+    visible = set()
+    if audit_ids:
+        ids = db.scalars(select(AccountAudit.id).where(
+            *_notification_criteria(user, checked), AccountAudit.id.in_(audit_ids)))
+        visible.update(f"audit:{event_id}" for event_id in ids)
+    if any(not key.startswith("audit:") for key in requested):
+        visible.update(item["key"] for item in _notification_alerts(db, user, checked)
+                       if item["key"] in requested)
+    actions = [_notification_receipt(key) for key in visible]
+    existing = _notification_receipts(db, user, actions)
+    for action in actions:
+        if action not in existing:
+            audit(db, user, action)
+    db.commit()
+    return {"read": sorted(visible)}

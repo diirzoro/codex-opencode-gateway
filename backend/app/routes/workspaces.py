@@ -637,21 +637,23 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
 
     from ..services import github_preview_jobs
     state = github_preview_jobs.status(db, login.user, workspace)
-    if state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
+    if state["mode"] == github_preview_jobs.MODE and state["state"] not in {"failed", "stopped"}:
         return {"state": state["state"], "mode": state["mode"]}
     if state["mode"] == "static":
         return {"state": "static_available", "mode": "static"}
-    frontend_only = state["launch"].get("source_subdir") == "frontend"
+    frontend_only = state.get("launch", {}).get("source_subdir") == "frontend"
     if body.operation == "start":
-        if not state["launch"]["profile_available"]:
+        if state.get("launch", {}).get("framework") not in {"vite", "react"}:
             return {"state": "blocked", "reason": "unsupported_preview_profile",
                     "frontend_only": frontend_only}
         try:
             limits = user_dependency_limits(db, login.user)
             state = github_preview_jobs.start(db, login.user, workspace, limits=limits)
         except HTTPException as error:
-            if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
-                return {"state": "blocked", "reason": "external_preview_consent_required",
+            if isinstance(error.detail, dict) and error.detail.get("code") in {
+                "external_preview_consent_required", "external_preview_profile_unavailable"
+            }:
+                return {"state": "blocked", "reason": error.detail["code"],
                         "frontend_only": frontend_only}
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")

@@ -1232,27 +1232,54 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
 
   <script>
   (function(){
-    let owner=null, cursor=0, latest=0, data=null, pending=false, generation=0, bell=null, dialog=null, poll=null, readAlerts=new Set();
+    let owner=null, data=null, pending=false, saving=false, generation=0, readRevision=0, bell=null, dialog=null, poll=null;
     const label=(en,ar)=>typeof lang!=='undefined'&&lang==='ar'?ar:en;
     function element(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;}
-    function key(){return 'og-notifications-read:'+owner;}
     function paint(){
       if(!bell)return;
       const count=bell.querySelector('small');
-      const total=(data?.unread||0)+(data?.alerts||[]).filter(item=>!readAlerts.has(item.key)).length;
+      const total=data?.unread||0;
       count.textContent=total>99?'99+':String(total);
       count.hidden=!total;
       bell.title=label('Notifications','الإشعارات');bell.setAttribute('aria-label',bell.title);
     }
     async function load(){
-      if(!owner||pending||document.hidden)return;
-      const token=generation;pending=true;
+      if(!owner||pending||saving||document.hidden)return;
+      const token=generation, revision=readRevision;pending=true;
       try{
-        const result=await api('/api/notifications?after='+cursor);
+        const result=await api('/api/notifications',{cache:'no-store'});
         if(token!==generation||currentUser?.id!==owner)return;
-        data=result;latest=result.latest||0;paint();if(dialog?.open)render();
+        if(revision!==readRevision)return;
+        data=result;paint();if(dialog?.open)render();
       }catch(error){if(token===generation&&dialog?.open){const status=dialog.querySelector('.gateway-notification-status');if(status)status.textContent=label('Could not load notifications','تعذر تحميل الإشعارات');}}
-      finally{if(token===generation)pending=false;}
+      finally{
+        if(token===generation){
+          pending=false;
+          if(revision!==readRevision&&!saving)void load();
+        }
+      }
+    }
+    async function markRead(keys){
+      if(!owner||saving||!keys.length)return;
+      const token=generation;readRevision++;saving=true;render();
+      try{
+        const result=await api('/api/notifications/read',{method:'POST',body:JSON.stringify({keys})});
+        if(token!==generation||currentUser?.id!==owner)return;
+        const confirmed=new Set(result.read);
+        for(const item of [...data.items,...data.alerts]){
+          if(!item.unread||!confirmed.has(item.key))continue;
+          item.unread=false;data.unread--;
+        }
+        paint();
+      }catch(error){
+        if(token!==generation||currentUser?.id!==owner)return;
+        saving=false;render();
+        if(dialog?.open)dialog.querySelector('.gateway-notification-status').textContent=label('Could not save read status','تعذر حفظ حالة القراءة');
+        return;
+      }finally{
+        if(token===generation)saving=false;
+      }
+      if(token===generation&&currentUser?.id===owner){render();void load();}
     }
     function render(){
       if(!dialog?.open)return;
@@ -1262,16 +1289,19 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
       list.replaceChildren();
       if(!data){status.textContent=label('Loading…','جارٍ التحميل…');return;}
       const combined=[...data.items,...(data.alerts||[])].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
-      const unreadItem=item=>item.key?!readAlerts.has(item.key):item.id>cursor;
       if(!combined.length)status.textContent=label('No recent notifications','لا توجد إشعارات حديثة');
       const categoryNames={account:['Account','الحساب'],support:['Support','الدعم'],providers:['Models and providers','النماذج والمزودون'],github:['GitHub','GitHub'],billing:['Subscription and billing','الاشتراك والفواتير'],preview:['Workspace and preview','مساحة العمل والمعاينة'],platform:['Platform','المنصة']};
       for(const item of combined){
-        const row=element('article','','gateway-notification-item'+(unreadItem(item)?' unread':''));
+        const row=element('article','','gateway-notification-item'+(item.unread?' unread':''));
         const category=categoryNames[item.category]||['Notification','إشعار'];
         row.append(element('small',label(...category)),element('strong',label(item.title_en,item.title_ar)),element('small',new Date(item.created_at).toLocaleString(lang==='ar'?'ar':'en')));
+        if(item.unread){
+          const read=element('button',label('Mark as read','تحديد كمقروء'),'button ghost');
+          read.type='button';read.disabled=saving;read.onclick=()=>void markRead([item.key]);row.append(read);
+        }
         list.append(row);
       }
-      dialog.querySelector('.gateway-notification-read').disabled=!data.unread&&!(data.alerts||[]).some(unreadItem);
+      dialog.querySelector('.gateway-notification-read').disabled=saving||!data.unread;
     }
     function open(){
       if(!owner)return;
@@ -1280,7 +1310,8 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
         const head=element('header'),title=element('h2'),close=element('button','×','button ghost');
         title.className='gateway-notification-title';close.type='button';close.onclick=()=>dialog.close();head.append(title,close);
         const read=element('button','','button ghost gateway-notification-read');read.type='button';
-        read.onclick=()=>{if(!owner)return;cursor=Math.max(cursor,latest);for(const alert of data?.alerts||[])readAlerts.add(alert.key);try{localStorage.setItem(key(),String(cursor));localStorage.setItem(key()+':alerts',JSON.stringify([...readAlerts].slice(-1000)));}catch{}if(data){data.unread=0;paint();render();}void load();};
+        read.disabled=true;
+        read.onclick=()=>{if(data)void markRead([...data.items,...data.alerts].filter(item=>item.unread).map(item=>item.key));};
         const status=element('p','','gateway-notification-status');status.setAttribute('role','status');
         dialog.append(head,read,status,element('div','','gateway-notification-list'));document.body.append(dialog);
       }
@@ -1291,7 +1322,12 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
     }
     window.syncGatewayNotifications=function(){
       const next=typeof currentUser!=='undefined'?currentUser?.id:null;
-      if(next!==owner){generation++;owner=next;pending=false;data=null;latest=0;cursor=0;readAlerts=new Set();if(dialog?.open)dialog.close();if(dialog){dialog.remove();dialog=null;}if(poll){clearInterval(poll);poll=null;}if(owner){try{cursor=Math.max(0,Number(localStorage.getItem(key()))||0);const stored=JSON.parse(localStorage.getItem(key()+':alerts')||'[]');if(Array.isArray(stored))readAlerts=new Set(stored.filter(x=>typeof x==='string'));}catch{}poll=setInterval(load,45000);void load();}}
+      if(next!==owner){
+        generation++;owner=next;pending=false;saving=false;data=null;
+        if(dialog){dialog.close();dialog.remove();dialog=null;}
+        if(poll){clearInterval(poll);poll=null;}
+        if(owner){poll=setInterval(load,45000);void load();}
+      }
       const host=document.querySelector('#app-header .topbar-actions');
       if(host&&!bell){bell=element('button','','icon gateway-notification-bell');bell.type='button';bell.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>';bell.append(element('small'));bell.onclick=open;host.append(bell);}
       if(bell){bell.hidden=!owner;paint();}

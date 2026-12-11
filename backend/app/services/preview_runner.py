@@ -275,25 +275,7 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
     try:
         client = _worker()
         job = {"job_id": _job_id(workspace)}
-        import os, io, tarfile
         max_bytes = (resource_limits['preview_mb'] if resource_limits else 50) * 1024 * 1024
-        sandbox = False
-        if os.environ.get('PREVIEW_FULLSTACK_SANDBOX') == '1' and workspaces.safe_path(workspace,'backend/server.py').is_file() and workspaces.safe_path(workspace,'backend/requirements.txt').is_file():
-            from .preview_snapshot import export, MAX_BYTES
-            backend = io.BytesIO()
-            export(workspace,backend,source_subdir='backend', **({'max_bytes':max_bytes} if resource_limits else {}))
-            combined = io.BytesIO()
-            with tarfile.open(fileobj=combined,mode='w') as output:
-                for data,prefix in ((snapshot,''),(backend.getvalue(),'backend/')):
-                    with tarfile.open(fileobj=io.BytesIO(data),mode='r:') as source:
-                        for member in source:
-                            if not member.isfile():raise ValueError('Invalid sandbox archive')
-                            content=source.extractfile(member)
-                            member.name=prefix+member.name
-                            output.addfile(member,content)
-            if combined.tell()>max_bytes:raise HTTPException(413,'Combined sandbox snapshot exceeds assigned limit')
-            snapshot=combined.getvalue()
-            sandbox=True
         if len(snapshot)>max_bytes:raise HTTPException(413,'Compiled preview exceeds assigned limit')
         import hashlib
         source_digest=hashlib.sha256(snapshot).hexdigest()
@@ -306,14 +288,14 @@ def start_external_artifact(workspace, framework, snapshot, *, frontend_digest=N
         except PreviewWorkerUnavailable as error:
             if "unregistered_job" not in str(error):raise
         prepared = client.request("prepare", {**job, "account_id": str(workspace.user_id) if getattr(workspace,'user_id',None) else None, **({"resource_limits": resource_limits} if resource_limits else {}), "framework": framework, "build_static": False,
-                                  "prebuilt_static": True, "packages": [], "sandbox":sandbox,
+                                  "prebuilt_static": True, "packages": [], "sandbox": False,
                                   "archive": base64.b64encode(snapshot).decode("ascii")})
         if resource_limits and prepared.get("resource_limits") != resource_limits:
             raise HTTPException(503, "Preview worker has not applied assigned resources; update worker before starting")
         result = client.request("start", job)
         if result.get("state") != "running":
             raise HTTPException(503, "Compiled preview could not be started")
-        return {**result, "mode": "sandbox" if result.get("mode")=="sandbox" else "external_static", "execution_enabled": result.get("mode")=="sandbox",
+        return {**result, "mode": "external_static", "execution_enabled": False,
                 "url": "/api/workspaces/" + job["job_id"] + "/preview/live/"}
     except PreviewWorkerUnavailable as error:
         raise HTTPException(503, str(error)) from error

@@ -2188,6 +2188,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
                 previewStatus.textContent=tr('Package approval is still pending or expired. Retry Preview after the administrator approves it.','طلب المكتبات ما زال بانتظار الموافقة أو انتهت صلاحيته. أعد المعاينة بعد موافقة المدير.');
                 return;
               }
+              if(error.detail?.code==='external_preview_profile_unavailable'){
+                setPreviewState('blocked');
+                previewStatus.textContent=tr('This project has no supported static GitHub Actions preview. A server or database requires an external runtime.','لا يتوفر لهذا المشروع مسار معاينة ثابتة مدعوم عبر GitHub Actions. يحتاج خادم التطبيق أو قاعدة البيانات إلى بيئة تشغيل خارجية.');
+                return;
+              }
               if(error.detail?.code!=='external_preview_consent_required')throw error;
               const approved=await requestExternalPreviewConsent();
               if(activeWorkspace?.id!==id||previewRevision!==revision)return;

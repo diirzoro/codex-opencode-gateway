@@ -282,7 +282,7 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
     monkeypatch.setattr(route, 'access_payload', lambda db, user: {'allowed': True, 'reason': 'trial'})
     monkeypatch.setattr(runner, 'status', lambda current: {
         'state': 'blocked', 'mode': 'isolated_runner_required',
-        'launch': {'source_subdir': 'frontend', 'profile_available': True}})
+        'launch': {'framework': 'vite', 'source_subdir': 'frontend', 'profile_available': True}})
     monkeypatch.setattr(github_preview_jobs, 'start', start)
     monkeypatch.setattr(runner, 'fetch_asset', lambda current, path: Response('private application'))
     expires = int(time.time()) + 30
@@ -447,22 +447,6 @@ def test_customer_preview_reuses_only_verified_local_archives(tmp_path, monkeypa
     path.write_bytes(b'corrupted')
     with pytest.raises(cache.PreviewPackagesNotCached):
         cache.prepare(snapshot, cache_root=tmp_path)
-
-
-@pytest.mark.parametrize("status,detail,expected", [
-    (402, "package limit", True),
-    (422, {"code": "preview_packages_not_cached"}, True),
-    (422, {"code": "invalid_source"}, False),
-    (413, {"code": "preview_combined_budget_exceeded"}, True),
-    (413, "oversized source", False),
-    (422, "invalid source", False),
-    (403, "forbidden", False),
-    (503, "worker unavailable", False),
-])
-def test_external_fallback_is_narrow(status, detail, expected):
-    from fastapi import HTTPException
-    from app.services.github_preview_jobs import external_fallback
-    assert external_fallback(HTTPException(status, detail)) is expected
 
 
 def test_preview_settings_hide_private_key():
@@ -633,77 +617,44 @@ assert.equal(buttons.openWorkspacePreviewTab.disabled,true);
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize('count,expected', [(1,True),(20,True),(21,False),(186,False)])
-def test_small_local_build_threshold(count,expected):
-    from app.services.github_preview_jobs import small_local_build
-    lock='# yarn lockfile v1\n\n'+'\n'.join(
-        f'pkg-{i}@1.0.0:\n  version "1.0.0"\n'
-        f'  resolved "https://registry.npmjs.org/pkg-{i}/-/pkg-{i}-1.0.0.tgz"\n'
-        f'  integrity {integrity(str(i).encode())}\n' for i in range(count))
-    assert small_local_build(tgz({'yarn.lock':lock.encode()},mode='w')) is expected
-    assert not small_local_build(b'not an archive')
-    assert not small_local_build(b'x'*(5*1024*1024+1))
-
-
-@pytest.mark.parametrize('source_type,count,configured,expect_local',[
-    ('local',2,True,True),('local',21,True,False),
-    ('github',2,True,False),('local',21,False,False),
-])
-def test_build_routing_never_attempts_large_local_build(monkeypatch,tmp_path,source_type,count,configured,expect_local):
+@pytest.mark.parametrize("configured", [True, False])
+def test_small_local_project_only_builds_on_github(monkeypatch, tmp_path, configured):
     from contextlib import contextmanager
     from fastapi import HTTPException
     from app.services import github_preview_jobs as jobs, storage_policy
-    project=SimpleNamespace(source_type=source_type)
-    workspace=SimpleNamespace(id='fixture',project_id='fixture')
-    user=SimpleNamespace(id='owner')
-    @contextmanager
-    def job_file(workspace):
-        yield tmp_path/'job.json'
-    monkeypatch.setattr(jobs,'enabled',lambda db:configured)
-    monkeypatch.setattr(storage_policy,'preview_resource_limits',lambda *args:None)
-    monkeypatch.setattr(jobs.workspaces,'owned',lambda *args:project)
-    monkeypatch.setattr(jobs,'job_file',job_file)
-    monkeypatch.setattr(jobs,'frontend_snapshot',lambda *args:b'fixture')
-    monkeypatch.setattr(jobs,'small_local_build',lambda snapshot:count<=20)
-    monkeypatch.setattr(jobs,'read_cache',lambda *args:None)
-    monkeypatch.setattr(jobs.preview_runner,'launch_options',lambda *args:{'framework':'vite','build_static':True,'source_subdir':None})
-    calls=[]
-    def local(*args,**kwargs):
-        calls.append(kwargs)
-        return {'state':'running'}
-    monkeypatch.setattr(jobs.preview_runner,'start',local)
-    if expect_local:
-        assert jobs.start(None,user,workspace,limits=(640,40))['state']=='running'
-        assert calls[0]['limits']==(20,5)
-        assert calls[0]['request_package_approval'] is False
-    else:
-        with pytest.raises(HTTPException) as error:
-            jobs.start(None,user,workspace)
-        assert error.value.status_code==(409 if configured else 503)
-        assert not calls
 
+    workspace = SimpleNamespace(id="fixture", project_id="project")
+    user = SimpleNamespace(id="owner")
+    snapshot = b"small source"
+    dispatched = []
 
-def test_small_node_runtime_preserves_administrator_approval(monkeypatch,tmp_path):
-    from contextlib import contextmanager
-    from app.services import github_preview_jobs as jobs, storage_policy
-    project=SimpleNamespace(source_type='local')
-    workspace=SimpleNamespace(id='fixture',project_id='fixture')
-    user=SimpleNamespace(id='owner')
     @contextmanager
-    def job_file(workspace):
-        yield tmp_path/'job.json'
-    monkeypatch.setattr(storage_policy,'preview_resource_limits',lambda *args:None)
-    monkeypatch.setattr(jobs.workspaces,'owned',lambda *args:project)
-    monkeypatch.setattr(jobs,'job_file',job_file)
-    monkeypatch.setattr(jobs,'frontend_snapshot',lambda *args:b'fixture')
-    monkeypatch.setattr(jobs,'small_local_build',lambda snapshot:True)
-    monkeypatch.setattr(jobs.preview_runner,'launch_options',lambda *args:{'framework':'node','node_offline':True,'source_subdir':None})
-    def local(*args,**kwargs):
-        assert kwargs['request_package_approval'] is True
-        assert kwargs['limits']==(20,5)
-        return {'state':'running'}
-    monkeypatch.setattr(jobs.preview_runner,'start',local)
-    assert jobs.start(None,user,workspace)['state']=='running'
+    def job_file(_):
+        yield tmp_path / "job.json"
+
+    def local(*args, **kwargs):
+        pytest.fail("A local project must not build on the gateway")
+
+    monkeypatch.setattr(jobs, "job_file", job_file)
+    monkeypatch.setattr(jobs, "enabled", lambda db: configured)
+    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: snapshot)
+    monkeypatch.setattr(jobs.workspaces, "owned", lambda *args: SimpleNamespace(source_type="local"))
+    monkeypatch.setattr(jobs, "read_cache", lambda *args: None)
+    monkeypatch.setattr(storage_policy, "preview_resource_limits", lambda *args: None)
+    monkeypatch.setattr(jobs.preview_runner, "launch_options", lambda *args: {
+        "framework": "vite", "source_subdir": None})
+    monkeypatch.setattr(jobs.preview_runner, "start", local)
+    monkeypatch.setattr(jobs.build, "zip_runner_credentials", lambda *a, **k: ("platform/build", "fixture"))
+    monkeypatch.setattr(jobs.preview_snapshot_delivery, "create", lambda _, data: data)
+    monkeypatch.setattr(jobs.build, "dispatch_zip", lambda *a, **k: dispatched.append(k["snapshot_token"]))
+
+    with pytest.raises(HTTPException) as denied:
+        jobs.start(None, user, workspace)
+    assert denied.value.status_code == (409 if configured else 503)
+    assert dispatched == []
+    if configured:
+        assert jobs.start(None, user, workspace, external_approved=True)["state"] == "building"
+        assert dispatched == [snapshot]
 
 
 def test_split_vite_detection_ignores_incidental_root_html(monkeypatch,tmp_path):
