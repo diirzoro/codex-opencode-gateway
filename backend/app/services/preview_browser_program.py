@@ -41,13 +41,16 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
     const page = await context.newPage();
     context.on("page", other => { if (other !== page) void other.close().catch(() => {}); });
     page.setDefaultTimeout(3500);
-    page.setDefaultNavigationTimeout(3500);
+    page.setDefaultNavigationTimeout(5000);
     const failures = new Set();
     page.on("response", response => {
       if(response.status() >= 400) failures.add(response.status());
     });
     page.on("requestfailed", () => failures.add("request_failed"));
-    await page.goto(origin + "/", { waitUntil:"domcontentloaded" });
+    // Rendering the requested element is checked separately. A slow
+    // deferred script must not make an otherwise loaded page unreachable.
+    await page.goto(origin + "/", { waitUntil:"commit" });
+    phase = "preview_browser_content_failed";
     let completed = 0;
     for (const step of steps) {
       try {
@@ -55,7 +58,7 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
           const destination = new URL(step.target, origin);
           if(destination.origin !== origin || destination.username || destination.password)
             throw new Error("invalid_navigation");
-          await page.goto(destination.href, {waitUntil:"domcontentloaded"});
+          await page.goto(destination.href, {waitUntil:"commit"});
         } else if (step.action === "click") {
           await page.getByRole(step.role,{name:step.target,exact:true}).click();
         } else if (step.action === "fill") {
