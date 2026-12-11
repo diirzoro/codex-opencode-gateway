@@ -12,7 +12,7 @@ const { chromium } = require(base + "/node_modules/playwright");
 const steps = JSON.parse(fs.readFileSync(0, "utf8"));
 (async () => {
   const browser = await chromium.launch({
-    executablePath:base + "/chromium", chromiumSandbox:true, headless:true, timeout:8000
+    executablePath:base + "/chromium", chromiumSandbox:true, args:["--disable-setuid-sandbox"], headless:true, timeout:8000
   });
   try {
     const context = await browser.newContext({ serviceWorkers:"block", acceptDownloads:false });

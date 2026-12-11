@@ -84,9 +84,10 @@ class WorkerServer(ThreadingHTTPServer):
 
     def _active_reservations(self):
         active = [job for job in self.jobs.values()
-                  if job.get('container_id') or job.get('database_id') or job.get('state') == 'launching']
+                  if job.get('container_id') or job.get('database_id') or job.get('state') == 'launching'
+                  or job.get('browser_active')]
         try:
-            return len(active), sum(total_memory_mb(job['spec']) for job in active)
+            return len(active), sum(total_memory_mb(job['spec']) + (256 if job.get('browser_active') else 0) for job in active)
         except (KeyError, TypeError, ValueError, AttributeError):
             # An allocation with an unknown size cannot be reused or ignored.
             return len(active), None
@@ -273,6 +274,38 @@ class WorkerHandler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
 
+    def _browse_request(self, job_id, request):
+        with LOCK:
+            self.server.reap_expired()
+            job = self.server.jobs.get(job_id, {})
+            cid = job.get("container_id")
+            lease = request.get("browser_lease")
+            if not cid or job.get("state") != "running" or job.get("family") != "node":
+                self.reply(409, {"error": "not_running"})
+                return
+            if not isinstance(lease, str) or not hmac.compare_digest(lease, hashlib.sha256(cid.encode()).hexdigest()):
+                self.reply(403, {"error": "stale_preview_lease"})
+                return
+            if any(j.get("browser_active") for j in self.server.jobs.values()):
+                self.reply(429, {"error": "preview_capacity_reached"})
+                return
+            if not self.server._host_admission(preview_ram_mb=256):
+                self.reply(503, {"error": "preview_host_headroom_insufficient"})
+                return
+            database_id = job.get("database_id")
+            job["browser_active"] = True
+            job["activity_monotonic"] = self.server.clock()
+        try:
+            result = self.server.provisioner.browse(
+                cid, job_id, request.get("steps"), database_id=database_id
+            )
+            self.reply(200, result)
+        except PreviewProvisioningError as exc:
+            self.reply(409, {"error": exc.code})
+        finally:
+            with LOCK:
+                job.pop("browser_active", None)
+
     def _dispatch_post(self):
         authorized = self.headers.get("Authorization", "")
         expected = "Bearer " + self.server.token
@@ -295,6 +328,10 @@ class WorkerHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             self.reply(400, {"error": "invalid_payload"})
             return
+        if operation == "browser":
+            self._browse_request(job_id, request)
+            return
+
         with LOCK:
             if operation == "prepare":
                 if job_id in self.server.jobs:
@@ -631,18 +668,6 @@ class WorkerHandler(BaseHTTPRequestHandler):
                               "failure_code":job.get('failure_code'),
                               "source_digest":job.get('source_digest'), "resource_limits":job.get('resource_limits'),
                               "browser_lease": (job.get('artifact_lease') if job.get('artifact_root') else hashlib.sha256(cid.encode()).hexdigest() if cid else None) if state=='running' else None}
-                elif operation == "browser":
-                    self.server.reap_expired()
-                    cid = job.get("container_id")
-                    lease = request.get("browser_lease")
-                    if not cid or job["state"] != "running" or job.get("family") != "node":
-                        self.reply(409, {"error": "not_running"})
-                        return
-                    if not isinstance(lease, str) or not hmac.compare_digest(lease, hashlib.sha256(cid.encode()).hexdigest()):
-                        self.reply(403, {"error": "stale_preview_lease"})
-                        return
-                    result = self.server.provisioner.browse(cid, job_id, request.get("steps"))
-                    job["activity_monotonic"] = self.server.clock()
                 elif operation == "fetch":
                     # Enforce the deadline on the read itself, even between
                     # reaper ticks. A cached browser grant cannot extend it.

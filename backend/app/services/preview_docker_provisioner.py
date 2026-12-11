@@ -179,9 +179,10 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
-    def browse(self, container_id, job_id, steps):
-        """Run a bounded browser batch in the existing isolated preview container."""
+    def browse(self, container_id, job_id, steps, *, database_id=None):
+        """Run one temporary browser in the job’s offline network namespace."""
         import json
+        import os
         from .preview_browser_program import PROGRAM
 
         self._require_owned(container_id, job_id)
@@ -201,10 +202,31 @@ class DockerProvisioner:
                 valid = action == "expect" and set(step) == {"action", "target"}
             if not valid:
                 raise PreviewProvisioningError("Invalid preview browser action")
+        image = os.environ.get("PREVIEW_BROWSER_IMAGE", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+            return {"error": "preview_browser_not_installed"}
+        network_owner = database_id or container_id
+        self._require_owned(network_owner, job_id)
+        network_mode = self._call(("inspect", "--format", "{{.HostConfig.NetworkMode}}", container_id))
+        if database_id:
+            if network_mode != f"container:{database_id}" or self._call(
+                ("inspect", "--format", "{{.HostConfig.NetworkMode}}", database_id)
+            ) != "none":
+                raise PreviewProvisioningError("Preview database network is not offline")
+        elif network_mode != "none":
+            raise PreviewProvisioningError("Preview network is not offline")
+        name = "preview-browser-" + job_id
         try:
             result = self.run(
-                (self.docker_binary, "exec", "-i", "--env", "HOME=/tmp",
-                 container_id, "node", "-e", PROGRAM),
+                (self.docker_binary, "run", "--rm", "-i", "--pull", "never", "--name", name,
+                 "--label", "opencode.preview.managed=true", "--label", f"opencode.preview.job={job_id}",
+                 "--network", f"container:{network_owner}", "--read-only", "--user", "10001:10001",
+                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                 "--security-opt", "apparmor=opencode-preview-browser",
+                 "--security-opt", "seccomp=/etc/opencode-preview-browser-seccomp.json",
+                 "--memory", "256m", "--memory-swap", "256m", "--cpus", "0.5", "--pids-limit", "128",
+                 "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m", "--env", "HOME=/tmp",
+                 "--entrypoint", "node", image, "-e", PROGRAM),
                 input=json.dumps(steps), capture_output=True, text=True, check=True, timeout=36,
             )
             if len(result.stdout) > 32768:
@@ -213,6 +235,15 @@ class DockerProvisioner:
             if not isinstance(payload, dict):
                 raise ValueError("Invalid browser result")
             return payload
+        except subprocess.TimeoutExpired:
+            # Docker can outlive the CLI. Only remove this job's verified browser.
+            try:
+                cid = self._call(("inspect", "--format", "{{.Id}}", name), timeout=4)
+                self._require_owned(cid, job_id)
+                self._call(("rm", "--force", cid), timeout=4)
+            except PreviewProvisioningError:
+                pass
+            return {"error": "preview_browser_unavailable"}
         except (subprocess.SubprocessError, OSError, ValueError):
             return {"error": "preview_browser_unavailable"}
 
