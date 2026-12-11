@@ -14,8 +14,8 @@ release_deploy="${source_root%/backend/app}/deploy"
 socket=unix:///run/preview-worker/docker.sock
 daemon_unit=opencode-preview-docker-test.service
 runtime_slice="user-$(id -u preview-worker).slice"
-# 768 MiB project reservation, 384 MiB browser and 256 MiB runtime overhead.
-browser_runtime_limit=$((1408 * 1024 * 1024))
+# 768 MiB project reservation, 256 MiB browser and 256 MiB runtime overhead.
+browser_runtime_limit=$((1280 * 1024 * 1024))
 daemon_limit_path="/sys/fs/cgroup/system.slice/$daemon_unit/memory.max"
 slice_limit_path="/sys/fs/cgroup/user.slice/$runtime_slice/memory.max"
 [[ "$source_root" == /home/tahir/opencode-gateway-release/backend/app ]] || exit 2
@@ -136,7 +136,7 @@ probe="$(printf '%s' '[{"action":"click","role":"link","target":"Open fixture lo
   runuser -u preview-worker -- docker -H "$socket" run --rm -i --pull never --network "container:$fixture_id" --read-only \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
   --security-opt apparmor=opencode-preview-browser --security-opt "seccomp=$browser_seccomp" \
-  --memory 384m --memory-swap 384m --cpus 0.5 --pids-limit 128 \
+  --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 128 \
   --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --env PREVIEW_BROWSER_FIXTURE=1 --env DEBUG=pw:browser --entrypoint node "$browser_image" -e "$program")"
 python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r.get("completed")==3 and r.get("forwarded",0)>=4 and r.get("path")=="/dashboard" and "Gateway browser dashboard" in r.get("text",""), {key:r[key] for key in ("error","completed","requested","forwarded","failed_action","failures") if key in r}' "$probe"
 echo 'PREVIEW_BROWSER_SIDECAR_PROBE=PASS'
@@ -149,7 +149,7 @@ changed=1
 # Keep both cgroups bounded. Never raise a cap on an undersized host.
 if (( daemon_limit < browser_runtime_limit || slice_limit < browser_runtime_limit )); then
   ram_kib="$(awk '$1=="MemTotal:" {print $2}' /proc/meminfo)"
-  [[ "$ram_kib" =~ ^[0-9]+$ ]] && (( ram_kib >= (1536 + 1408 + 384) * 1024 )) || exit 6
+  [[ "$ram_kib" =~ ^[0-9]+$ ]] && (( ram_kib >= (1536 + 1280 + 384) * 1024 )) || exit 6
   if (( daemon_limit < browser_runtime_limit )); then
     daemon_limit_changed=1
     systemctl set-property "$daemon_unit" "MemoryMax=$browser_runtime_limit"

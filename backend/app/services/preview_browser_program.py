@@ -73,7 +73,11 @@ proxy.on("upgrade", (_, socket) => socket.destroy());
     proxy.listen(0, "127.0.0.1");
     await once(proxy, "listening");
     browser = await chromium.launch({
-      executablePath:base + "/chromium", chromiumSandbox:true, args:["--disable-setuid-sandbox"],
+      executablePath:base + "/chromium", chromiumSandbox:true,
+      // HTML form testing requires no GPU or software WebGL. Chromium's GPU
+      // process aborts under the pinned Alpine image's nested sandbox policy.
+      ignoreDefaultArgs:["--enable-unsafe-swiftshader"],
+      args:["--disable-setuid-sandbox","--disable-gpu","--disable-software-rasterizer"],
       proxy:{server:"http://127.0.0.1:" + proxy.address().port, bypass:"<-loopback>"},
       headless:true, timeout:8000
     });

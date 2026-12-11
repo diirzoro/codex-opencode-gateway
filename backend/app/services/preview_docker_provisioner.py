@@ -15,7 +15,6 @@ from .preview_diagnostics import MESSAGES, docker_failure_code
 from .preview_container_spec import UnsafeContainerSpec
 
 CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-BROWSER_MEMORY_MB = 384
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 Run = Callable[..., subprocess.CompletedProcess]
 
@@ -225,8 +224,7 @@ class DockerProvisioner:
                  "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                  "--security-opt", "apparmor=opencode-preview-browser",
                  "--security-opt", "seccomp=/etc/opencode-preview-browser-seccomp.json",
-                 "--memory", f"{BROWSER_MEMORY_MB}m", "--memory-swap", f"{BROWSER_MEMORY_MB}m",
-                 "--cpus", "0.5", "--pids-limit", "128",
+                 "--memory", "256m", "--memory-swap", "256m", "--cpus", "0.5", "--pids-limit", "128",
                  "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m", "--env", "HOME=/tmp",
                  "--entrypoint", "node", image, "-e", PROGRAM),
                 input=json.dumps(steps), capture_output=True, text=True, check=True, timeout=36,
