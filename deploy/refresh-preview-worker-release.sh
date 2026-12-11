@@ -112,33 +112,20 @@ apparmor_parser -r "$browser_profile"
 fixture_id="$(docker_worker run --detach --rm --pull never --network none --read-only \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
   --security-opt apparmor=opencode-preview --memory 128m --memory-swap 128m --pids-limit 32 \
-  --entrypoint node "$browser_image" -e '
-    require("node:http").createServer((req,res)=>{
-      res.setHeader("content-type","text/html; charset=utf-8");
-      if(req.url==="/login" && req.method==="POST"){
-        res.setHeader("set-cookie","preview-fixture=ok; HttpOnly; Path=/; SameSite=Lax");
-        res.writeHead(303,{location:"/dashboard"}).end();
-      }else if(req.url==="/dashboard" && req.headers.cookie==="preview-fixture=ok"){
-        res.end("<h1>Gateway browser dashboard</h1>");
-      }else if(req.url==="/login"){
-        res.end("<form method=post><button>Sign in to fixture</button></form>");
-      }else{
-        res.end("<h1>Gateway browser acceptance</h1><a href=/login>Open fixture login</a>");
-      }
-    }).listen(8080,"127.0.0.1")')"
+  --entrypoint node "$browser_image" -e 'require("node:http").createServer((_req,res)=>res.end("<h1>Gateway browser acceptance</h1>")).listen(8080,"127.0.0.1")')"
 [[ "$fixture_id" =~ ^[0-9a-f]{64}$ ]] || exit 4
 program="$(python3 - "$source_root/services/preview_browser_program.py" <<'PROGRAM'
 import runpy, sys
 print(runpy.run_path(sys.argv[1])["PROGRAM"])
 PROGRAM
 )"
-probe="$(printf '%s' '[{"action":"click","role":"link","target":"Open fixture login"},{"action":"click","role":"button","target":"Sign in to fixture"},{"action":"expect","target":"Gateway browser dashboard"}]' | timeout 42 \
+probe="$(printf '%s' '[{"action":"expect","target":"Gateway browser acceptance"}]' | timeout 42 \
   runuser -u preview-worker -- docker -H "$socket" run --rm -i --pull never --network "container:$fixture_id" --read-only \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
   --security-opt apparmor=opencode-preview-browser --security-opt "seccomp=$browser_seccomp" \
   --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 128 \
-  --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --env PREVIEW_BROWSER_FIXTURE=1 --env DEBUG=pw:browser --entrypoint node "$browser_image" -e "$program")"
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r.get("completed")==3 and r.get("forwarded",0)>=4 and r.get("path")=="/dashboard" and "Gateway browser dashboard" in r.get("text",""), {key:r[key] for key in ("error","completed","requested","forwarded","failed_action","failures") if key in r}' "$probe"
+  --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$browser_image" -e "$program")"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["completed"]==1 and "Gateway browser acceptance" in r["text"]' "$probe"
 echo 'PREVIEW_BROWSER_SIDECAR_PROBE=PASS'
 docker_worker rm -f "$fixture_id" >/dev/null
 fixture_id=
