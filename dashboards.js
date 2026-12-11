@@ -1296,7 +1296,7 @@
   }
   async function refreshEntitlement(){if(!currentUser||admin())return;entitlement=await api('/api/profile/access');workAccess=entitlement.access.allowed;if(!workAccess){if(activeSession&&!q('stopAgent').disabled){try{await api('/api/sessions/'+activeSession.id+'/stop',{method:'POST'});}catch(error){toast(error.message);}q('stopAgent').disabled=true;}stopEvents();}renderEntitlement();}
   const previousPage=page;page=async function(id){await authReady;await interfaceReady;if(admin()&&['workspaceHomePage','connectionsPage'].includes(id))id='adminPage';if(id==='workspacePage'&&currentUser&&!admin())initializeWorkspace();await previousPage(id);if(!currentUser)return;if(!admin()&&['workspaceHomePage','workspacePage','onboarding'].includes(id))refreshEntitlement().then(()=>updateSend()).catch(error=>toast(error.message));if(!admin()&&id==='workspacePage'&&activeWorkspace){refreshChoices().catch(error=>toast(error.message));loadWorkspaceDetails();}if(admin())return;if(q(id)?.classList.contains('active')){if(id==='workspaceHomePage')loadHome().catch(error=>toast(error.message));if(id==='connectionsPage')loadConnections().catch(error=>toast(error.message));}};
-  const previousShow=showPage;showPage=function(id){closeQuickSupport();if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
+  const previousShow=showPage;showPage=function(id){closeQuickSupport();if(id==='adminPage'&&!admin()){toast('Administrator access required');id=currentUser?'workspaceHomePage':'authPage';}if(admin()&&['workspaceHomePage','connectionsPage','workspacePage'].includes(id))id='adminPage';q('sessionSidebar').classList.remove('open');overlay(false);if(id!=='workspacePage'&&document.querySelector('#workspacePage.active'))window.discardTemporaryPiAttachments?.();previousShow(id);syncWorkspacePolling();q('clientWorkspaceHome').classList.toggle('active',['workspaceHomePage','workspacePage'].includes(id));q('clientConnections').classList.toggle('active',id==='connectionsPage');if(['workspaceHomePage','workspacePage','connectionsPage'].includes(id))q('clientNav').querySelectorAll('[data-client-view]').forEach(n=>n.classList.remove('active'));};
   const lazyOpenWorkspace=async function(project,workspace,options={}){
     if(options.navigate===false&&!workspaceInitialized){
       if(!await usableWorkspace(workspace))return;
@@ -1648,7 +1648,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   nativeVariant.onchange=saveNativeSelection;
   q('providerSelect').setAttribute('aria-label','Provider');q('modelSelect').setAttribute('aria-label','Model');
-  const attach=btn('attachFiles','','',()=>openAttachPicker(),'icon-btn');attach.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.05 12.3 20.2a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.6 3.6 0 0 1 5.1 5.1l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>';attach.title=tr('Attach files','إرفاق ملفات');attach.setAttribute('aria-label',attach.title);controls.prepend(attach);
+  const attach=btn('attachFiles','','',()=>openAttachPicker(),'icon-btn');attach.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.05 12.3 20.2a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.6 3.6 0 0 1 5.1 5.1l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>';attach.title=tr('Attach files','إرفاق ملفات');attach.setAttribute('aria-label',attach.title);attach.title=tr(
+    'Attach PNG, JPEG, WebP, PDF, TXT or MD. Up to 25 MB total and 256 KB per text file.',
+    'إرفاق PNG أو JPEG أو WebP أو PDF أو TXT أو MD. حتى 25 ميجابايت إجمالًا و256 كيلوبايت لكل ملف نصي.');
+  controls.prepend(attach);
   const attachmentList=textElement('div','','composer-attachments');attachmentList.id='composerAttachments';attachmentList.setAttribute('aria-live','polite');q('promptInput').before(attachmentList);
   let attachments=[];let attachmentRevision=0;
   const releasePreview=item=>{if(item.preview){URL.revokeObjectURL(item.preview);item.preview=null;}};
@@ -1668,9 +1671,18 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       // Moving to another conversation must not leave an active partial upload
       // behind. Do not remove a ready draft or a Native-leased attachment.
 
-      releasePreview(item);
+      releasePreview(item);item.url=null;
     }
     attachments=[];attachmentList.replaceChildren();q('promptInput').required=true;
+  };
+  window.discardTemporaryPiAttachments=()=>{
+    if(sending)return;
+    const temporary=attachments.filter(item=>item.nativeInline);
+    if(!temporary.length)return;
+    attachmentRevision++;
+    for(const item of temporary){item.cancelled=true;item.controller?.abort();releasePreview(item);item.url=null;}
+    attachments=attachments.filter(item=>!item.nativeInline);
+    renderAttachments();saveNativeDraft();
   };
   const renderAttachments=()=>{
     q('promptInput').required=!attachments.some(item=>item.state==='ready'&&!item.cancelled);
@@ -1707,14 +1719,20 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         const extension=file.name.split('.').at(-1)?.toLowerCase();
         const pendingBytes=attachments.filter(a=>!a.cancelled&&!a.error)
           .reduce((total,item)=>total+(Number(item.size)||0),0);
-        if(!new Set(['png','jpg','jpeg','webp','pdf','txt','md']).has(extension)||
-           !file.size||file.size+pendingBytes>25*1024*1024){
+        const textFile=extension==='txt'||extension==='md';
+        const imageFile=['png','jpg','jpeg','webp'].includes(extension);
+        const imageCount=attachments.filter(a=>!a.cancelled&&!a.error&&a.isImage).length;
+        if(imageFile&&imageCount>=8){
+          toast(tr('Attach up to 8 images per message.','أرفق حتى 8 صور لكل رسالة.'));continue;
+        }
+        if((!textFile&&!imageFile&&extension!=='pdf')||!file.size||
+           (textFile&&file.size>256*1024)||file.size+pendingBytes>25*1024*1024){
           toast(tr('Pi supports PNG/JPEG/WebP/PDF up to 25 MB combined per message; TXT/MD up to 256 KB per file.',
             'Pi يدعم الصور وPDF بحد 25 ميجابايت إجمالًا لكل رسالة، وTXT/MD حتى 256 كيلوبايت لكل ملف.'));continue;
         }
         const controller=new AbortController();
         const item={name:file.name,size:file.size,type:file.type||'application/octet-stream',
-          temporary,owner,workspaceId,state:'uploading',controller,
+          temporary,owner,workspaceId,state:'uploading',controller,nativeInline:true,isImage:imageFile,
           preview:['image/png','image/jpeg','image/webp'].includes(file.type)?URL.createObjectURL(file):null};
         attachments.push(item);renderAttachments();
         const valid=()=>sameComposer()&&!item.cancelled;
@@ -1745,7 +1763,6 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
             'data:'+checked.mime+';base64,');
           const data={path:'__native_inline__/'+crypto.randomUUID()+'/'+file.name,
             url:nativeDataUrl,size:file.size,mime:checked.mime,name:file.name};
-          item.nativeInline=true;
           if(!valid())continue;item.path=data.path;item.url=data.url;item.size=data.size;item.type=data.mime||item.type;item.state='ready';
           if(data.mime==='application/pdf')submissionStatus.textContent=tr(
             'PDF attached. Pi must read its actual content using tools; if unable, it must say so clearly.',
@@ -3594,6 +3611,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   }
   q('promptInput').addEventListener('input',()=>{clearBudgetChoice();composerDraftRevision++;saveNativeDraft();updateSend();});
   window.addEventListener('beforeunload',saveNativeDraft);
+  window.addEventListener('pagehide',()=>window.discardTemporaryPiAttachments?.());
   window.addEventListener('authentication-cleared',()=>{nativeDraftContext='';});
   function takeComposerDraft(isCurrent){
     const input=q('promptInput'),value=input.value,revision=composerDraftRevision,storageContext=nativeDraftContext;
@@ -3875,7 +3893,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         return {accepted:true,queued:false};
       }catch(error){clearSendingPreview();toast(error.message);if(!submissionStatus.dataset.piProviderError)submissionStatus.textContent=error.message;
         return {accepted:false,reason:error.message,uncertain:Boolean(window.nativeSession?.blocked(activeSession?.id))};
-      }finally{draft.restore();sending=false;updateSend();}return;
+      }finally{draft.restore();sending=false;if(!q('workspacePage').classList.contains('active'))window.discardTemporaryPiAttachments?.();updateSend();}return;
     }
     // LIVE must not silently fall back to the legacy Python AI queue if Native is unavailable.
     if(location.hostname==='opencode-gateway.codes'&&!window.nativeSession?.active()){

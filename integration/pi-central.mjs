@@ -840,6 +840,24 @@ async function probeProjectToolSandbox(){
     for(const root of roots)rmSync(root,{recursive:true,force:true});
   }
 }
+function withoutPiImageBytes(message) {
+  if(message?.role!=="user"||!Array.isArray(message.content)||
+     !message.content.some(part=>part?.type==="image"))return message;
+  return {...message,content:[...message.content.filter(part=>part?.type!=="image"),
+    {type:"text",text:"The original image attachment was temporary. It is no longer available; use only verified earlier observations."}]};
+}
+
+function installPiAttachmentRetention(manager) {
+  const append=manager.appendMessage.bind(manager);
+  // Keep the live SDK message intact for this turn; never persist its raw image data.
+  manager.appendMessage=message=>append(withoutPiImageBytes(message));
+}
+
+function piCurrentAttachmentContext(messages) {
+  const current=messages.findLastIndex(message=>message?.role==="user");
+  return messages.map((message,index)=>index<current?withoutPiImageBytes(message):message);
+}
+
 class SdkAgent {
   static async create(scope) {
     const sdk=await import("@earendil-works/pi-coding-agent");
@@ -868,6 +886,7 @@ class SdkAgent {
     const manager=existing.length?
       sdk.SessionManager.open(existing[0].path):
       sdk.SessionManager.create(scope.directory,sessionDir);
+    installPiAttachmentRetention(manager);
     // Use the complete existing Pi installation for every account.
     // Pi SDK remains the only agent, tool, skill and extension executor.
     const settingsManager=sdk.SettingsManager.inMemory();
@@ -895,8 +914,9 @@ class SdkAgent {
       if(agent?.budgetWritePaths&&!["read","write","edit","project_preview"].includes(event.toolName))
         return {block:true,reason:"Approved plan execution permits reading, scoped file editing, and isolated project preview."};
     });
+    const attachmentContext=pi=>pi.on("context",event=>({messages:piCurrentAttachmentContext(event.messages)}));
     const resourceLoader=new sdk.DefaultResourceLoader({
-      extensionFactories:[...todoFallback,budgetGuard],
+      extensionFactories:[...todoFallback,budgetGuard,attachmentContext],
       cwd:scope.directory,agentDir:PI_AGENT_DIR,settingsManager,
       // appendSystemPrompt is supported by the installed Pi ResourceLoader.
       // The previous systemPromptOverride setting was not applied by Pi SDK.
@@ -1210,7 +1230,7 @@ class SdkAgent {
     }
     if((event.type==="message_end"||event.type==="turn_end")&&event.message?.role==="assistant"&&
        (event.message.stopReason==="error"||event.message.errorMessage)){
-      const category=piProviderFailure(event.message);
+      const category=piTurnFailure(event.message,this.session.messages);
       this.lastProviderFailure=category;
       console.warn("[Pi TEST] provider error",this.id.slice(0,15),category);
       const issue=JSON.stringify({type:"pi.provider_error",
@@ -1272,7 +1292,7 @@ class SdkAgent {
           const failed=assistants.some(message=>message.stopReason==="error"||message.errorMessage);
           if(failed){
             const failure=assistants.findLast(message=>message.stopReason==="error"||message.errorMessage);
-            this.lastProviderFailure=piProviderFailure(failure);
+            this.lastProviderFailure=piTurnFailure(failure,messages);
             this.emitUI("provider_error",{kind:this.lastProviderFailure});
           }
           if(!this.runSawAssistantText&&!hasText&&!failed&&!this.lastProviderFailure)this.emitUI("run_outcome",{
@@ -1391,7 +1411,7 @@ class SdkAgent {
           this.queueContinuationActive=false;
           this.keepQueueOnStop=false;
           if(Number(this.session.pendingMessageCount)===0)
-            cleanPiFinishedFiles(this.scope,this.id);
+            this.releaseCompletedAttachments();
           try{await this.clearCredential();}catch{this.close();}
           this.running=null;this.active=false;this.runningModel=null;
           releaseExecution(this);
@@ -1436,7 +1456,7 @@ class SdkAgent {
     }));
     this.running=run;
     run.then(()=>completeAdmission("missing_preflight")).catch(e=>{
-      this.lastProviderFailure=piProviderFailure(e);
+      this.lastProviderFailure=piTurnFailure(e,this.session.messages);
       completeAdmission("rejected");
       for(const res of this.events)try{res.write("data: "+JSON.stringify({
         type:"pi.provider_error",properties:{kind:this.lastProviderFailure}
@@ -1456,7 +1476,7 @@ class SdkAgent {
       }
       // Otherwise remove the customer's runtime API override after settling.
       if(Number(this.session.pendingMessageCount)===0&&!this.queueContinuationActive)
-        cleanPiFinishedFiles(this.scope,this.id);
+        this.releaseCompletedAttachments();
       try{await this.clearCredential();}
       catch{this.close();}
       this.running=null;this.active=false;this.runningModel=null;
@@ -1471,8 +1491,18 @@ class SdkAgent {
     console.info("[Pi TEST] prompt admission",this.id.slice(0,15),disposition);
     return {accepted:true,disposition};
   }
+  releaseCompletedAttachments(){
+    cleanPiFinishedFiles(this.scope,this.id);
+    const state=this.session.agent?.state;
+    if(this.session.isIdle===true&&Array.isArray(state?.messages)&&
+       state.messages.some(message=>message?.role==="user"&&Array.isArray(message.content)&&
+         message.content.some(part=>part?.type==="image")))
+      state.messages=state.messages.map(withoutPiImageBytes);
+  }
   close(){
     if(this.closed)return;this.closed=true;
+    if(!this.active&&!this.running&&!this.queueContinuationActive&&
+       Number(this.session.pendingMessageCount)===0)this.releaseCompletedAttachments();
     this.projectSandbox?.close();
     try{this.session.agent?.abort();}catch{}
     this.clearCredential().catch(()=>{});
@@ -1497,6 +1527,12 @@ function piProviderFailure(value){
   if(/403|forbidden|permission denied|access denied/i.test(raw))return "access_denied";
   if(/timeout|timed out|fetch failed|econn|network unreachable/i.test(raw))return "network";
   return "provider_error";
+}
+function piTurnFailure(value,messages) {
+  const reason=piProviderFailure(value);
+  const sent=messages?.findLast(message=>message?.role==="user");
+  return reason==="provider_error"&&sent?.content?.some?.(part=>part?.type==="image")?
+    "image_turn_failed":reason;
 }
 const budgetApprovalSecret=randomBytes(32);
 function budgetApprovalSignature(scope, sessionId, request){
@@ -1754,6 +1790,8 @@ function piPromptParts(rawParts, scope, sessionId) {
   // Pi workspace and referenced by path for Pi's native tools to inspect.
   const parts=Array.isArray(rawParts)?rawParts:[];
   if(parts.length>100)throw Object.assign(new Error("Too many message parts"),{status:413});
+  if(parts.filter(part=>part?.type==="file").length>10)
+    throw Object.assign(new Error("At most 10 attachments per message"),{status:413});
   const messages=[], images=[], imageNames=[], staged=[], stagedText=new Set();
   let totalInlineBytes=0,totalImagePixels=0;
   try{
@@ -1783,6 +1821,7 @@ function piPromptParts(rawParts, scope, sessionId) {
     if(!match)throw Object.assign(new Error("Unsupported file data. Upload an existing workspace file or an inline attachment."),{status:422});
     const mime=match[1].toLowerCase();
     const data=Buffer.from(match[2],"base64");
+    if(!data.length)throw Object.assign(new Error("Attachment is empty"),{status:422});
     if(data.length>25*1024*1024)
       throw Object.assign(new Error("Attachment exceeds 25 MB"),{status:413});
     totalInlineBytes+=data.length;
@@ -2090,6 +2129,8 @@ function visiblePiMessageText(text){
   return index<0?"":text.slice(index+boundary.length);
 }
 function publicPiStreamEvent(event){
+  // The completed transcript is fetched through mapped history, without attachment bytes.
+  if(event.type==="agent_end")return {type:event.type};
   if(event.type==="message_update"){
     // The SDK includes the growing message in every update. The browser
     // only needs new text until message_end delivers the complete answer.
@@ -2105,9 +2146,10 @@ function publicPiStreamEvent(event){
   const {errorMessage,...safe}=message;
   if(message.role==="user"){
     if(typeof safe.content==="string")safe.content=visiblePiMessageText(safe.content);
-    else if(Array.isArray(safe.content))safe.content=safe.content.map(part=>
-      part?.type==="text"&&typeof part.text==="string"?
-        {...part,text:visiblePiMessageText(part.text)}:part);
+    else if(Array.isArray(safe.content))safe.content=safe.content
+      .filter(part=>part?.type!=="image").map(part=>
+        part?.type==="text"&&typeof part.text==="string"?
+          {...part,text:visiblePiMessageText(part.text)}:part);
   }else if(message.stopReason==="error"||errorMessage){
     safe.content=[];
   }
@@ -2147,7 +2189,7 @@ function mapped(messages, id) {
       role:m.role==="assistant"?"assistant":m.role==="user"?"user":"tool",
       time:{created:Date.now()},
       ...(m.role==="assistant"&&(m.stopReason==="error"||m.errorMessage)
-        ?{error:{name:"ProviderError",kind:piProviderFailure(m)}}:{})},parts}];
+        ?{error:{name:"ProviderError",kind:piTurnFailure(m,messages.slice(0,index))}}:{})},parts}];
   });
 }
 
@@ -2552,7 +2594,7 @@ const server=http.createServer(async(req,res)=>{
         // our UI/worker active flag stale. Never intervene in an SDK run.
         a.active=false;a.runningModel=null;
         // Reap orphaned temporary attachments from completed runs only.
-        cleanPiFinishedFiles(s,a.id);
+        a.releaseCompletedAttachments();
       }
       return json(res,200,{[a.id]:{type:a.active||a.running||executing.has(a)?"busy":"idle",
         pending,model:a.runningModel||null,provider_error:a.lastProviderFailure||null}});
