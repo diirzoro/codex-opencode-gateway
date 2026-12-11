@@ -81,12 +81,13 @@ html,body{height:100%}
   .app-user{display:none}
 }
 @media(max-width:520px){
-  .app-header{padding:8px 10px;gap:6px}
+  .app-shell{grid-template-columns:minmax(0,1fr)}
+  .app-header{padding:8px 10px;gap:6px;flex-wrap:wrap}
   .app-header .header-brand{gap:6px}
   .app-header .opencode-wordmark{width:104px;height:22px}
   .app-header .brand-service{width:34px;height:34px;border-radius:10px}
   .app-header .service-logo{width:22px;height:22px}
-  .app-header .topbar-actions{gap:2px}
+  .app-header .topbar-actions{gap:2px;max-width:100%;flex-wrap:wrap;margin-inline-start:auto}
   .app-header .topbar-actions .icon{width:32px;height:32px}
   .app-header [data-start]{display:none!important}
 }
