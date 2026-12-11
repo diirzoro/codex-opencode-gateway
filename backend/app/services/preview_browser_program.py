@@ -68,6 +68,7 @@ proxy.on("upgrade", (_, socket) => socket.destroy());
   let browser;
   let completed = 0;
   let failedAction;
+  const fixtureDiagnostics = process.env.PREVIEW_BROWSER_FIXTURE === "1";
   try {
     proxy.listen(0, "127.0.0.1");
     await once(proxy, "listening");
@@ -107,7 +108,11 @@ proxy.on("upgrade", (_, socket) => socket.destroy());
           await page.getByText(step.target,{exact:true}).first().waitFor({state:"visible"});
         }
         completed++;
-      } catch { failedAction = step.action; break; }
+      } catch (error) {
+        failedAction = step.action;
+        if (fixtureDiagnostics) console.error(String(error).slice(0, 1200));
+        break;
+      }
     }
     const text = await page.locator("body").innerText();
     const current = new URL(page.url());
@@ -117,7 +122,8 @@ proxy.on("upgrade", (_, socket) => socket.destroy());
     }
     console.log(JSON.stringify({completed, requested:steps.length, path:current.pathname,
       text:text.slice(0,4000), forwarded, failed_action:failedAction, failures:[...failures].slice(0,12)}));
-  } catch {
+  } catch (error) {
+    if (fixtureDiagnostics) console.error(String(error).slice(0, 1200));
     console.log(JSON.stringify({error:phase, forwarded, completed, requested:steps.length, failed_action:failedAction}));
   } finally {
     if (browser) await browser.close().catch(() => {});
