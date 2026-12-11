@@ -2,6 +2,7 @@
 
 PROGRAM = r"""
 const fs = require("node:fs");
+const http = require("node:http");
 const origin = "http://127.0.0.1:8080";
 const base = "/opt/gateway-preview-browser";
 if (!fs.existsSync(base + "/node_modules/playwright") || !fs.existsSync(base + "/chromium")) {
@@ -10,6 +11,44 @@ if (!fs.existsSync(base + "/node_modules/playwright") || !fs.existsSync(base + "
 }
 const { chromium } = require(base + "/node_modules/playwright");
 const steps = JSON.parse(fs.readFileSync(0, "utf8"));
+const transportHeaders = new Set([
+  "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "te", "trailer", "transfer-encoding", "upgrade", "content-length"
+]);
+
+// Use the same direct loopback HTTP path as the working Gateway relay.
+// The backend address is fixed and redirects are left to the browser guard.
+function requestPreview(target, method, browserHeaders, body) {
+  return new Promise((resolve, reject) => {
+    const headers = Object.fromEntries(Object.entries(browserHeaders)
+      .filter(([name]) => !transportHeaders.has(name) && name !== "host"));
+    headers["accept-encoding"] = "identity";
+    if (body) headers["content-length"] = body.length;
+    const request = http.request({
+      hostname:"127.0.0.1", port:8080, path:target.pathname + target.search,
+      method, headers, agent:false
+    }, response => {
+      const chunks = [];
+      let size = 0;
+      response.on("data", chunk => {
+        size += chunk.length;
+        if (size > 4 * 1024 * 1024) response.destroy(new Error("response_limit"));
+        else chunks.push(chunk);
+      });
+      response.on("error", reject);
+      response.on("end", () => {
+        const headers = Object.fromEntries(Object.entries(response.headers)
+          .filter(([name]) => !transportHeaders.has(name))
+          .map(([name, value]) => [name, Array.isArray(value) ? value.join("\n") : value]));
+        resolve({status:response.statusCode,headers,body:Buffer.concat(chunks)});
+      });
+    });
+    const deadline = setTimeout(() => request.destroy(new Error("loopback_timeout")), 4500);
+    request.on("close", () => clearTimeout(deadline));
+    request.on("error", reject);
+    request.end(body);
+  });
+}
 (async () => {
   let phase = "preview_browser_launch_failed";
   let browser;
@@ -31,8 +70,10 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
             (request.isNavigationRequest() && ["iframe", "frame"].includes(destination))) {
           return await route.abort();
         }
-        const response = await route.fetch({ maxRedirects:0, timeout:3500 });
-        await route.fulfill({response});
+        const body = request.postDataBuffer();
+        if (body && body.length > 64 * 1024) return await route.abort();
+        const response = await requestPreview(target, request.method(), await request.allHeaders(), body);
+        await route.fulfill(response);
       } catch {
         await route.abort().catch(() => {});
       }
@@ -41,7 +82,7 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
     const page = await context.newPage();
     context.on("page", other => { if (other !== page) void other.close().catch(() => {}); });
     page.setDefaultTimeout(3500);
-    page.setDefaultNavigationTimeout(5000);
+    page.setDefaultNavigationTimeout(6500);
     const failures = new Set();
     page.on("response", response => {
       if(response.status() >= 400) failures.add(response.status());
@@ -49,7 +90,8 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
     page.on("requestfailed", () => failures.add("request_failed"));
     // Rendering the requested element is checked separately. A slow
     // deferred script must not make an otherwise loaded page unreachable.
-    await page.goto(origin + "/", { waitUntil:"commit" });
+    const initial = await page.goto(origin + "/", { waitUntil:"commit" });
+    if (!initial || initial.status() >= 400) throw new Error("preview_document_unavailable");
     phase = "preview_browser_content_failed";
     let completed = 0;
     for (const step of steps) {
