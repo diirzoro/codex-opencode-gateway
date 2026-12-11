@@ -53,13 +53,15 @@ function requestPreview(target, method, browserHeaders, body) {
 (async () => {
   let phase = "preview_browser_launch_failed";
   let browser;
+  let completed = 0;
+  let failedAction;
+  let documentFailure;
   try {
     browser = await chromium.launch({
       executablePath:base + "/chromium", chromiumSandbox:true, args:["--disable-setuid-sandbox"], headless:true, timeout:8000
     });
     phase = "preview_browser_navigation_failed";
     const context = await browser.newContext({ serviceWorkers:"block", acceptDownloads:false });
-    let documentFailure;
     await context.route("**/*", async route => {
       let phase = "preview_browser_request_failed";
       try {
@@ -75,9 +77,7 @@ function requestPreview(target, method, browserHeaders, body) {
         }
         const body = request.postDataBuffer();
         if (body && body.length > 64 * 1024) return await route.abort();
-        const headers = request.headers();
-        const cookies = await context.cookies(target.href);
-        if (cookies.length) headers.cookie = cookies.map(cookie => cookie.name + "=" + cookie.value).join("; ");
+        const headers = await request.allHeaders();
         phase = "preview_browser_loopback_failed";
         const response = await requestPreview(target, request.method(), headers, body);
         phase = "preview_browser_response_failed";
@@ -107,7 +107,6 @@ function requestPreview(target, method, browserHeaders, body) {
       throw error;
     }
     phase = "preview_browser_content_failed";
-    let completed = 0;
     for (const step of steps) {
       try {
         if (step.action === "navigate") {
@@ -123,15 +122,18 @@ function requestPreview(target, method, browserHeaders, body) {
           await page.getByText(step.target,{exact:true}).first().waitFor({state:"visible"});
         }
         completed++;
-      } catch { break; }
+      } catch { failedAction = step.action; break; }
     }
-    const current = new URL(page.url());
-    if(current.origin !== origin) throw new Error("preview_navigation_ended");
     const text = await page.locator("body").innerText();
+    const current = new URL(page.url());
+    if (current.origin !== origin) {
+      phase = "preview_browser_origin_rejected";
+      throw new Error("preview_navigation_ended");
+    }
     console.log(JSON.stringify({completed, requested:steps.length, path:current.pathname,
-      title:(await page.title()).slice(0,200), text:text.slice(0,4000), failures:[...failures].slice(0,12)}));
+      text:text.slice(0,4000), failed_action:failedAction, failures:[...failures].slice(0,12)}));
   } catch {
-    console.log(JSON.stringify({error:phase}));
+    console.log(JSON.stringify({error:documentFailure || phase, completed, requested:steps.length, failed_action:failedAction}));
   } finally {
     if (browser) await browser.close().catch(() => {});
   }
