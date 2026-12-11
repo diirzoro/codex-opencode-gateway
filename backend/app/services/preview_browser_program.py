@@ -123,7 +123,12 @@ proxy.on("upgrade", (_, socket) => socket.destroy());
     console.log(JSON.stringify({completed, requested:steps.length, path:current.pathname,
       text:text.slice(0,4000), forwarded, failed_action:failedAction, failures:[...failures].slice(0,12)}));
   } catch (error) {
-    if (fixtureDiagnostics) console.error(String(error).slice(0, 1200));
+    if (fixtureDiagnostics) {
+      console.error(String(error).slice(0, 1200));
+      for (const name of ["memory.events", "pids.events"]) {
+        try { console.error(name + " " + fs.readFileSync("/sys/fs/cgroup/" + name, "utf8").trim()); } catch {}
+      }
+    }
     console.log(JSON.stringify({error:phase, forwarded, completed, requested:steps.length, failed_action:failedAction}));
   } finally {
     if (browser) await browser.close().catch(() => {});

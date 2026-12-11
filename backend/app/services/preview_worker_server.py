@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import RLock, Event, Thread, Lock
 
-from .preview_docker_provisioner import DockerProvisioner, PreviewProvisioningError
+from .preview_docker_provisioner import BROWSER_MEMORY_MB, DockerProvisioner, PreviewProvisioningError
 from .preview_worker_archive import extract_into_sandbox
 from .preview_container_spec import ContainerSpec, total_memory_mb, POSTGRES_MEMORY_MB
 from .preview_launch_profiles import PROFILES, LaunchProfile
@@ -87,7 +87,7 @@ class WorkerServer(ThreadingHTTPServer):
                   if job.get('container_id') or job.get('database_id') or job.get('state') == 'launching'
                   or job.get('browser_active')]
         try:
-            return len(active), sum(total_memory_mb(job['spec']) + (256 if job.get('browser_active') else 0) for job in active)
+            return len(active), sum(total_memory_mb(job['spec']) + (BROWSER_MEMORY_MB if job.get('browser_active') else 0) for job in active)
         except (KeyError, TypeError, ValueError, AttributeError):
             # An allocation with an unknown size cannot be reused or ignored.
             return len(active), None
@@ -289,7 +289,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             if any(j.get("browser_active") for j in self.server.jobs.values()):
                 self.reply(429, {"error": "preview_capacity_reached"})
                 return
-            if not self.server._host_admission(preview_ram_mb=256):
+            if not self.server._host_admission(preview_ram_mb=BROWSER_MEMORY_MB):
                 self.reply(503, {"error": "preview_host_headroom_insufficient"})
                 return
             database_id = job.get("database_id")
