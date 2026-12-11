@@ -965,7 +965,8 @@ class SdkAgent {
       readFile:async absolute=>{
         assertProjectAuthority(agent.scope);
         const relative=path.relative(scope.directory,absolute);
-        if(!agent?.budgetInventory?.files.includes(relative)&&!agent?.budgetWritePaths?.has(relative))
+        if(!agent?.budgetInventory?.files.includes(relative)&&!agent?.budgetWritePaths?.has(relative)&&
+           !agent?.attachedTextPaths?.has(relative))
           throw new Error("Analysis can only read indexed files in this project.");
         const result=projectFileRequest(scope,"/file/content",new URLSearchParams({path:relative}));
         return Buffer.from(result.content,"utf8");
@@ -1156,7 +1157,7 @@ class SdkAgent {
   }
   restoreBudgetTools(){
     const tools=this.budgetTools;
-    this.budgetTools=null;this.budgetWritePaths=null;
+    this.budgetTools=null;this.budgetWritePaths=null;this.attachedTextPaths=null;
     if(!tools)return true;
     try{this.session.setActiveToolsByName(tools);return true;}
     catch{this.close();return false;}
@@ -1753,7 +1754,7 @@ function piPromptParts(rawParts, scope, sessionId) {
   // Pi workspace and referenced by path for Pi's native tools to inspect.
   const parts=Array.isArray(rawParts)?rawParts:[];
   if(parts.length>100)throw Object.assign(new Error("Too many message parts"),{status:413});
-  const messages=[], images=[], staged=[];
+  const messages=[], images=[], imageNames=[], staged=[], stagedText=new Set();
   let totalInlineBytes=0,totalImagePixels=0;
   try{
   for(const p of parts) {
@@ -1774,7 +1775,8 @@ function piPromptParts(rawParts, scope, sessionId) {
       const root=path.resolve(scope.directory);
       if(!absolute.startsWith(root+path.sep))
         throw Object.assign(new Error("File is outside the selected workspace"),{status:422});
-      messages.push("Attached workspace file: "+path.relative(root,absolute));
+      messages.push("USER-ATTACHED WORKSPACE FILE: "+JSON.stringify(path.relative(root,absolute))+
+        "\nRead the actual file with available tools. If it cannot be read, say so explicitly without guessing.");
       continue;
     }
     const match=/^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/.exec(source);
@@ -1812,8 +1814,9 @@ function piPromptParts(rawParts, scope, sessionId) {
     if(isImage){
       totalImagePixels+=piImagePixels(data,mime);
       if(images.length>=8||totalImagePixels>32000000)failAttachment("Image count or combined dimensions exceed safe limits");
-      images.push({type:"image",source:{type:"base64",mediaType:mime,data:match[2]}});
-      messages.push("Attached image: "+filename);
+      // Pi SDK ImageContent uses mimeType/data directly, not a provider-specific source wrapper.
+      images.push({type:"image",mimeType:mime,data:match[2]});
+      imageNames.push(filename);
       continue;
     }
     const target=path.join(scope.directory,".pi-uploads",sessionId,randomUUID(),filename);
@@ -1844,14 +1847,35 @@ function piPromptParts(rawParts, scope, sessionId) {
         "If extraction fails, or the PDF contains scanned pages you cannot read, "+
         "say clearly in the user's language that you could NOT read the contents. "+
         "Never infer content from the filename or claim to have read pages.");
-    else messages.push("USER-ATTACHED UTF-8 TEXT FILE: "+filename+" at "+relative+
-      "\nUse Pi's own read tool to inspect the text before summarizing it.");
+    else {
+      stagedText.add(relative);
+      messages.push("USER-ATTACHED UTF-8 TEXT FILE: "+JSON.stringify(filename)+" at "+JSON.stringify(relative)+
+        "\nUse Pi's read tool to inspect the actual text. If reading fails, say so explicitly without guessing.");
+    }
   }
-  return {message:messages.join("\n"),images,staged};
+  return {message:messages.join("\n"),images,imageNames,staged,stagedText};
   }catch(e){
     cleanPiStagedDirectories(scope,sessionId,staged);
     throw e;
   }
+}
+function piModelPrompt(parsed, input) {
+  const {message,images,imageNames}=parsed;
+  if(!images.length)return {message,images,unavailableImages:0};
+  const names=imageNames.map(name=>JSON.stringify(name)).join(", ");
+  if(Array.isArray(input)&&!input.includes("image"))
+    return {
+      message:message+"\nAttached images: "+names+
+        ". The selected model cannot receive image input. No image pixels were sent to this model. "+
+        "Tell the user in their language that you cannot read these images. Do not guess from their names. "+
+        "Continue with any readable documents or other parts of the request.",
+      images:[],unavailableImages:images.length
+    };
+  return {
+    message:message+"\nAttached images: "+names+
+      ". Describe only what you can verify from the actual image input. If you cannot see or read it, say so explicitly.",
+    images,unavailableImages:0
+  };
 }
 // Existing project-file explorer transport. File contents are workspace data,
 // not a second coding agent or Python file processor. The Pi agent itself uses
@@ -2741,9 +2765,8 @@ const server=http.createServer(async(req,res)=>{
          (earlierBudgetPlan&&!reusePlanScope&&earlierBudgetPlan.fingerprint!==budgetProjectInventory(s).fingerprint)))
         return error(res,409,"Project files changed after analysis; review a new plan and estimate","not_submitted");
       const parsed=piPromptParts(b.parts,s,a.id);
-      const {message,images}=parsed;
       unacceptedUpload={scope:s,sessionId:a.id,staged:parsed.staged};
-      if((!message.trim()&&!images.length)||message.length>100000)
+      if((!parsed.message.trim()&&!parsed.images.length)||parsed.message.length>100000)
         return error(res,422,"Prompt required","not_submitted");
       // Only ONE project per account may execute. Busy projects may accept
       // bounded native Pi followUps/steering; a different project is rejected.
@@ -2754,9 +2777,6 @@ const server=http.createServer(async(req,res)=>{
         // A budget stage cannot silently become a queued continuation of a
         // different model, or inherit read-only permissions from another run.
         if(budgetMode||a.budgetStage||!a.running||!a.runningModel)return error(res,409,"Wait for this budget stage to finish before queuing any other prompt","not_submitted");
-        if(images.length&&Array.isArray(a.session.model?.input)&&
-           !a.session.model.input.includes("image"))
-          return error(res,422,"Selected Pi model cannot read images","not_submitted");
         if(a.runningModel?.providerID!==b.model.providerID||
            a.runningModel?.modelID!==b.model.modelID)
           return error(res,409,
@@ -2767,11 +2787,12 @@ const server=http.createServer(async(req,res)=>{
         // A composer agent selection does not create a new agent or project.
         if(!["followUp","steer",undefined].includes(b.queueMode))
           return error(res,422,"Invalid Pi queue mode","not_submitted");
+        const {message,images,unavailableImages}=piModelPrompt(parsed,a.session.model?.input);
         const result=await a.command("queue_prompt",{
           message,images,mode:b.queueMode||"followUp"
         });
         promptDispatched=true;
-        return json(res,200,result);
+        return json(res,200,{...result,...(unavailableImages?{unavailableImages}:{})});
       }
       reserveExecution(a);
       try {
@@ -2792,10 +2813,7 @@ const server=http.createServer(async(req,res)=>{
           earlierBudgetPlan?.fingerprint??budget?.inventoryFingerprint;
         if(reviewedFingerprint&&reviewedFingerprint!==inventory.fingerprint)
           throw Object.assign(new Error("Project files changed; review a new plan and estimate"),{status:409});
-        if(images.length&&Array.isArray(a.session.model?.input)&&
-           !a.session.model.input.includes("image")){
-          throw Object.assign(new Error("Selected Pi model does not support image input; select a vision model"),{status:422});
-        }
+        const {message,images,unavailableImages}=piModelPrompt(parsed,a.session.model?.input);
         a.runningModel={providerID:b.model.providerID,modelID:b.model.modelID};
         // Keep the original Pi command/skill mechanism. Do not invent agents.
         let prompt=message;
@@ -2806,6 +2824,7 @@ const server=http.createServer(async(req,res)=>{
             if(!readOnly.includes("read"))
               throw Object.assign(new Error("Pi read-only tool is not installed"),{status:503});
             a.budgetInventory=inventory;
+            a.attachedTextPaths=parsed.stagedText;
             a.budgetTools=activeTools;
             a.session.setActiveToolsByName(readOnly);
             a.session.sessionManager.appendCustomEntry("gateway-budget-plan",null);
@@ -2834,6 +2853,7 @@ const server=http.createServer(async(req,res)=>{
             const plan=earlierBudgetPlan?.summary||"";
             if(earlierBudgetPlan){
               a.budgetInventory=inventory;
+              a.attachedTextPaths=parsed.stagedText;
               a.budgetTools=a.session.getActiveToolNames();
               a.budgetWritePaths=new Set(earlierBudgetPlan.files);
               a.session.setActiveToolsByName(a.budgetTools.filter(name=>["read","write","edit","project_preview"].includes(name)));
@@ -2882,7 +2902,8 @@ const server=http.createServer(async(req,res)=>{
           return json(res,200,{accepted:true,handled:true,disposition:"handled"});
         }
         if(accepted?.disposition==="queued")
-          return json(res,200,{accepted:true,queued:true,disposition:"queued"});
+          return json(res,200,{accepted:true,queued:true,disposition:"queued",...(unavailableImages?{unavailableImages}:{})});
+        if(unavailableImages)return json(res,200,{accepted:true,unavailableImages});
         res.writeHead(204,{"cache-control":"no-store"});res.end();return;
       } catch(e) {
         // An admitted request owns its reservation through SDK settlement.
