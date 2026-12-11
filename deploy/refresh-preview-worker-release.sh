@@ -138,7 +138,7 @@ probe="$(printf '%s' '[{"action":"click","role":"link","target":"Open fixture lo
   --security-opt apparmor=opencode-preview-browser --security-opt "seccomp=$browser_seccomp" \
   --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 128 \
   --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$browser_image" -e "$program")"
-python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["completed"]==3 and r["path"]=="/dashboard" and "Gateway browser dashboard" in r["text"]' "$probe"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r.get("completed")==3 and r.get("path")=="/dashboard" and "Gateway browser dashboard" in r.get("text",""), {key:r[key] for key in ("error","completed","requested","failures") if key in r}' "$probe"
 echo 'PREVIEW_BROWSER_SIDECAR_PROBE=PASS'
 docker_worker rm -f "$fixture_id" >/dev/null
 fixture_id=

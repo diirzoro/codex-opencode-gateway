@@ -46,7 +46,8 @@ function requestPreview(target, method, browserHeaders, body) {
     const deadline = setTimeout(() => request.destroy(new Error("loopback_timeout")), 4500);
     request.on("close", () => clearTimeout(deadline));
     request.on("error", reject);
-    request.end(body);
+    if (body) request.end(body);
+    else request.end();
   });
 }
 (async () => {
@@ -58,7 +59,9 @@ function requestPreview(target, method, browserHeaders, body) {
     });
     phase = "preview_browser_navigation_failed";
     const context = await browser.newContext({ serviceWorkers:"block", acceptDownloads:false });
+    let documentFailure;
     await context.route("**/*", async route => {
+      let phase = "preview_browser_request_failed";
       try {
         const request = route.request();
         const target = new URL(request.url());
@@ -72,9 +75,15 @@ function requestPreview(target, method, browserHeaders, body) {
         }
         const body = request.postDataBuffer();
         if (body && body.length > 64 * 1024) return await route.abort();
-        const response = await requestPreview(target, request.method(), await request.allHeaders(), body);
+        const headers = request.headers();
+        const cookies = await context.cookies(target.href);
+        if (cookies.length) headers.cookie = cookies.map(cookie => cookie.name + "=" + cookie.value).join("; ");
+        phase = "preview_browser_loopback_failed";
+        const response = await requestPreview(target, request.method(), headers, body);
+        phase = "preview_browser_response_failed";
         await route.fulfill(response);
       } catch {
+        if (route.request().isNavigationRequest()) documentFailure = phase;
         await route.abort().catch(() => {});
       }
     });
@@ -90,8 +99,13 @@ function requestPreview(target, method, browserHeaders, body) {
     page.on("requestfailed", () => failures.add("request_failed"));
     // Rendering the requested element is checked separately. A slow
     // deferred script must not make an otherwise loaded page unreachable.
-    const initial = await page.goto(origin + "/", { waitUntil:"commit" });
-    if (!initial || initial.status() >= 400) throw new Error("preview_document_unavailable");
+    try {
+      const initial = await page.goto(origin + "/", { waitUntil:"commit" });
+      if (!initial || initial.status() >= 400) throw new Error("preview_document_unavailable");
+    } catch (error) {
+      if (documentFailure) phase = documentFailure;
+      throw error;
+    }
     phase = "preview_browser_content_failed";
     let completed = 0;
     for (const step of steps) {
