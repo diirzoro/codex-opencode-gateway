@@ -243,9 +243,13 @@ class DockerProvisioner:
                 self._call(("rm", "--force", cid), timeout=4)
             except PreviewProvisioningError:
                 pass
-            return {"error": "preview_browser_unavailable"}
-        except (subprocess.SubprocessError, OSError, ValueError):
-            return {"error": "preview_browser_unavailable"}
+            return {"error": "preview_browser_timed_out"}
+        except subprocess.CalledProcessError as exc:
+            return {"error": docker_failure_code(exc.stderr)}
+        except OSError:
+            return {"error": "preview_browser_process_failed"}
+        except ValueError:
+            return {"error": "preview_browser_invalid_result"}
 
     def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None, family='python'):
         """Fixed loopback relay. Only ephemeral sandbox cookies; never browser/account cookies."""

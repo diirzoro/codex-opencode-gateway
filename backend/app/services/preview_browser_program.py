@@ -11,29 +11,37 @@ if (!fs.existsSync(base + "/node_modules/playwright") || !fs.existsSync(base + "
 const { chromium } = require(base + "/node_modules/playwright");
 const steps = JSON.parse(fs.readFileSync(0, "utf8"));
 (async () => {
-  const browser = await chromium.launch({
-    executablePath:base + "/chromium", chromiumSandbox:true, args:["--disable-setuid-sandbox"], headless:true, timeout:8000
-  });
+  let phase = "preview_browser_launch_failed";
+  let browser;
   try {
+    browser = await chromium.launch({
+      executablePath:base + "/chromium", chromiumSandbox:true, args:["--disable-setuid-sandbox"], headless:true, timeout:8000
+    });
+    phase = "preview_browser_navigation_failed";
     const context = await browser.newContext({ serviceWorkers:"block", acceptDownloads:false });
     await context.route("**/*", async route => {
-      const target = new URL(route.request().url());
-      const navigation = route.request().isNavigationRequest();
-      if (target.origin !== origin || target.username || target.password ||
-          (navigation && route.request().frame().parentFrame())) {
-        return route.abort();
-      }
       try {
+        const request = route.request();
+        const target = new URL(request.url());
+        // A navigation request can precede frame creation. Use the browser's
+        // destination header to reject child-frame navigations without asking
+        // Playwright for a frame that may not yet exist.
+        const destination = request.headers()["sec-fetch-dest"];
+        if (target.origin !== origin || target.username || target.password ||
+            (request.isNavigationRequest() && ["iframe", "frame"].includes(destination))) {
+          return await route.abort();
+        }
         const response = await route.fetch({ maxRedirects:0, timeout:3500 });
         await route.fulfill({response});
       } catch {
-        await route.abort();
+        await route.abort().catch(() => {});
       }
     });
     await context.routeWebSocket("**/*", socket => socket.close());
     const page = await context.newPage();
     context.on("page", other => { if (other !== page) void other.close().catch(() => {}); });
     page.setDefaultTimeout(3500);
+    page.setDefaultNavigationTimeout(3500);
     const failures = new Set();
     page.on("response", response => {
       if(response.status() >= 400) failures.add(response.status());
@@ -63,6 +71,10 @@ const steps = JSON.parse(fs.readFileSync(0, "utf8"));
     const text = await page.locator("body").innerText();
     console.log(JSON.stringify({completed, requested:steps.length, path:current.pathname,
       title:(await page.title()).slice(0,200), text:text.slice(0,4000), failures:[...failures].slice(0,12)}));
-  } finally { await browser.close(); }
-})().catch(() => { console.log(JSON.stringify({error:"preview_browser_unavailable"})); });
+  } catch {
+    console.log(JSON.stringify({error:phase}));
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+  }
+})();
 """
