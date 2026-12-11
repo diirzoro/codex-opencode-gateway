@@ -218,15 +218,16 @@
         void refresh();
       }
     }
-    const host = document.querySelector('#app-header .topbar-actions');
+    const host = document.querySelector('#workspacePage.active .project-bar') ||
+      document.querySelector('#app-header .topbar-actions');
     if (host && !bell) {
       bell = element('button', '', 'icon gateway-notification-bell');
       bell.type = 'button';
       bell.innerHTML = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>';
       bell.append(element('small'));
       bell.onclick = openPanel;
-      host.append(bell);
     }
+    if (bell && host && bell.parentElement !== host) host.append(bell);
     paint();
     render();
   };
