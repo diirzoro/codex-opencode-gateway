@@ -593,6 +593,13 @@
           if(!finished){liveTools.set(callId,{file});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
           const names={read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),bash:label("Running command","جارٍ تشغيل أمر"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
           markActivity((finished?(p.isError?label("Tool failed","تعذرت الأداة"):label("Tool completed","اكتملت الأداة")):(names[tool]||label("Running tool","جارٍ تشغيل أداة")))+ " · "+(file||tool));
+          if(tool==="project_preview"&&args.operation==="browse"&&!finished)
+            markActivity(label("Testing in the preview browser","جارٍ الاختبار في متصفح المعاينة"));
+          if(tool==="project_preview"&&finished&&p.result?.details?.operation==="browse"){
+            const result=p.result.details;
+            if(Number.isInteger(result.completed)&&Number.isInteger(result.requested))
+              markActivity(label("Preview browser steps completed","الخطوات المنفذة في متصفح المعاينة")+" · "+result.completed+"/"+result.requested);
+          }
           const operation=tool==="read"?"inspected":"changed";
           window.renderWorkspaceEventLine?.("activity",{
             native:true,workspace_id:row.workspace_id,

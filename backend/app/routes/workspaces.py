@@ -578,8 +578,9 @@ agent_preview_router = APIRouter(prefix="/api/pi", tags=["preview"])
 class AgentPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login_id: uuid.UUID
-    operation: Literal["start", "status"]
+    operation: Literal["start", "status", "browse"]
     expires: int
+    browser_steps: str = Field(default="", max_length=7000)
 
 
 @agent_preview_router.post("/workspaces/{workspace_id}/preview")
@@ -594,6 +595,10 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     if len(secret) < 32 or not re.fullmatch(r"[0-9a-f]{64}", signature):
         raise HTTPException(401, "Preview authorization required")
     message = f"preview-v1:{workspace_id}:{body.login_id}:{body.operation}:{body.expires}"
+    if body.operation == "browse":
+        message += ":" + hashlib.sha256(body.browser_steps.encode()).hexdigest()
+    elif body.browser_steps:
+        raise HTTPException(422, "Unexpected browser steps")
     expected = hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
     now = time.time()
     if not hmac.compare_digest(signature, expected) or not now <= body.expires <= now + 60:
@@ -606,6 +611,24 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     access = access_payload(db, login.user)
     if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
+
+    if body.operation == "browse":
+        import json
+        from ..services import preview_access
+        from ..services.preview_worker_client import PreviewWorkerUnavailable
+        try:
+            steps = json.loads(body.browser_steps)
+        except ValueError as error:
+            raise HTTPException(422, "Invalid browser steps") from error
+        if not isinstance(steps, list) or len(steps) > 6:
+            raise HTTPException(422, "Invalid browser steps")
+        lease = preview_access._lease(workspace)
+        try:
+            return preview_runner._worker().request("browser", {
+                "job_id": str(workspace.id), "browser_lease": lease, "steps": steps,
+            })
+        except PreviewWorkerUnavailable:
+            return {"state": "blocked", "reason": "preview_browser_unavailable"}
 
     from ..services import github_preview_jobs
     state = github_preview_jobs.status(db, login.user, workspace)

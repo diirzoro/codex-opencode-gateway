@@ -7,6 +7,10 @@ source_root="$1"
 root=/opt/opencode-preview-test
 unit=opencode-preview-worker-test.service
 envfile=/etc/opencode-preview-worker-test.env
+browser_image=sha256:95f945f091ca8c3b1514d793a4905580c9237552e50a8947c0fdff7c9ad6bf0c
+browser_profile=/etc/apparmor.d/opencode-preview-browser
+browser_seccomp=/etc/opencode-preview-browser-seccomp.json
+release_deploy="${source_root%/backend/app}/deploy"
 socket=unix:///run/preview-worker/docker.sock
 [[ "$source_root" == /home/tahir/opencode-gateway-release/backend/app ]] || exit 2
 [[ -d "$source_root/services" && -d "$root/app/services" && ! -L "$root" && ! -L "$root/app" && -f "$envfile" && ! -L "$envfile" ]] || exit 3
@@ -18,8 +22,18 @@ docker_worker() { runuser -u preview-worker -- docker -H "$socket" "$@"; }
 # provisioning operation, never a download from a preview or deployment.
 pg="$(docker_worker image inspect postgres:16-alpine --format '{{.Id}}')"
 [[ "$pg" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 4
+[[ "$(docker_worker image inspect --format '{{.Id}}' "$browser_image")" == "$browser_image" ]] || {
+  echo 'Verified browser image is unavailable in the preview daemon' >&2
+  exit 4
+}
+for file in "$browser_profile" "$browser_seccomp"; do
+  [[ ! -L "$file" ]] || exit 4
+done
 if diff -qr -x __pycache__ -x '*.pyc' "$source_root" "$root/app" >/dev/null &&
-   grep -Fxq "PREVIEW_IMAGE_POSTGRES=$pg" "$envfile"; then
+   grep -Fxq "PREVIEW_IMAGE_POSTGRES=$pg" "$envfile" &&
+   grep -Fxq "PREVIEW_BROWSER_IMAGE=$browser_image" "$envfile" &&
+   cmp -s "$release_deploy/apparmor-preview-browser" "$browser_profile" &&
+   cmp -s "$release_deploy/preview-browser-seccomp.json" "$browser_seccomp"; then
   echo "Preview worker already matches release; no restart or downloads"
   exit 0
 fi
@@ -30,6 +44,8 @@ stage="$(mktemp -d "$root/.release.XXXXXX")"
 backup="$(mktemp -d "$root/.rollback.XXXXXX")"
 chmod 700 "$stage" "$backup"
 changed=0
+browser_changed=0
+fixture_id=
 finish() {
   rc=$?
   trap - EXIT
@@ -43,6 +59,21 @@ finish() {
     systemctl start "$unit" || true
     echo "Preview update failed; rollback attempted" >&2
   fi
+  if [[ -n "$fixture_id" ]]; then docker_worker rm -f "$fixture_id" >/dev/null 2>&1 || true; fi
+  if [[ "$rc" != 0 && "$browser_changed" == 1 ]]; then
+    if [[ -f "$backup/browser-apparmor" ]]; then
+      cp -a -- "$backup/browser-apparmor" "$browser_profile"
+      apparmor_parser -r "$browser_profile" || true
+    else
+      apparmor_parser -R "$browser_profile" || true
+      rm -f -- "$browser_profile"
+    fi
+    if [[ -f "$backup/browser-seccomp" ]]; then
+      cp -a -- "$backup/browser-seccomp" "$browser_seccomp"
+    else
+      rm -f -- "$browser_seccomp"
+    fi
+  fi
   rm -rf -- "$stage"
   if [[ "$rc" == 0 ]]; then rm -rf -- "$backup"; fi
   exit "$rc"
@@ -53,16 +84,46 @@ chown -R root:root "$stage/app"
 chmod -R a+rX "$stage/app"
 python3 -m compileall -q "$stage/app"
 cp -a -- "$envfile" "$backup/worker.env"
+if [[ -f "$browser_profile" ]]; then cp -a -- "$browser_profile" "$backup/browser-apparmor"; fi
+if [[ -f "$browser_seccomp" ]]; then cp -a -- "$browser_seccomp" "$backup/browser-seccomp"; fi
+browser_changed=1
+install -o root -g root -m 0644 "$release_deploy/apparmor-preview-browser" "$browser_profile"
+install -o root -g root -m 0644 "$release_deploy/preview-browser-seccomp.json" "$browser_seccomp"
+apparmor_parser -r "$browser_profile"
+
+# Exercise the same two-container path as a model, against a disposable HTTP fixture.
+fixture_id="$(docker_worker run --detach --rm --pull never --network none --read-only \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+  --security-opt apparmor=opencode-preview --memory 128m --memory-swap 128m --pids-limit 32 \
+  --entrypoint node "$browser_image" -e 'require("node:http").createServer((_req,res)=>res.end("<h1>Gateway browser acceptance</h1>")).listen(8080,"127.0.0.1")')"
+[[ "$fixture_id" =~ ^[0-9a-f]{64}$ ]] || exit 4
+program="$(python3 - "$source_root/services/preview_browser_program.py" <<'PROGRAM'
+import runpy, sys
+print(runpy.run_path(sys.argv[1])["PROGRAM"])
+PROGRAM
+)"
+probe="$(printf '%s' '[{"action":"expect","target":"Gateway browser acceptance"}]' | timeout 42 \
+  runuser -u preview-worker -- docker -H "$socket" run --rm -i --pull never --network "container:$fixture_id" --read-only \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+  --security-opt apparmor=opencode-preview-browser --security-opt "seccomp=$browser_seccomp" \
+  --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 128 \
+  --tmpfs /tmp:rw,nosuid,noexec,size=64m --env HOME=/tmp --entrypoint node "$browser_image" -e "$program")"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["completed"]==1 and "Gateway browser acceptance" in r["text"]' "$probe"
+echo 'PREVIEW_BROWSER_SIDECAR_PROBE=PASS'
+docker_worker rm -f "$fixture_id" >/dev/null
+fixture_id=
+# Never interrupt a preview that started while the browser fixture was running.
+[[ -z "$(docker_worker ps -q --filter label=opencode.preview.managed=true)" ]] || exit 5
 systemctl stop "$unit"
 changed=1
 mv "$root/app" "$backup/app"
 mv "$stage/app" "$root/app"
-python3 - "$envfile" "$pg" <<'PY'
+python3 - "$envfile" "$pg" "$browser_image" <<'PY'
 import os, stat, sys, tempfile
 from pathlib import Path
 p=Path(sys.argv[1]); info=p.stat()
-rows=[line for line in p.read_text().splitlines() if line.split('=',1)[0].strip()!='PREVIEW_IMAGE_POSTGRES']
-rows.append('PREVIEW_IMAGE_POSTGRES='+sys.argv[2])
+rows=[line for line in p.read_text().splitlines() if line.split('=',1)[0].strip() not in {'PREVIEW_IMAGE_POSTGRES','PREVIEW_BROWSER_IMAGE'}]
+rows.extend(('PREVIEW_IMAGE_POSTGRES='+sys.argv[2], 'PREVIEW_BROWSER_IMAGE='+sys.argv[3]))
 fd,tmp=tempfile.mkstemp(dir=p.parent,prefix='.preview-env-')
 try:
     with os.fdopen(fd,'w') as f:f.write('\n'.join(rows)+'\n')

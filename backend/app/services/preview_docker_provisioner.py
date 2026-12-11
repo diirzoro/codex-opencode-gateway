@@ -179,6 +179,74 @@ class DockerProvisioner:
         except (ValueError, TypeError) as exc:
             raise PreviewProvisioningError("Application returned an invalid response") from exc
 
+    def browse(self, container_id, job_id, steps, *, database_id=None):
+        """Run one temporary browser in the job’s offline network namespace."""
+        import json
+        import os
+        from .preview_browser_program import PROGRAM
+
+        self._require_owned(container_id, job_id)
+        if not isinstance(steps, list) or len(steps) > 6:
+            raise PreviewProvisioningError("Invalid preview browser steps")
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step.get("target"), str) or not 0 < len(step["target"]) <= 300:
+                raise PreviewProvisioningError("Invalid preview browser target")
+            action = step.get("action")
+            if action == "navigate":
+                valid = set(step) == {"action", "target"} and step["target"].startswith("/") and not step["target"].startswith("//")
+            elif action == "click":
+                valid = set(step) == {"action", "target", "role"} and step.get("role") in ("button", "link", "tab", "option", "checkbox", "radio")
+            elif action == "fill":
+                valid = set(step) == {"action", "target", "value"} and isinstance(step.get("value"), str) and len(step["value"]) <= 512
+            else:
+                valid = action == "expect" and set(step) == {"action", "target"}
+            if not valid:
+                raise PreviewProvisioningError("Invalid preview browser action")
+        image = os.environ.get("PREVIEW_BROWSER_IMAGE", "")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+            return {"error": "preview_browser_not_installed"}
+        network_owner = database_id or container_id
+        self._require_owned(network_owner, job_id)
+        network_mode = self._call(("inspect", "--format", "{{.HostConfig.NetworkMode}}", container_id))
+        if database_id:
+            if network_mode != f"container:{database_id}" or self._call(
+                ("inspect", "--format", "{{.HostConfig.NetworkMode}}", database_id)
+            ) != "none":
+                raise PreviewProvisioningError("Preview database network is not offline")
+        elif network_mode != "none":
+            raise PreviewProvisioningError("Preview network is not offline")
+        name = "preview-browser-" + job_id
+        try:
+            result = self.run(
+                (self.docker_binary, "run", "--rm", "-i", "--pull", "never", "--name", name,
+                 "--label", "opencode.preview.managed=true", "--label", f"opencode.preview.job={job_id}",
+                 "--network", f"container:{network_owner}", "--read-only", "--user", "10001:10001",
+                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                 "--security-opt", "apparmor=opencode-preview-browser",
+                 "--security-opt", "seccomp=/etc/opencode-preview-browser-seccomp.json",
+                 "--memory", "256m", "--memory-swap", "256m", "--cpus", "0.5", "--pids-limit", "128",
+                 "--tmpfs", "/tmp:rw,nosuid,noexec,size=64m", "--env", "HOME=/tmp",
+                 "--entrypoint", "node", image, "-e", PROGRAM),
+                input=json.dumps(steps), capture_output=True, text=True, check=True, timeout=36,
+            )
+            if len(result.stdout) > 32768:
+                raise ValueError("Browser result exceeds limit")
+            payload = json.loads(result.stdout)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid browser result")
+            return payload
+        except subprocess.TimeoutExpired:
+            # Docker can outlive the CLI. Only remove this job's verified browser.
+            try:
+                cid = self._call(("inspect", "--format", "{{.Id}}", name), timeout=4)
+                self._require_owned(cid, job_id)
+                self._call(("rm", "--force", cid), timeout=4)
+            except PreviewProvisioningError:
+                pass
+            return {"error": "preview_browser_unavailable"}
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return {"error": "preview_browser_unavailable"}
+
     def fetch_sandbox_api(self, container_id, job_id, path, *, method='GET', encoded='', content_type='', authorization='', cookie_jar=None, family='python'):
         """Fixed loopback relay. Only ephemeral sandbox cookies; never browser/account cookies."""
         import base64,json

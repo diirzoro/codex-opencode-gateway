@@ -26,7 +26,7 @@ class PreviewWorkerClient:
             raise PreviewWorkerUnavailable("Test worker endpoint or credentials invalid")
 
     def request(self, operation: str, payload: dict) -> dict:
-        if operation not in ("prepare", "start", "stop", "status", "logs", "fetch"):
+        if operation not in ("prepare", "start", "stop", "status", "logs", "fetch", "browser"):
             raise ValueError("Unknown worker operation")
         body = json.dumps(payload, separators=(",", ":")).encode()
         if len(body) > 136 * 1024 * 1024:
@@ -37,7 +37,7 @@ class PreviewWorkerClient:
                      "Content-Type": "application/json"}, method="POST")
         # A snapshot transfer and an application readiness check take longer
         # than a status ping. The previous 8s global timeout hid both failures.
-        timeout = {"prepare": 60.0, "start": 240.0, "fetch": 20.0, "stop": 75.0}.get(operation, self.timeout)
+        timeout = {"prepare": 60.0, "start": 240.0, "fetch": 20.0, "browser": 42.0, "stop": 75.0}.get(operation, self.timeout)
         limit = 3*1024*1024 if operation == "fetch" else 65536
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
