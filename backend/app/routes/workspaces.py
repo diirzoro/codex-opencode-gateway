@@ -566,7 +566,20 @@ def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_u
     from ..services.github_preview_jobs import start
     workspace=manager.owned(db,Workspace,workspace_id,user.id)
     from ..services.preview_npm_cache import user_dependency_limits
-    return start(db, user, workspace, fresh=fresh, limits=user_dependency_limits(db, user), prebuilt=prebuilt, external_approved=external_approved)
+    return _preview_outcome(db, user, workspace, start, fresh=fresh,
+                            limits=user_dependency_limits(db, user), prebuilt=prebuilt,
+                            external_approved=external_approved)
+
+
+def _preview_outcome(db, user, workspace, operation, **options):
+    from ..services.notification_alerts import record_preview_outcome
+    try:
+        result = operation(db, user, workspace, **options)
+    except HTTPException as error:
+        record_preview_outcome(db, user.id, workspace.id, error=error)
+        raise
+    record_preview_outcome(db, user.id, workspace.id, result=result)
+    return result
 
 
 # Pi calls this narrow endpoint with a short-lived signature bound to the

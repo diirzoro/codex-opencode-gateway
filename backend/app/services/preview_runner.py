@@ -239,6 +239,7 @@ def _start(workspace, *, info, fresh=False, limits=None, resource_limits=None, r
                     'code': 'preview_packages_not_cached',
                     'message': str(exc),
                     'approval_pending': bool(row and row.get("state") == "pending"),
+                    'approval_rejected': bool(row and row.get("state") == "rejected"),
                     'source_digest': row["source_digest"] if row else None,
                 }) from exc
             except PackagePreparationError as exc:raise HTTPException(422,str(exc)) from exc

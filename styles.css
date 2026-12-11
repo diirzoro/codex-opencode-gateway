@@ -2439,3 +2439,7 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 
 .provider-secret-input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 .provider-key-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.gateway-notification-actions{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px;align-items:center;}
+.gateway-notification-actions select{font:inherit;max-width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);}
+.gateway-notification-item p{margin:2px 0;}
+.gateway-notification-item .gateway-notification-actions{margin-block:4px 0;}

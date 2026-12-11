@@ -243,7 +243,8 @@ def finish(db,challenge,ticket,code):
     from ..models import AccountAudit
     try:
         db.add(user);db.flush()
-        db.add(AccountAudit(subject_id=user.id,action='account.email_verified'))
+        db.add(AccountAudit(subject_id=user.id, action='account.email_verified',
+                            notification_details={'new_registration': True}))
         db.delete(row);db.commit()
     except IntegrityError:
         db.rollback()
