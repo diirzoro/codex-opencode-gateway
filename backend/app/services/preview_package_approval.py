@@ -5,6 +5,7 @@ workspace revision and checks its entitlement, capacity and dependency limits.
 No download is started by a customer preview request.
 """
 from contextlib import contextmanager
+from functools import lru_cache
 import fcntl
 import hashlib
 import io
@@ -138,7 +139,8 @@ def request(workspace, snapshot, info):
     with _locked() as root:
         path = root / (workspace_id + ".json")
         existing = _load(path)
-        if existing and existing["source_digest"] == digest and existing["state"] == "pending":
+        if (existing and existing["source_digest"] == digest and
+                existing["state"] in {"pending", "rejected"}):
             return existing
         pending = 0
         for entry in root.glob("*.json"):
@@ -165,6 +167,49 @@ def list_requests():
     return sorted(rows, key=lambda row: row["requested_at"], reverse=True)
 
 
+@lru_cache(maxsize=1)
+def _notification_snapshot(root, directory_version):
+    # Writers replace files atomically, updating the directory timestamp.
+    rows = []
+    for entry in root.glob("*.json"):
+        row = _load(entry)
+        if row and row.get("state") in {"pending", "approved", "rejected"}:
+            rows.append({key: row[key] for key in (
+                "workspace_id", "user_id", "state", "requested_at", "approved_at", "rejected_at"
+            ) if key in row})
+    return sorted(rows, key=lambda row: row.get("approved_at") or
+                  row.get("rejected_at") or row["requested_at"], reverse=True)
+
+
+def notification_requests(user_id):
+    root = settings.runtime_root / "preview-package-requests"
+    if root.is_symlink():
+        raise OSError("Invalid package request directory")
+    try:
+        version = root.stat().st_mtime_ns
+    except FileNotFoundError:
+        return []
+    cutoff = time.time() - TTL
+    return [row for row in _notification_snapshot(root, version)
+            if row["requested_at"] > cutoff and (user_id is None or row["user_id"] == str(user_id))]
+
+
+def reject(actor, workspace_id, source_digest):
+    if actor.role not in {"admin", "owner"}:
+        raise HTTPException(403, "Administrator access required")
+    with _approval_lock(), _locked() as root:
+        path = root / (str(workspace_id) + ".json")
+        row = _load(path)
+        if not row or row["source_digest"] != source_digest:
+            raise HTTPException(409, "Package request changed or expired")
+        if row["state"] == "approved":
+            raise HTTPException(409, "Package request is already approved")
+        if row["state"] == "pending":
+            row.update(state="rejected", rejected_at=time.time())
+            _write(path, row)
+        return row
+
+
 def approve(db, actor, workspace_id, source_digest):
     from ..models import User, Workspace
     from . import preview_runner, preview_snapshot, storage_policy
@@ -184,6 +229,8 @@ def approve(db, actor, workspace_id, source_digest):
                 raise HTTPException(409, "Package request changed or expired")
             if row["state"] == "approved":
                 return row
+            if row["state"] != "pending":
+                raise HTTPException(409, "Package request is no longer pending")
         workspace = db.get(Workspace, workspace_id)
         if workspace is None or workspace.status != "ready" or str(workspace.user_id) != row["user_id"]:
             raise HTTPException(409, "Workspace is no longer eligible")

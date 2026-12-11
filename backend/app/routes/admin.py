@@ -1813,3 +1813,10 @@ def approve_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageAppro
                              actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import preview_package_approval
     return preview_package_approval.approve(db, actor, workspace_id, data.source_digest)
+
+
+@router.post("/preview-package-requests/{workspace_id}/reject")
+def reject_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
+                            actor: User = Depends(require_admin)):
+    from ..services import preview_package_approval
+    return preview_package_approval.reject(actor, workspace_id, data.source_digest)

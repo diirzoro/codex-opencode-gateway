@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, String, Text, Boolean, func
+from sqlalchemy import DateTime, ForeignKey, String, Text, Boolean, JSON, func
 from sqlalchemy.orm import Mapped, mapped_column
 from ..database import Base
 
@@ -19,6 +19,7 @@ class AccountAudit(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     subject_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'), nullable=True, index=True)
     action: Mapped[str] = mapped_column(String(80))
+    notification_details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class PasswordReset(Base):

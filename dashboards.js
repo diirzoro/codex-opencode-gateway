@@ -2182,6 +2182,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
                     await startPreview({fresh,prebuilt});
                     return;
                   }
+                  if(approval.state==='rejected'){
+                    setPreviewState('blocked');
+                    previewStatus.textContent=tr('The administrator declined the package request for this revision.','رفض المدير طلب المكتبات لهذا الإصدار.');
+                    return;
+                  }
                   if(approval.state!=='pending')break;
                 }
                 setPreviewState('blocked');
@@ -2269,7 +2274,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         }
         throw staticError;
       }
-    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');if(error.detail?.code==='preview_dependency_limit')showPreviewCapacity(error.detail,previewRevision);else if(error.detail?.code==='preview_packages_not_cached')previewStatus.textContent=tr('A required package is missing from the shared library. Ask support to prepare it for preview.','إحدى حزم المشروع غير متوفرة في المكتبة المشتركة. تواصل مع الدعم لتجهيزها للمعاينة.');else previewStatus.textContent=error.message;}}
+    }catch(error){if(activeWorkspace?.id===id&&previewRevision===revision){clearPreview();setPreviewState('error');if(error.detail?.code==='preview_dependency_limit')showPreviewCapacity(error.detail,previewRevision);else if(error.detail?.approval_rejected)previewStatus.textContent=tr('The administrator declined the package request for this revision.','رفض المدير طلب المكتبات لهذا الإصدار.');else if(error.detail?.code==='preview_packages_not_cached')previewStatus.textContent=tr('A required package is missing from the shared library. Ask support to prepare it for preview.','إحدى حزم المشروع غير متوفرة في المكتبة المشتركة. تواصل مع الدعم لتجهيزها للمعاينة.');else previewStatus.textContent=error.message;}}
   }
   function showPreviewCapacity(limit, revision){
     const count=limit.metric==='packages';

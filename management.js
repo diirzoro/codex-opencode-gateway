@@ -208,6 +208,8 @@
 
   async function previewPackageApprovals(body){
     const box=section(body,tr('Shared preview library approvals','موافقات مكتبة المعاينة المشتركة'));
+    box.id='previewPackageApprovals';
+    const states={approved:['Approved','معتمد'],pending:['Pending','بانتظار الموافقة'],rejected:['Declined','مرفوض']};
     const list=node('div'), status=node('p');
     status.setAttribute('role','status');
     const endpoint='/api/admin/preview-package-requests';
@@ -217,7 +219,7 @@
       if(!requests.length){list.append(node('p',tr('No package requests','لا توجد طلبات مكتبات')));return;}
       for(const request of requests){
         const details=node('details'), count=request.packages?.length||0;
-        details.append(node('summary',request.framework+' · '+request.workspace_id+' · '+count+' · '+(request.state==='approved'?tr('Approved','معتمد'):tr('Pending','بانتظار الموافقة'))));
+        details.append(node('summary',request.framework+' · '+request.workspace_id+' · '+count+' · '+tr(...(states[request.state]||states.pending))));
         const packages=node('ul');
         for(const item of request.packages||[]){
           packages.append(node('li',item.package+(item.version?' @ '+item.version:'')+' · '+(item.reason==='registry_metadata'?tr('Registry metadata required','بيانات السجل مطلوبة'):tr('Archive missing','الأرشيف غير موجود'))));
@@ -232,6 +234,11 @@
               status.textContent=tr('Verified packages: ','عدد المكتبات المتحقق منها: ')+result.verified_packages;
               await refresh();
             }catch(error){status.textContent=error.message;throw error;}
+          }),button(tr('Decline request','رفض الطلب'),async()=>{
+            if(!await window.confirmAction(tr('Decline the package request for this project revision?','رفض طلب المكتبات لهذا الإصدار من المشروع؟')))return;
+            await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/reject',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true})});
+            status.textContent=tr('Package request declined.','رُفض طلب المكتبات.');
+            await refresh();
           }));
         }
         list.append(details);
