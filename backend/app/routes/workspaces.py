@@ -627,8 +627,13 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             return preview_runner._worker().request("browser", {
                 "job_id": str(workspace.id), "browser_lease": lease, "steps": steps,
             })
-        except PreviewWorkerUnavailable:
-            return {"state": "blocked", "reason": "preview_browser_unavailable"}
+        except PreviewWorkerUnavailable as exc:
+            retryable_reasons = {
+                "not_running", "stale_preview_lease", "preview_capacity_reached",
+                "preview_host_headroom_insufficient",
+            }
+            reason = exc.code if exc.code in retryable_reasons else "preview_browser_unavailable"
+            return {"state": "blocked", "reason": reason}
 
     from ..services import github_preview_jobs
     state = github_preview_jobs.status(db, login.user, workspace)

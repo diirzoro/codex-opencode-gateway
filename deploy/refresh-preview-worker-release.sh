@@ -12,6 +12,12 @@ browser_profile=/etc/apparmor.d/opencode-preview-browser
 browser_seccomp=/etc/opencode-preview-browser-seccomp.json
 release_deploy="${source_root%/backend/app}/deploy"
 socket=unix:///run/preview-worker/docker.sock
+daemon_unit=opencode-preview-docker-test.service
+runtime_slice="user-$(id -u preview-worker).slice"
+# 768 MiB project reservation, 256 MiB browser and 256 MiB runtime overhead.
+browser_runtime_limit=$((1280 * 1024 * 1024))
+daemon_limit_path="/sys/fs/cgroup/system.slice/$daemon_unit/memory.max"
+slice_limit_path="/sys/fs/cgroup/user.slice/$runtime_slice/memory.max"
 [[ "$source_root" == /home/tahir/opencode-gateway-release/backend/app ]] || exit 2
 [[ -d "$source_root/services" && -d "$root/app/services" && ! -L "$root" && ! -L "$root/app" && -f "$envfile" && ! -L "$envfile" ]] || exit 3
 [[ "$(systemctl show "$unit" -p User --value)" == preview-worker ]] || exit 3
@@ -29,7 +35,10 @@ pg="$(docker_worker image inspect postgres:16-alpine --format '{{.Id}}')"
 for file in "$browser_profile" "$browser_seccomp"; do
   [[ ! -L "$file" ]] || exit 4
 done
-if diff -qr -x __pycache__ -x '*.pyc' "$source_root" "$root/app" >/dev/null &&
+read -r daemon_limit < "$daemon_limit_path"
+read -r slice_limit < "$slice_limit_path"
+[[ "$daemon_limit" =~ ^[0-9]+$ && "$slice_limit" =~ ^[0-9]+$ ]] || exit 4
+if (( daemon_limit >= browser_runtime_limit && slice_limit >= browser_runtime_limit )) && diff -qr -x __pycache__ -x '*.pyc' "$source_root" "$root/app" >/dev/null &&
    grep -Fxq "PREVIEW_IMAGE_POSTGRES=$pg" "$envfile" &&
    grep -Fxq "PREVIEW_BROWSER_IMAGE=$browser_image" "$envfile" &&
    cmp -s "$release_deploy/apparmor-preview-browser" "$browser_profile" &&
@@ -45,6 +54,8 @@ backup="$(mktemp -d "$root/.rollback.XXXXXX")"
 chmod 700 "$stage" "$backup"
 changed=0
 browser_changed=0
+daemon_limit_changed=0
+slice_limit_changed=0
 fixture_id=
 finish() {
   rc=$?
@@ -73,6 +84,12 @@ finish() {
     else
       rm -f -- "$browser_seccomp"
     fi
+  fi
+  if [[ "$rc" != 0 && "$daemon_limit_changed" == 1 ]]; then
+    systemctl set-property "$daemon_unit" "MemoryMax=$daemon_limit" || true
+  fi
+  if [[ "$rc" != 0 && "$slice_limit_changed" == 1 ]]; then
+    systemctl set-property "$runtime_slice" "MemoryMax=$slice_limit" || true
   fi
   rm -rf -- "$stage"
   if [[ "$rc" == 0 ]]; then rm -rf -- "$backup"; fi
@@ -116,6 +133,23 @@ fixture_id=
 [[ -z "$(docker_worker ps -q --filter label=opencode.preview.managed=true)" ]] || exit 5
 systemctl stop "$unit"
 changed=1
+# Keep both cgroups bounded. Never raise a cap on an undersized host.
+if (( daemon_limit < browser_runtime_limit || slice_limit < browser_runtime_limit )); then
+  ram_kib="$(awk '$1=="MemTotal:" {print $2}' /proc/meminfo)"
+  [[ "$ram_kib" =~ ^[0-9]+$ ]] && (( ram_kib >= (1536 + 1280 + 384) * 1024 )) || exit 6
+  if (( daemon_limit < browser_runtime_limit )); then
+    daemon_limit_changed=1
+    systemctl set-property "$daemon_unit" "MemoryMax=$browser_runtime_limit"
+  fi
+  if (( slice_limit < browser_runtime_limit )); then
+    slice_limit_changed=1
+    systemctl set-property "$runtime_slice" "MemoryMax=$browser_runtime_limit"
+  fi
+fi
+read -r verified_daemon_limit < "$daemon_limit_path"
+read -r verified_slice_limit < "$slice_limit_path"
+(( verified_daemon_limit >= browser_runtime_limit && verified_slice_limit >= browser_runtime_limit )) || exit 6
+printf 'Preview browser cgroup ceilings verified: daemon=%s slice=%s\n' "$verified_daemon_limit" "$verified_slice_limit"
 mv "$root/app" "$backup/app"
 mv "$stage/app" "$root/app"
 python3 - "$envfile" "$pg" "$browser_image" <<'PY'

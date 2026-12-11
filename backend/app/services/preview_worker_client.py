@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from .preview_diagnostics import MESSAGES
 
 class PreviewWorkerUnavailable(RuntimeError):
-    pass
+    def __init__(self, message, *, code=None):
+        super().__init__(message)
+        self.code = code
 
 @dataclass(frozen=True)
 class PreviewWorkerClient:
@@ -77,7 +79,7 @@ class PreviewWorkerClient:
             message = MESSAGES.get(error, '')
             raise PreviewWorkerUnavailable(
                 f"Preview worker {operation} failed: {error}" + (': ' + message if message else '') +
-                (' [reference ' + reference + ']' if reference else '')
+                (' [reference ' + reference + ']' if reference else ''), code=error
             ) from exc
         except (OSError, ValueError) as exc:
             raise PreviewWorkerUnavailable(
