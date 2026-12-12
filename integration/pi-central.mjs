@@ -848,9 +848,25 @@ function withoutPiImageBytes(message) {
 }
 
 function installPiAttachmentRetention(manager) {
-  const append=manager.appendMessage.bind(manager);
-  // Keep the live SDK message intact for this turn; never persist its raw image data.
-  manager.appendMessage=message=>append(withoutPiImageBytes(message));
+  if(typeof manager._persist!=="function")
+    throw Object.assign(new Error("Installed Pi SDK attachment persistence is unavailable"),{status:503});
+  const persist=manager._persist.bind(manager);
+  const temporaryEntries=new Set();
+  manager._persist=entry=>{
+    if(entry.type!=="message")return persist(entry);
+    const safeMessage=withoutPiImageBytes(entry.message);
+    if(safeMessage===entry.message)return persist(entry);
+    // Pi builds each provider request from the session projection. Keep its
+    // in-memory entry intact and redact only when the SDK serializes the entry.
+    Object.defineProperty(entry,"toJSON",{value:()=>({...entry,message:safeMessage})});
+    const result=persist(entry);
+    temporaryEntries.add(entry);
+    return result;
+  };
+  return ()=>{
+    for(const entry of temporaryEntries)entry.message=withoutPiImageBytes(entry.message);
+    temporaryEntries.clear();
+  };
 }
 
 function piCurrentAttachmentContext(messages) {
@@ -886,7 +902,7 @@ class SdkAgent {
     const manager=existing.length?
       sdk.SessionManager.open(existing[0].path):
       sdk.SessionManager.create(scope.directory,sessionDir);
-    installPiAttachmentRetention(manager);
+    const releaseImageEntries=installPiAttachmentRetention(manager);
     // Use the complete existing Pi installation for every account.
     // Pi SDK remains the only agent, tool, skill and extension executor.
     const settingsManager=sdk.SettingsManager.inMemory();
@@ -1067,6 +1083,7 @@ class SdkAgent {
     agent=new SdkAgent(scope,session,runtime,credentialStore);
     agent.budgetExternalExtensions=external;
     agent.projectSandbox=projectSandbox;
+    agent.releaseImageEntries=releaseImageEntries;
     // Bind the SDK's existing extension UI channel to the same Pi session.
     // Dialog requests are handled by the existing Workspace question form.
     try{
@@ -1493,9 +1510,10 @@ class SdkAgent {
   }
   releaseCompletedAttachments(){
     cleanPiFinishedFiles(this.scope,this.id);
+    if(this.session.isIdle!==true)return;
+    this.releaseImageEntries?.();
     const state=this.session.agent?.state;
-    if(this.session.isIdle===true&&Array.isArray(state?.messages)&&
-       state.messages.some(message=>message?.role==="user"&&Array.isArray(message.content)&&
+    if(Array.isArray(state?.messages)&&state.messages.some(message=>message?.role==="user"&&Array.isArray(message.content)&&
          message.content.some(part=>part?.type==="image")))
       state.messages=state.messages.map(withoutPiImageBytes);
   }
