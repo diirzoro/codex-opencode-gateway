@@ -1002,20 +1002,15 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 
 /* Real admin tables: preserve native table layout at every viewport width. */
 #adminPage [data-admin-panel=users]{min-width:0;max-width:100%}
-#adminPage [data-admin-panel=users] .grid-scroll,.admin-service-table-wrap{max-width:100%;overflow-x:auto}
+#adminPage [data-admin-panel=users] .grid-scroll{max-width:100%;overflow-x:auto}
 #adminPage [data-admin-panel=users] table{display:table;table-layout:auto;min-width:1200px;width:100%}
 #adminPage [data-admin-panel=users] thead{display:table-header-group}
 #adminPage [data-admin-panel=users] tbody{display:table-row-group}
-#adminPage [data-admin-panel=users] tr,.admin-service-table tr{display:table-row}
-#adminPage [data-admin-panel=users] :is(th,td),.admin-service-table :is(th,td){display:table-cell;padding:14px 16px;word-break:normal;overflow-wrap:normal;white-space:nowrap;text-align:start;vertical-align:middle}
-#adminPage [data-admin-panel=users] tbody tr:nth-child(odd),.admin-service-table tbody tr:nth-child(odd){background:color-mix(in srgb,#3795e5 9%,var(--panel))}
-#adminPage [data-admin-panel=users] tbody tr:nth-child(even),.admin-service-table tbody tr:nth-child(even){background:var(--panel)}
+#adminPage [data-admin-panel=users] tr{display:table-row}
+#adminPage [data-admin-panel=users] :is(th,td){display:table-cell;padding:14px 16px;word-break:normal;overflow-wrap:normal;white-space:nowrap;text-align:start;vertical-align:middle}
+#adminPage [data-admin-panel=users] tbody tr:nth-child(odd){background:color-mix(in srgb,#3795e5 9%,var(--panel))}
+#adminPage [data-admin-panel=users] tbody tr:nth-child(even){background:var(--panel)}
 #adminPage [data-admin-panel=users] .grid-actions{display:flex;flex-wrap:nowrap;gap:6px}
-.admin-service-table{display:table;width:100%;min-width:520px;border-collapse:collapse}
-.admin-service-table label{margin:0;font:inherit;cursor:pointer}
-.admin-service-table input[type=checkbox]{display:inline-block;width:17px;height:17px;margin:0;accent-color:var(--primary);cursor:pointer}
-.admin-service-table input:disabled{cursor:not-allowed}
-.admin-service-table td:last-child{white-space:normal;min-width:180px}
 
 /* Saved provider API keys list (admin email providers tab). */
 .saved-keys-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
@@ -2444,3 +2439,78 @@ body:has(#workspacePage.active) .app-header{display:none!important}
 .gateway-notification-actions select{font:inherit;max-width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);}
 .gateway-notification-item p{margin:2px 0;}
 .gateway-notification-item .gateway-notification-actions{margin-block:4px 0;}
+
+/* Administration work areas */
+#adminPage .admin-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-block:14px}
+#adminPage .admin-filters label{display:grid;flex:1 1 145px;gap:6px;min-width:0;margin:0;font-weight:600}
+#adminPage .admin-filters :is(input,select){width:100%;min-width:0;margin:0}
+#adminPage .admin-filters :is(input,select,.button){min-height:44px}
+#adminPage .admin-filters [hidden]{display:none}
+#adminPage .admin-feedback,#adminPage .admin-project-result{margin-block:10px;color:var(--muted);font-size:13px}
+#adminPage .admin-report-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:12px;margin-block:14px}
+#adminPage .admin-report-cards article{display:grid;align-content:start;justify-items:start;gap:6px;min-width:0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#adminPage .admin-report-cards article b{font-size:clamp(16px,2vw,23px);overflow-wrap:anywhere;unicode-bidi:plaintext}
+#adminPage .admin-report-details .admin-section{margin-block:14px}
+#adminPage #afSavedReports summary{cursor:pointer;font-weight:700}
+#adminPage #afSavedReports[open] summary{margin-block-end:12px}
+#adminPage .admin-responsive-table{max-width:100%;overflow-x:auto}
+#adminPage .admin-responsive-table td{overflow-wrap:anywhere}
+#adminPage .admin-service-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-block-end:14px}
+#adminPage .admin-service-tabs button{min-height:44px}
+#adminPage .admin-service-tabs button[aria-pressed=true]{background:var(--soft);border-color:var(--primary);font-weight:700}
+#adminPage .admin-service-monitoring,.admin-service-settings{margin-block:18px}
+#adminPage .admin-service-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#adminPage .admin-service-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 14px;background:var(--panel)}
+#adminPage .admin-service-item+.admin-service-item{border-block-start:1px solid var(--line)}
+#adminPage .admin-service-info,#adminPage .admin-service-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#adminPage .admin-service-info{display:grid;gap:3px;overflow-wrap:anywhere}
+#adminPage .admin-service-detail{color:var(--muted)}
+#adminPage .admin-service-detail:empty{display:none}
+#adminPage .admin-service-state{padding:4px 8px;border-radius:8px;background:var(--panel2);font-size:12px}
+#adminPage .admin-service-state[data-state=on]{color:var(--primary);background:var(--soft)}
+#adminPage .admin-service-state[data-state=warning]{color:var(--danger)}
+#adminPage .admin-service-actions input[role=switch]{width:19px;height:19px;margin:8px;accent-color:var(--primary);cursor:pointer}
+@media(max-width:640px){
+  #adminPage .admin-report-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #adminPage .admin-service-item{grid-template-columns:minmax(0,1fr);gap:6px}
+  #adminPage .admin-responsive-table{overflow:visible}
+  #adminPage .admin-responsive-table :is(table,tbody){display:block;min-width:0;width:100%}
+  #adminPage .admin-responsive-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #adminPage .admin-responsive-table tr{display:grid;gap:0;margin-block:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--panel)}
+  #adminPage .admin-responsive-table td{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;border:0;padding:6px 0;text-align:start;white-space:normal}
+  #adminPage .admin-responsive-table td::before{content:attr(data-label);color:var(--muted);font-size:12px}
+}
+@media(max-width:420px){
+  #authDialog{max-height:calc(100dvh - 16px);margin-block:8px}
+  #authDialog .auth-card{padding-inline:16px}
+}
+
+/* Operational settings and content management */
+.management-session-list{display:grid;gap:10px;margin-block:10px}
+.management-session-item{display:grid;grid-template-columns:minmax(100px,.75fr) minmax(0,2fr) auto;align-items:center;gap:12px;padding:13px;border:1px solid var(--line);border-radius:10px}
+.management-session-item h3,.management-session-item dd{margin:0}
+.management-session-item dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;min-width:0}
+.management-session-item dt,.homepage-admin-alt-title{display:block;color:var(--muted);font-size:12px}
+.management-session-item dd{overflow-wrap:anywhere}
+#adminPage .admin-location-actions,.homepage-admin-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:10px}
+#adminPage [data-admin-panel=settings] label[hidden],#homeImageCurrent[hidden]{display:none}
+#adminPage [data-admin-panel=settings] select[name=selected_location]{display:block;width:100%;margin-block-start:6px}
+#adminHomepagePanel .homepage-admin-editor{margin-block:12px 16px}
+#adminHomepagePanel #adminHomepageForm textarea{width:100%;min-height:80px}
+#adminHomepagePanel #adminHomepageForm :is(.action-form-actions,.admin-feedback,.homepage-admin-image){grid-column:1/-1}
+#adminHomepagePanel .homepage-admin-image{display:flex;align-items:center;gap:12px}
+#adminHomepagePanel .homepage-admin-image img{width:min(160px,55%);max-height:100px;object-fit:contain;border-radius:8px}
+@media(max-width:640px){
+  .management-session-item{grid-template-columns:minmax(0,1fr)}
+  .management-session-item dl{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+  .management-session-item button{justify-self:start}
+  #adminHomepagePanel #adminHomepageForm{grid-template-columns:minmax(0,1fr)}
+  #adminHomepagePanel .homepage-admin-row-actions{margin:0}
+  #adminHomepagePanel .homepage-admin-row-actions button{min-height:38px}
+}
+
+#adminPage .admin-responsive-table .grid-btn[aria-pressed=true]{color:var(--primary);background:var(--soft)}
+@media(max-width:640px){
+  #adminPage .admin-responsive-table .grid-btn{width:42px;height:42px;min-width:42px}
+  #adminPage .admin-responsive-table td:has(.grid-actions,.homepage-admin-row-actions){grid-template-columns:minmax(0,1fr)}
+}

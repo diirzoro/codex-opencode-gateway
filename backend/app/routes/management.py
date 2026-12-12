@@ -2,7 +2,7 @@ import hashlib, json, secrets, uuid
 from urllib.parse import urlsplit
 import ipaddress
 from typing import Literal
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 from sqlalchemy import delete, select, update, func
@@ -14,7 +14,7 @@ from ..models import User, AuthSession, Workspace, GithubConnection, Country, Re
 from ..models.management import BillingMethod, AccountAudit, PasswordReset, SupportMessage, SupportEmailPlacement
 from ..schemas.account import RegisterRequest
 from ..security.passwords import hash_password, verify_password
-from ..security.sessions import (hash_session_token, new_reactivation_token,
+from ..security.sessions import (hash_session_token, idle_expires_at, new_reactivation_token,
     reactivation_cookie_name, reactivation_eligible)
 from ..services import credentials, recovery, paypal, github
 from ..services.billing_methods import method_payload
@@ -148,11 +148,14 @@ def customer_feedback_history(user: User = Depends(require_user), db: Session = 
 def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depends(get_db),
                            offset: int = Query(0, ge=0),
                            folder: Literal["received", "archive", "trash"] = "received",
-                           category: Literal["complaint", "suggestion"] | None = None):
+                           category: Literal["complaint", "suggestion"] | None = None,
+                           unanswered: bool = False):
     query = select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
     query = query.where(SupportMessage.folder == folder)
     if category:
         query = query.where(SupportMessage.category == category)
+    if unanswered:
+        query = query.where(SupportMessage.replied_at.is_(None))
     rows = db.execute(query.order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
     return {
         "items": [{**support_message_payload(record), "email": email, "username": username,
@@ -402,7 +405,14 @@ def lifecycle(data:Lifecycle,user:User=Depends(require_user),db:Session=Depends(
 def sessions(request:Request,user:User=Depends(require_user),db:Session=Depends(get_db)):
     from ..config import settings
     current=hash_session_token(request.cookies.get(settings.session_cookie_name,''))
-    return [{'id':str(s.id),'current':s.token_hash==current,'created_at':s.created_at} for s in db.scalars(select(AuthSession).where(AuthSession.user_id==user.id,AuthSession.revoked_at.is_(None),AuthSession.expires_at>now()))]
+    stamp=now()
+    records=db.scalars(select(AuthSession).where(AuthSession.user_id==user.id,
+                      AuthSession.revoked_at.is_(None),AuthSession.expires_at>stamp)
+                      .order_by((AuthSession.token_hash==current).desc(),
+                                func.coalesce(AuthSession.last_seen_at,AuthSession.created_at).desc()))
+    return [{'id':str(s.id),'current':s.token_hash==current,'created_at':s.created_at,
+             'last_seen_at':s.last_seen_at or s.created_at,'idle_expires_at':idle_expires_at(s)}
+            for s in records if idle_expires_at(s)>stamp]
 
 @router.delete('/account/sessions/{session_id}',status_code=204)
 def logout_session(session_id:uuid.UUID,user:User=Depends(require_user),db:Session=Depends(get_db)):
@@ -556,9 +566,21 @@ def logs(user:User=Depends(require_user),db:Session=Depends(get_db),before:int|N
     if before is not None: query=query.where(AccountAudit.id<before)
     return list(db.scalars(query.order_by(AccountAudit.id.desc()).limit(100)))
 @router.get('/admin/logs')
-def admin_logs(user:User=Depends(require_admin),db:Session=Depends(get_db),before:int|None=None):
+def admin_logs(user:User=Depends(require_admin),db:Session=Depends(get_db),before:int|None=None,
+               category: Literal['account', 'security', 'ai', 'github', 'support', 'preview'] | None = None,
+               from_date: date | None = None, to_date: date | None = None):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(422, 'The start date must be on or before the end date')
     query=select(AccountAudit).where(~AccountAudit.action.startswith("notify.read:"))
     if before is not None: query=query.where(AccountAudit.id<before)
+    if category == 'security':
+        query = query.where(AccountAudit.action.regexp_match(r'^(security|session|password|auth|role)\.'))
+    elif category:
+        query = query.where(AccountAudit.action.startswith(category + '.'))
+    if from_date:
+        query = query.where(AccountAudit.created_at >= datetime.combine(from_date, datetime.min.time(), timezone.utc))
+    if to_date and to_date != date.max:
+        query = query.where(AccountAudit.created_at < datetime.combine(to_date + timedelta(days=1), datetime.min.time(), timezone.utc))
     return list(db.scalars(query.order_by(AccountAudit.id.desc()).limit(100)))
 @router.get('/admin/connections')
 def connections(user:User=Depends(require_admin),db:Session=Depends(get_db)):

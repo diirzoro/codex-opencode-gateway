@@ -349,7 +349,9 @@
   window.openClientView=name=>['ai','github'].includes(name)?openConnections(name==='ai'?'providers':'github'):oldClientView(name);
   q('clientNav').querySelectorAll('[data-client-view]').forEach(button=>button.onclick=()=>window.openClientView(button.dataset.clientView));
   q('adminNav').querySelectorAll('[data-admin-view]').forEach(button=>button.onclick=()=>window.openAdminView(button.dataset.adminView));
-  let serviceOwner=null;
+  Object.assign(copy.en,{adminMailUnanswered:'Awaiting reply'});
+  Object.assign(copy.ar,{adminMailUnanswered:'بانتظار الرد'});
+  let serviceOwner=null,serviceRevision=0;
   let emailProviderConfig={},emailStatus=null;
   function showEmailProvider(provider){
     const cfg=emailProviderConfig[provider]||{};
@@ -455,7 +457,7 @@
   async function loadServiceCenter(){
     if(!admin())return;
     const notice=q('adminServiceNotice');if(!notice)return;
-    const owner=currentUser.id;
+    const owner=currentUser.id,revision=++serviceRevision;
     void loadFeedbackRecipient(owner);
     if(serviceOwner!==owner){
       serviceOwner=owner;
@@ -466,7 +468,7 @@
       if(q('adminMailSendReceipt'))q('adminMailSendReceipt').textContent='';
     }
     try{
-      const data=await api('/api/admin/service-integrations');if(!admin()||currentUser.id!==owner)return;const e=data.email||{};
+      const data=await api('/api/admin/service-integrations');if(!admin()||currentUser.id!==owner||revision!==serviceRevision)return;const e=data.email||{};
       notice.textContent=e.configured?tr('Email configured · delivery not yet tested','البريد مهيّأ · لم يُختبر التسليم بعد'):tr('Email delivery is not configured','إرسال البريد غير مهيّأ');if(e.settings_schema_ready===false)notice.textContent+=' · '+tr('Apply TEST migration 0021 before saving settings','يلزم تطبيق ترحيل TEST رقم 0021 قبل حفظ الإعدادات');
       emailStatus=e;emailProviderConfig=e.provider_configurations||{[e.provider||'resend']:e};
       q('adminEmailProvider').value=['resend','brevo'].includes(e.provider)?e.provider:'smtp';showEmailProvider(q('adminEmailProvider').value);
@@ -491,22 +493,79 @@
     q('adminSmtpSecret').value='';
       const captionsAr={registration_verification:'التحقق من الحساب الجديد',password_reset:'استعادة كلمة المرور',github_connection_verification:'التحقق من ربط GitHub',welcome_email:'رسائل الترحيب',subscription_expiry:'انتهاء الاشتراك',low_balance:'انخفاض الرصيد',account_suspension:'تعليق الحساب',payment_receipt:'إيصالات الدفع',renewal_reminder:'تذكير التجديد',system_updates:'تحديث النظام',login_security:'تنبيه دخول جديد',password_changed:'تغيير كلمة المرور',email_changed:'تغيير البريد',payment_failed:'فشل الدفع',trial_expiring:'قرب انتهاء الفترة التجريبية',support_received:'رسالة دعم جديدة',support_unanswered:'رسائل دون رد',service_incident:'أعطال الخدمة',mail_delivery_failure:'فشل تسليم البريد',unusual_activity:'نشاط غير معتاد',backup_status:'حالة النسخ الاحتياطي'};
       const captionsEn={registration_verification:'New account verification',password_reset:'Password reset',github_connection_verification:'GitHub connection verification',welcome_email:'Welcome email',subscription_expiry:'Subscription expiry',low_balance:'Low balance',account_suspension:'Account suspension',payment_receipt:'Payment receipt',renewal_reminder:'Renewal reminder',system_updates:'System updates',login_security:'New sign-in alert',password_changed:'Password changed',email_changed:'Email changed',payment_failed:'Payment failed',trial_expiring:'Trial expiring',support_received:'New support message',support_unanswered:'Unanswered support',service_incident:'Service incidents',mail_delivery_failure:'Mail delivery failure',unusual_activity:'Unusual activity',backup_status:'Backup status'};
-      const list=q('adminServiceToggles');list.replaceChildren();list.className='admin-service-table-wrap';
-      const table=document.createElement('table');table.className='admin-service-table';
-      const head=document.createElement('thead'),header=document.createElement('tr');
-      for(const label of [tr('Service','الخدمة'),tr('Enabled','تفعيل'),tr('Actual status','الحالة الفعلية')])header.append(textElement('th',label));
-      head.append(header);const rows=document.createElement('tbody');table.append(head,rows);list.append(table);
+      const host=q('adminServiceToggles');
+      const metrics=textElement('section','','admin-service-monitoring');
+      const grid=textElement('div','','stat-grid admin-report-cards');
+      metrics.append(textElement('h2',tr('Support and delivery','متابعة الدعم والإرسال')),grid);
+      const monitoring=data.monitoring||{};
+      const unanswered=textElement('article','');
+      unanswered.append(textElement('small',tr('Support requests awaiting reply','طلبات الدعم بانتظار الرد')),
+        textElement('b',String(monitoring.unanswered??'—')));
+      const openRequests=textElement('button',tr('Review requests','مراجعة الطلبات'),'button ghost small');
+      openRequests.type='button';openRequests.onclick=()=>q('adminMailUnanswered').click();unanswered.append(openRequests);
+      const delivery=textElement('article','');
+      delivery.append(textElement('small',tr('Unconfirmed operational emails · last 30 days','رسائل التشغيل غير مؤكدة الإرسال · آخر 30 يومًا')),
+        textElement('b',String(monitoring.unconfirmed_submissions??'—')),
+        textElement('small',tr('Based on Gateway notification receipts.','من سجل إرسال الإشعارات في البوابة.')));
+      const deliveryReview=textElement('button',tr('Review submissions','مراجعة محاولات الإرسال'),'button ghost small');
+      deliveryReview.type='button';delivery.append(deliveryReview);
+      const report=textElement('section','','admin-service-delivery-review');report.hidden=true;
+      deliveryReview.setAttribute('aria-expanded','false');
+      deliveryReview.onclick=async()=>{
+        report.hidden=!report.hidden;deliveryReview.setAttribute('aria-expanded',String(!report.hidden));
+        if(report.hidden)return;
+        const heading=textElement('h3',tr('Unconfirmed operational emails','رسائل التشغيل غير مؤكدة الإرسال'));
+        const reportStatus=textElement('p',tr('Loading submission records…','جارٍ تحميل سجل الإرسال…'),'admin-feedback');
+        reportStatus.setAttribute('role','status');report.replaceChildren(heading,reportStatus);
+        try{
+          const records=await api('/api/admin/service-integrations/notification-receipts');
+          if(!report.contains(reportStatus)||!admin()||currentUser.id!==owner)return;
+          if(!records.available){reportStatus.textContent=tr('The submission log is unavailable.','سجل الإرسال غير متاح.');return;}
+          if(!records.items.length){reportStatus.textContent=tr('No unconfirmed submissions in the last 30 days.','لا توجد محاولات إرسال غير مؤكدة خلال آخر 30 يومًا.');return;}
+          reportStatus.textContent=records.has_more?tr('Latest 50 records.','أحدث 50 سجلًا.'):'';
+          const list=textElement('ul','','admin-service-list');
+          const datetime=new Intl.DateTimeFormat(lang,{dateStyle:'medium',timeStyle:'short'});
+          for(const record of records.items){
+            const title=(lang==='ar'?captionsAr:captionsEn)[record.service_id]||record.service_id;
+            const item=textElement('li','','admin-service-item');
+            item.append(textElement('strong',title),textElement('small',datetime.format(new Date(record.created_at))));list.append(item);
+          }
+          report.append(list);
+        }catch{
+          if(report.contains(reportStatus))reportStatus.textContent=tr('Could not load submission records.','تعذّر تحميل سجل الإرسال.');
+        }
+      };
+      grid.append(unanswered,delivery);
+      metrics.append(report);
+      const settings=textElement('section','','admin-service-settings');
+      settings.append(textElement('h2',tr('Email notification settings','إعدادات الإشعارات البريدية')));
+      const list=textElement('ul','','admin-service-list');settings.append(list);host.replaceChildren(metrics,settings);
       for(const item of data.services||[]){
         const caption=(lang==='ar'?captionsAr:captionsEn)[item.id]||item.id;
-        const card=document.createElement('tr');
-        const toggleCell=document.createElement('td');
-        const name=textElement('strong',caption),state=textElement('small');let reportButton=null;
-        const describe=()=>{if(reportButton)reportButton.disabled=!item.enabled;state.textContent=item.enabled?tr('Enabled','مفعّل'):tr('Disabled','معطّل');if(item.id==='github_connection_verification')state.textContent+=' · '+tr('Disabling blocks new connections; verification cannot be bypassed','تعطيلها يمنع الربط الجديد ولا يتجاوز التحقق');if(item.reason==='Requires an authorized Resend Full access read key')state.textContent+=' · '+tr('Requires authorized Resend inbox reading','يلزم تفويض قراءة صندوق Resend');if(item.reason==='Manual administrator report')state.textContent+=' · '+tr('Manual administrator report','تقرير يدوي من الإدارة');if(item.enabled&&!e.configured)state.textContent+=' · '+tr('Email sender setup required','يلزم إعداد مرسل البريد');};describe();
-        const top=document.createElement('td');const label=document.createElement('label');label.textContent=caption;top.append(label);
-        const statusCell=document.createElement('td');statusCell.append(state);
+        const card=textElement('li','','admin-service-item');
+        const info=textElement('div','','admin-service-info');
+        const title=textElement('strong',caption),state=textElement('span','','admin-service-state');
+        const detail=textElement('small','','admin-service-detail');
+        info.append(title,detail);
+        const controls=textElement('div','','admin-service-actions');
+        controls.append(state);card.append(info,controls);list.append(card);
+        const manual=item.reason==='Manual administrator report';
+        let reportButton=null;
+        const describe=()=>{
+          const ready=item.delivery_ready??e.sending_ready;
+          const status=!item.available?'unavailable':!item.enabled?'off':ready===false?'warning':'on';
+          state.dataset.state=status;
+          state.textContent={unavailable:tr('Unavailable','غير متاح'),off:tr('Off','متوقف'),warning:tr('Enabled · sender not ready','مفعّل · المرسل غير جاهز'),on:tr('Enabled','مفعّل')}[status];
+          if(item.reason==='Apply migration 0027'||item.reason==='Apply migration 0029')detail.textContent=tr('Database update required.','يلزم تحديث قاعدة البيانات.');
+          else if(item.id==='github_connection_verification')detail.textContent=tr('Required to connect a new GitHub account.','مطلوب لربط حساب GitHub جديد.');
+          else if(item.id==='support_received')detail.textContent=tr('Requires access to the Resend inbox.','يتطلب صلاحية قراءة صندوق Resend.');
+          else if(manual)detail.textContent=tr('Sent manually by an administrator.','يرسله المدير يدويًا.');
+          else if(!item.available)detail.textContent=tr('The event source is currently unavailable.','مصدر الحدث غير متاح حاليًا.');
+          if(reportButton)reportButton.disabled=!item.enabled||ready===false;
+        };
         if(item.editable&&item.available){
           const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('role','switch');toggle.checked=Boolean(item.enabled);
-          toggle.id='email-service-'+item.id;toggle.setAttribute('aria-label',caption);label.htmlFor=toggle.id;toggleCell.append(toggle);
+          toggle.setAttribute('aria-label',caption);controls.prepend(toggle);
           toggle.onchange=async()=>{
             if(!admin()||currentUser.id!==owner)return;
             const previous=Boolean(item.enabled),requested=toggle.checked;toggle.disabled=true;
@@ -518,31 +577,37 @@
             finally{if(admin()&&currentUser.id===owner)toggle.disabled=false;}
           };
         }
-        else{const toggle=document.createElement('input');toggle.type='checkbox';toggle.disabled=true;toggle.setAttribute('aria-label',caption);toggleCell.append(toggle);state.textContent=item.reason==='Apply migration 0027'?tr('Requires database migration 0027','يلزم ترحيل قاعدة البيانات 0027'):tr('Not available yet — no active event integration','غير متاحة بعد — لم تُربط بأحداث الخلفية');}
-        if(item.available&&item.reason==='Manual administrator report'){
-          reportButton=document.createElement('button');reportButton.type='button';reportButton.className='button ghost small';reportButton.textContent=tr('Send report to my admin inbox','إرسال تقرير إلى بريدي الإداري');reportButton.disabled=!item.enabled;
+        if(item.available&&manual){
+          reportButton=textElement('button',tr('Send me a report','أرسل تقريرًا إلى بريدي'),'button ghost small');reportButton.type='button';
           reportButton.onclick=async()=>{
-            const detail=await window.requestInput(tr('Actual report text (no keys or passwords). The report is sent to your own admin email.','نص التقرير الفعلي دون مفاتيح أو كلمات مرور. يُرسل إلى بريد حسابك الإداري.'),'');if(!detail?.trim())return;
+            const detail=await window.requestInput(tr('Report text. The report is sent to your own admin email.','نص التقرير. يُرسل إلى بريد حسابك الإداري.'));
+            if(!detail?.trim()||!admin()||currentUser.id!==owner)return;
             reportButton.disabled=true;
-            try{const result=await api('/api/admin/service-integrations/services/'+encodeURIComponent(item.id)+'/report',{method:'POST',body:JSON.stringify({user_id:owner,event_id:crypto.randomUUID(),detail:detail.trim()})});if(currentUser?.id===owner)notice.textContent=result.accepted?tr('Provider accepted the report; delivery is not yet verified.','قبل المزوّد التقرير؛ لم يُتحقق من وصوله بعد.'):tr('Submission is uncertain; do not resend automatically.','نتيجة الإرسال غير مؤكدة؛ لا تُعد الإرسال تلقائيًا.');}catch(error){if(currentUser?.id===owner)notice.textContent=error.message;}finally{if(currentUser?.id===owner)reportButton.disabled=!item.enabled;}
-          };statusCell.append(reportButton);
+            try{
+              const result=await api('/api/admin/service-integrations/services/'+encodeURIComponent(item.id)+'/report',{method:'POST',body:JSON.stringify({user_id:owner,event_id:crypto.randomUUID(),detail:detail.trim()})});
+              if(currentUser?.id===owner)notice.textContent=result.accepted?tr('Accepted by the email provider.','قبل المزوّد رسالة التقرير.'):tr('Sending was not confirmed.','لم يتأكد إرسال التقرير.');
+            }catch(error){if(currentUser?.id===owner)notice.textContent=error.message;}
+            finally{if(currentUser?.id===owner)describe();}
+          };controls.append(reportButton);
         }
-        card.append(top,toggleCell,statusCell);rows.append(card);
+        describe();
       }
-
-    }catch(error){if(admin()&&currentUser.id===owner)notice.textContent=error.message;}
+    }catch(error){if(admin()&&currentUser.id===owner&&revision===serviceRevision)notice.textContent=error.message;}
   }
   window.gatewayLoadServiceCenter=loadServiceCenter;
   if(q('adminServiceCenter')){
     q('adminServiceRefresh')?.addEventListener('click',loadServiceCenter);
-    q('adminServiceCenter').querySelectorAll('[data-service-tab]').forEach(button=>button.addEventListener('click',()=>{
-      const tab=button.dataset.serviceTab;
+    const serviceTabs=q('adminServiceCenter').querySelectorAll('[data-service-tab]');
+    function selectServiceTab(tab){
       q('adminProvidersTab').hidden=tab!=='providers';
       q('adminServicesTab').hidden=tab!=='services';
       q('adminInboxTab').hidden=tab!=='inbox';
+      q('feedbackRecipientForm').parentElement.hidden=tab!=='providers';
+      for(const button of serviceTabs)button.setAttribute('aria-pressed',String(button.dataset.serviceTab===tab));
       if(tab==='inbox')readSupportInbox();
-      q('adminServiceCenter').querySelectorAll('[data-service-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
-    }));
+      if(tab==='services')loadServiceCenter();
+    }
+    for(const button of serviceTabs)button.addEventListener('click',()=>selectServiceTab(button.dataset.serviceTab));
     let mailFolder='received';
     let currentDraftId=null;
     let composeReturnFocus=null;
@@ -557,7 +622,7 @@
     let mailRevision=0, readerRevision=0;
     const mailAlive=owner=>admin()&&currentUser?.id===owner&&q('adminInboxTab')?.isConnected;
     function updateMailFolders(){
-      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts'],['adminMailArchive','archive'],['adminMailTrash','trash'],['adminMailComplaints','complaint'],['adminMailSuggestions','suggestion']]){
+      for(const [id,folder] of [['adminMailReceived','received'],['adminMailSent','sent'],['adminMailDrafts','drafts'],['adminMailArchive','archive'],['adminMailTrash','trash'],['adminMailComplaints','complaint'],['adminMailSuggestions','suggestion'],['adminMailUnanswered','unanswered']]){
         if(mailFolder===folder)q(id).setAttribute('aria-current','page');else q(id).removeAttribute('aria-current');
       }
       const draftLabel=tr('Drafts','المسودّات');
@@ -565,11 +630,12 @@
       const title=q('adminMailFolderTitle');
       const labels={received:tr('Inbox','الوارد'),sent:tr('Sent','المرسل'),drafts:draftLabel,
         archive:tr('Archive','الأرشيف'),trash:tr('Trash','المحذوفات'),
-        complaint:tr('Complaints','الشكاوى'),suggestion:tr('Suggestions','الاقتراحات')};
+        complaint:tr('Complaints','الشكاوى'),suggestion:tr('Suggestions','الاقتراحات'),unanswered:tr('Awaiting reply','بانتظار الرد')};
       q('adminMailArchive').textContent=labels.archive;
       q('adminMailTrash').textContent=labels.trash;
       q('adminMailComplaints').textContent=labels.complaint;
       q('adminMailSuggestions').textContent=labels.suggestion;
+      q('adminMailUnanswered').textContent=labels.unanswered;
       title.textContent=labels[mailFolder];
     }
     function filterMail(){
@@ -606,10 +672,12 @@
     async function loadIncomingMail(endpoint,folder,older){
       const previous=older?incomingFeedback:[];
       const category=supportCategory(folder);
-      const placement=category?'received':folder;
+      const unanswered=folder==='unanswered';
+      const placement=category||unanswered?'received':folder;
       const feedbackQuery=new URLSearchParams({folder:placement,offset:String(previous.length)});
       if(category)feedbackQuery.set('category',category);
-      const externalRequest=category?Promise.resolve({configured:true,items:[]}):api(endpoint+'?folder='+placement);
+      if(unanswered)feedbackQuery.set('unanswered','true');
+      const externalRequest=category||unanswered?Promise.resolve({configured:true,items:[]}):api(endpoint+'?folder='+placement);
       const feedbackRequest=folder==='received'?Promise.resolve({items:[]}):api(feedbackEndpoint+'?'+feedbackQuery);
       const [mail,feedback]=await Promise.allSettled([externalRequest,feedbackRequest]);
       const support=previous.concat(feedback.status==='fulfilled'?feedback.value.items:[]);
@@ -652,7 +720,10 @@
           const result=await api(feedbackEndpoint+'/'+encodeURIComponent(item.id)+'/reply',{
             method:'POST',body:JSON.stringify({message:field.value.trim()})});
           Object.assign(item,result);updateRow();
-          if(selected())showReply(result.reply);
+          if(selected()){
+            if(mailFolder==='unanswered')await readSupportInbox();
+            else showReply(result.reply);
+          }
         }catch(error){
           if(selected())status.textContent=error.status===409?
             tr('A reply already exists. Refresh messages.','يوجد رد منشور لهذه الرسالة. حدّث القائمة.'):
@@ -760,7 +831,7 @@
               );
               const metadata=mailMetadata(fields);
               reader.append(back,textElement('h3',subject),metadata);
-              if(incoming)renderMailActions(reader,msg,endpoint,supportCategory(folder)?'received':folder,selected);
+              if(incoming)renderMailActions(reader,msg,endpoint,supportCategory(folder)||folder==='unanswered'?'received':folder,selected);
               const body=textElement('div',drafts?item.body:msg.feedback?item.message:(item.text||tr('No plain text body available','لا يوجد نص للرسالة')),'support-mail-text');body.dir='auto';reader.append(body);
               if(drafts){
                 const remove=textElement('button',tr('Delete draft','حذف المسودة'),'button ghost');remove.type='button';
@@ -881,6 +952,7 @@
     q('adminMailTrash').onclick=()=>{mailFolder='trash';readSupportInbox();};
     q('adminMailComplaints').onclick=()=>{mailFolder='complaint';readSupportInbox();};
     q('adminMailSuggestions').onclick=()=>{mailFolder='suggestion';readSupportInbox();};
+    q('adminMailUnanswered').onclick=()=>{mailFolder='unanswered';selectServiceTab('inbox');};
     q('adminInboxRead').onclick=readSupportInbox;
     const webhookEndpoint='/api/admin/service-integrations/resend-webhook';
     const webhookField=q('adminResendWebhookSecret');
@@ -1653,7 +1725,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     'إرفاق PNG أو JPEG أو WebP أو PDF أو TXT أو MD. حتى 25 ميجابايت إجمالًا و256 كيلوبايت لكل ملف نصي.');
   controls.prepend(attach);
   const attachmentList=textElement('div','','composer-attachments');attachmentList.id='composerAttachments';attachmentList.setAttribute('aria-live','polite');q('promptInput').before(attachmentList);
-  let attachments=[];let attachmentRevision=0;
+  let attachments=[],attachmentRevision=0,attachmentBatch=null;
   const releasePreview=item=>{if(item.preview){URL.revokeObjectURL(item.preview);item.preview=null;}};
   async function cancelUpload(item){
     if(item.cancelling)return;
@@ -1665,7 +1737,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     item.cancelling=false;renderAttachments();saveNativeDraft();
   }
   const clearAttachments=()=>{
-    attachmentRevision++;
+    attachmentRevision++;attachmentBatch=null;
     for(const item of attachments){
       item.controller?.abort();
       // Moving to another conversation must not leave an active partial upload
@@ -1679,7 +1751,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(sending)return;
     const temporary=attachments.filter(item=>item.nativeInline);
     if(!temporary.length)return;
-    attachmentRevision++;
+    attachmentRevision++;attachmentBatch=null;
     for(const item of temporary){item.cancelled=true;item.controller?.abort();releasePreview(item);item.url=null;}
     attachments=attachments.filter(item=>!item.nativeInline);
     renderAttachments();saveNativeDraft();
@@ -1688,8 +1760,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     q('promptInput').required=!attachments.some(item=>item.state==='ready'&&!item.cancelled);
     attachmentList.replaceChildren();for(const item of attachments){const card=textElement('div','','composer-attachment');
       if(item.preview){const image=document.createElement('img');image.src=item.preview;image.alt='';card.append(image);}
-      const label=textElement('span',item.name);label.dir='auto';label.append(textElement('small',item.error|| (item.path?item.type+' · '+Math.ceil(item.size/1024)+' KB':tr('Uploading…','جارٍ رفع الملف…'))));
-      const remove=textElement('button',item.state==='uploading'?tr('Cancel upload','إلغاء الرفع'):'×');remove.type='button';
+      const label=textElement('span',item.name);label.dir='auto';label.append(textElement('small',item.error|| (item.path?item.type+' · '+Math.ceil(item.size/1024)+' KB'+(item.optimized?tr(' · compressed',' · مضغوط'):''):item.state==='preparing'?tr('Preparing image…','جارٍ تجهيز الصورة…'):tr('Uploading…','جارٍ رفع الملف…'))));
+      const remove=textElement('button',['preparing','uploading'].includes(item.state)?tr('Cancel upload','إلغاء الرفع'):'×');remove.type='button';
       remove.disabled=item.cancelling||(item.state!=='uploading'&&(sending||Boolean(pendingSubmission)));
       remove.setAttribute('aria-label',item.temporary?tr('Cancel temporary attachment','إلغاء المرفق المؤقت'):tr('Remove attachment; keep workspace file','إزالة المرفق مع إبقاء ملف مساحة العمل'));
       remove.onclick=async()=>{if(item.state!=='uploading'&&(sending||pendingSubmission))return;
@@ -1700,86 +1772,167 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   };
   window.restoreComposerAttachments=files=>{if(sending||pendingSubmission)return;clearAttachments();attachments=(files||[]).slice(0,10).filter(file=>!file.nativeInline).map(file=>({name:file.name,path:file.path,size:file.size,type:file.mime||file.type||tr('File','ملف'),temporary:file.temporary,id:file.id,owner:currentUser?.id,workspaceId:activeWorkspace?.id,state:'ready'}));renderAttachments();};
   const sentAttachments=payload=>{const paths=new Set((payload?.attachments||[]).map(a=>a.path));for(const item of attachments.filter(a=>paths.has(a.path)))releasePreview(item);attachments=attachments.filter(a=>!paths.has(a.path));renderAttachments();};
+  const chatAttachmentLimit=25*1024*1024;
+  const chatImageMimes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};
+  // Bound decoded images before allocating a bitmap and leave animated files intact.
+  async function chatImageDimensions(file,mime){
+    const data=new DataView(await file.slice(0,256*1024).arrayBuffer());
+    const len=data.byteLength;
+    const word=(offset,value)=>offset+4<=len&&data.getUint32(offset)===value;
+    const dims=(width,height)=>width&&height?{width,height}:null;
+    if(mime==='image/png'){
+      if(!word(0,0x89504e47)||!word(4,0x0d0a1a0a)||!word(12,0x49484452)||len<24)return null;
+      for(let pos=8;pos+12<=len;){
+        if(word(pos+4,0x6163544c))return null; // APNG
+        if(word(pos+4,0x49444154))return dims(data.getUint32(16),data.getUint32(20));
+        pos+=data.getUint32(pos)+12;
+      }
+    }else if(mime==='image/jpeg'){
+      if(len<4||data.getUint16(0)!==0xffd8)return null;
+      for(let pos=2;pos+4<len;){
+        if(data.getUint8(pos++)!==255)break;
+        while(pos<len&&data.getUint8(pos)===255)pos++;
+        if(pos+2>=len)break;
+        const marker=data.getUint8(pos++);
+        if(marker===0xda||marker===0xd9)break;
+        if(marker===1||(marker>=0xd0&&marker<=0xd7))continue;
+        const length=data.getUint16(pos);
+        if(length<2||pos+length>len)break;
+        if(length>=8&&[0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker))
+          return dims(data.getUint16(pos+5),data.getUint16(pos+3));
+        pos+=length;
+      }
+    }else if(mime==='image/webp'){
+      if(!word(0,0x52494646)||!word(8,0x57454250)||len<21)return null;
+      const u24=pos=>data.getUint16(pos,true)+(data.getUint8(pos+2)<<16);
+      if(word(12,0x56503858)&&len>=30){ // VP8X
+        if(data.getUint8(20)&2)return null;
+        return dims(1+u24(24),1+u24(27));
+      }
+      if(word(12,0x5650384c)&&len>=25&&data.getUint8(20)===0x2f){ // VP8L
+        const bits=data.getUint32(21,true);
+        return dims(1+(bits&0x3fff),1+((bits>>>14)&0x3fff));
+      }
+      if(word(12,0x56503820)&&len>=30&&data.getUint8(23)===0x9d&&data.getUint16(24)===0x012a) // VP8
+        return dims(data.getUint16(26,true)&0x3fff,data.getUint16(28,true)&0x3fff);
+    }
+    return null;
+  }
+  async function prepareChatImage(file,mime,signal){
+    if(typeof createImageBitmap!=='function')return file;
+    let image,canvas;
+    try{
+      const dimensions=await chatImageDimensions(file,mime);
+      if(signal.aborted||!dimensions||dimensions.width>12000||dimensions.height>12000||dimensions.width*dimensions.height>32000000)return file;
+      const {width,height}=dimensions;
+      if(file.size<1024*1024&&width*height<=4000000&&Math.max(width,height)<=2560)return file;
+      image=await createImageBitmap(file);
+      if(signal.aborted)return file;
+      const ratio=Math.min(1,2560/Math.max(image.width,image.height),Math.sqrt(4000000/(image.width*image.height)));
+      canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.floor(image.width*ratio));canvas.height=Math.max(1,Math.floor(image.height*ratio));
+      const context=canvas.getContext('2d');if(!context)return file;
+      context.imageSmoothingQuality='high';context.drawImage(image,0,0,canvas.width,canvas.height);
+      const smaller=await new Promise(resolve=>canvas.toBlob(resolve,mime,0.88));
+      if(signal.aborted||smaller?.type!==mime||!smaller.size)return file;
+      const needsResize=Math.max(width,height)>8192||width*height>16000000;
+      return smaller.size<file.size&&(needsResize||smaller.size<=file.size*0.95)?smaller:file;
+    }catch{return file;}
+    finally{image?.close();if(canvas)canvas.width=canvas.height=0;}
+  }
   function openAttachPicker(){
-    if(!activeWorkspace||window.workspaceSubmissionBlocked?.())return;
+    if(!activeWorkspace||attachmentBatch||window.workspaceSubmissionBlocked?.())return;
     if(!window.nativeSession?.active()){toast(tr('Pi Native is unavailable; no file was sent.','اتصال Pi Native غير متاح؛ لم يُرسل أي ملف.'));return;}
+    restoreNativeDraft();
     const workspaceId=activeWorkspace.id,sessionId=activeSession?.id,owner=currentUser?.id,revision=attachmentRevision;
-    const sameComposer=()=>revision===attachmentRevision&&workspaceId===activeWorkspace?.id&&
-      sessionId===activeSession?.id&&owner===currentUser?.id;
+    const sameComposer=()=>q('workspacePage').classList.contains('active')&&revision===attachmentRevision&&
+      workspaceId===activeWorkspace?.id&&sessionId===activeSession?.id&&owner===currentUser?.id;
     // Open inside the tap handler. Waiting for a dialog or a session request
     // first loses the browser's user activation on some phones.
     const picker=document.createElement('input');picker.type='file';picker.multiple=true;picker.hidden=true;picker.accept='.png,.jpg,.jpeg,.webp,.pdf,.txt,.md';
     picker.oncancel=()=>picker.remove();picker.onchange=async()=>{
       const files=[...(picker.files||[])];picker.remove();
-      if(!sameComposer())return;
+      if(!sameComposer()||attachmentBatch||!files.length)return;
       if(files.length+attachments.length>10){toast(tr('Attach up to 10 files per message.','أرفق حتى 10 ملفات لكل رسالة.'));return;}
-      for(const file of files){
-        if(!sameComposer())break;
-        const temporary=true;
-        const extension=file.name.split('.').at(-1)?.toLowerCase();
-        const pendingBytes=attachments.filter(a=>!a.cancelled&&!a.error)
-          .reduce((total,item)=>total+(Number(item.size)||0),0);
-        const textFile=extension==='txt'||extension==='md';
-        const imageFile=['png','jpg','jpeg','webp'].includes(extension);
-        const imageCount=attachments.filter(a=>!a.cancelled&&!a.error&&a.isImage).length;
-        if(imageFile&&imageCount>=8){
-          toast(tr('Attach up to 8 images per message.','أرفق حتى 8 صور لكل رسالة.'));continue;
-        }
-        if((!textFile&&!imageFile&&extension!=='pdf')||!file.size||
-           (textFile&&file.size>256*1024)||file.size+pendingBytes>25*1024*1024){
-          toast(tr('Pi supports PNG/JPEG/WebP/PDF up to 25 MB combined per message; TXT/MD up to 256 KB per file.',
-            'Pi يدعم الصور وPDF بحد 25 ميجابايت إجمالًا لكل رسالة، وTXT/MD حتى 256 كيلوبايت لكل ملف.'));continue;
-        }
-        const controller=new AbortController();
-        const item={name:file.name,size:file.size,type:file.type||'application/octet-stream',
-          temporary,owner,workspaceId,state:'uploading',controller,nativeInline:true,isImage:imageFile,
-          preview:['image/png','image/jpeg','image/webp'].includes(file.type)?URL.createObjectURL(file):null};
-        attachments.push(item);renderAttachments();
-        const valid=()=>sameComposer()&&!item.cancelled;
-        try{
-          // Gateway checks file security and ownership ONLY before Pi receives
-          // the bytes; it never evaluates the user's prompt or Pi's response.
-          const form=new FormData();form.append('file',file,file.name);
-          const checked=await api('/api/workspaces/'+encodeURIComponent(workspaceId)+
-            '/attachments/pi-preflight',{method:'POST',body:form,signal:controller.signal});
-          if(!valid())continue;
-          if(!checked?.accepted||!checked.mime)throw Error('Pi attachment preflight was not confirmed');
-          if(checked.antivirus==='not_installed')submissionStatus.textContent=tr(
-            'Basic structural screening passed, but antivirus scanning is unavailable. Malware-free status is NOT guaranteed.',
-            'نجح الفحص الأساسي للملف لكن فحص الفيروسات غير متاح؛ لا يمكن ضمان خلوه من البرامج الخبيثة.');
-          // The validated bytes are then sent directly to Pi Native.
-          const dataUrl=await new Promise((resolve,reject)=>{
-            const reader=new FileReader();
-            reader.onload=()=>resolve(reader.result);
-            reader.onerror=()=>reject(reader.error||Error('Cannot read attachment'));
-            reader.readAsDataURL(file);
-          });
-          if(!valid())continue;
-          // FileReader uses the browser MIME (sometimes empty or wrong);
-          // the security preflight verified the actual file type.
-          if(!/^data:[^;,]*;base64,/i.test(dataUrl))
-            throw Error('Unsupported attachment encoding');
-          const nativeDataUrl=dataUrl.replace(/^data:[^;,]*;base64,/i,
-            'data:'+checked.mime+';base64,');
-          const data={path:'__native_inline__/'+crypto.randomUUID()+'/'+file.name,
-            url:nativeDataUrl,size:file.size,mime:checked.mime,name:file.name};
-          if(!valid())continue;item.path=data.path;item.url=data.url;item.size=data.size;item.type=data.mime||item.type;item.state='ready';
-          if(data.mime==='application/pdf')submissionStatus.textContent=tr(
-            'PDF attached. Pi must read its actual content using tools; if unable, it must say so clearly.',
-            'تم إرفاق PDF. يجب على Pi قراءة المحتوى بأدواته؛ وإن تعذرت القراءة يوضح السبب.');
-          else if(data.mime.startsWith('image/'))submissionStatus.textContent=tr(
-            'Image attached. The selected Pi model must support image input.',
-            'تم إرفاق صورة. يجب أن يدعم نموذج Pi المختار إدخال الصور.');
-        }catch(error){
-          if(valid()){
-            item.state='failed';
-            item.error=tr('Upload failed: ','فشل رفع الملف: ')+error.message;
-
+      const batch=Symbol();attachmentBatch=batch;updateSend();
+      try{
+        for(const file of files){
+          if(!sameComposer())break;
+          const temporary=true;
+          const extension=file.name.split('.').at(-1)?.toLowerCase();
+          const pendingBytes=attachments.filter(a=>!a.cancelled&&!a.error)
+            .reduce((total,item)=>total+(Number(item.size)||0),0);
+          const textFile=extension==='txt'||extension==='md';
+          const imageMime=Object.hasOwn(chatImageMimes,extension)?chatImageMimes[extension]:null;
+          const imageFile=Boolean(imageMime);
+          const imageCount=attachments.filter(a=>!a.cancelled&&!a.error&&a.isImage).length;
+          if(imageFile&&imageCount>=8){
+            toast(tr('Attach up to 8 images per message.','أرفق حتى 8 صور لكل رسالة.'));continue;
           }
+          if((!textFile&&!imageFile&&extension!=='pdf')||!file.size||
+             (textFile&&file.size>256*1024)||file.size>chatAttachmentLimit||(!imageFile&&file.size+pendingBytes>chatAttachmentLimit)){
+            toast(tr('Pi supports PNG/JPEG/WebP/PDF up to 25 MB combined per message; TXT/MD up to 256 KB per file.',
+              'Pi يدعم الصور وPDF بحد 25 ميجابايت إجمالًا لكل رسالة، وTXT/MD حتى 256 كيلوبايت لكل ملف.'));continue;
+          }
+          const controller=new AbortController();
+          const item={name:file.name,size:file.size,type:file.type||'application/octet-stream',
+            temporary,owner,workspaceId,state:imageFile?'preparing':'uploading',controller,nativeInline:true,isImage:imageFile,
+            preview:['image/png','image/jpeg','image/webp'].includes(file.type)?URL.createObjectURL(file):null};
+          attachments.push(item);renderAttachments();
+          const valid=()=>sameComposer()&&!item.cancelled;
+          try{
+            const upload=imageFile?await prepareChatImage(file,imageMime,controller.signal):file;
+            if(!valid())continue;
+            if(upload.size+pendingBytes>chatAttachmentLimit)throw Error(tr('Attachments exceed 25 MB combined.','إجمالي المرفقات يتجاوز 25 ميجابايت.'));
+            item.optimized=upload!==file;item.size=upload.size;item.state='uploading';
+            if(item.optimized){releasePreview(item);item.preview=URL.createObjectURL(upload);}
+            renderAttachments();
+            // Gateway checks file security and ownership ONLY before Pi receives
+            // the bytes; it never evaluates the user's prompt or Pi's response.
+            const form=new FormData();form.append('file',upload,file.name);
+            const checked=await api('/api/workspaces/'+encodeURIComponent(workspaceId)+
+              '/attachments/pi-preflight',{method:'POST',body:form,signal:controller.signal});
+            if(!valid())continue;
+            if(!checked?.accepted||!checked.mime)throw Error('Pi attachment preflight was not confirmed');
+            if(checked.antivirus==='not_installed')submissionStatus.textContent=tr(
+              'Basic structural screening passed, but antivirus scanning is unavailable. Malware-free status is NOT guaranteed.',
+              'نجح الفحص الأساسي للملف لكن فحص الفيروسات غير متاح؛ لا يمكن ضمان خلوه من البرامج الخبيثة.');
+            // The validated bytes are then sent directly to Pi Native.
+            const dataUrl=await new Promise((resolve,reject)=>{
+              const reader=new FileReader();
+              reader.onload=()=>resolve(reader.result);
+              reader.onerror=()=>reject(reader.error||Error('Cannot read attachment'));
+              reader.readAsDataURL(upload);
+            });
+            if(!valid())continue;
+            // FileReader uses the browser MIME (sometimes empty or wrong);
+            // the security preflight verified the actual file type.
+            if(!/^data:[^;,]*;base64,/i.test(dataUrl))
+              throw Error('Unsupported attachment encoding');
+            const nativeDataUrl=dataUrl.replace(/^data:[^;,]*;base64,/i,
+              'data:'+checked.mime+';base64,');
+            const data={path:'__native_inline__/'+crypto.randomUUID()+'/'+file.name,
+              url:nativeDataUrl,size:upload.size,mime:checked.mime,name:file.name};
+            if(!valid())continue;item.path=data.path;item.url=data.url;item.size=data.size;item.type=data.mime||item.type;item.state='ready';
+            if(data.mime==='application/pdf')submissionStatus.textContent=tr(
+              'PDF attached. Pi must read its actual content using tools; if unable, it must say so clearly.',
+              'تم إرفاق PDF. يجب على Pi قراءة المحتوى بأدواته؛ وإن تعذرت القراءة يوضح السبب.');
+            else if(data.mime.startsWith('image/'))submissionStatus.textContent=tr(
+              'Image attached. The selected Pi model must support image input.',
+              'تم إرفاق صورة. يجب أن يدعم نموذج Pi المختار إدخال الصور.');
+          }catch(error){
+            if(valid()){
+              item.state='failed';
+              item.error=tr('Upload failed: ','فشل رفع الملف: ')+error.message;
+            }
+          }
+          finally{delete item.controller;if(sameComposer()){renderAttachments();saveNativeDraft();}}
         }
-        finally{delete item.controller;if(sameComposer()){renderAttachments();saveNativeDraft();}}
+      }finally{
+        if(attachmentBatch===batch)attachmentBatch=null;
+        updateSend();
       }
-      if(revision===attachmentRevision)loadStorage().catch(()=>{});
+      if(sameComposer())loadStorage().catch(()=>{});
     };document.body.append(picker);picker.click();
   }
 
@@ -2975,7 +3128,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(!text){
       toast(tr('Write your task in the chat first.','اكتب طلبك في المحادثة أولاً.'));q('promptInput').focus();return;
     }
-    if(attachments.some(a=>!a.cancelled&&(!a.path||a.error))){
+    if(attachmentBatch||attachments.some(a=>!a.cancelled&&(!a.path||a.error))){
       toast(tr('Wait for attachments to finish uploading before reviewing the estimate.',
         'انتظر اكتمال رفع المرفقات قبل مراجعة التقدير.'));return;
     }
@@ -3300,14 +3453,14 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     q('modelSelect').disabled=!workAccess||!modelsReady||!selected?.connected||selected.allowed===false||q('modelSelect').options.length<2;
     const busy=['submitted','waiting_approval'].includes(activeSession?.execution_status);
     renderAttachments();
-    attach.disabled=!workAccess||sending||Boolean(pendingSubmission)||busy;attachmentList.querySelectorAll('button').forEach(button=>button.disabled=sending||Boolean(pendingSubmission));
+    attach.disabled=!workAccess||sending||Boolean(pendingSubmission)||Boolean(attachmentBatch)||busy;attachmentList.querySelectorAll('button').forEach(button=>button.disabled=sending||Boolean(pendingSubmission));
     // The SDK supports followUp() while streaming. Only a genuinely
     // uncertain transport receipt blocks Native sending, not a running task.
     const nativeBusy=Boolean(window.nativeSession?.active()&&window.nativeSession.blocked(activeSession?.id));
     manualModel.hidden=!window.nativeSession?.active();
     recoveryAction.hidden=!window.nativeSession?.active()||!activeSession||!window.nativeSession.blocked(activeSession.id);
     cancelAttachment.hidden=!activeSession||!window.nativeSession?.pendingAttachment(activeSession.id);
-    q('sendMessage').disabled=sending||queuing||nativeBusy||anotherProjectRunning||
+    q('sendMessage').disabled=sending||queuing||nativeBusy||anotherProjectRunning||Boolean(attachmentBatch)||
       Boolean(pendingSubmission)||!workAccess||!runtimeReady||
       (!q('promptInput').value.trim()&&
        (!modelsReady||!selected?.connected||selected.allowed===false||!q('modelSelect').value));
@@ -3827,7 +3980,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       submissionStatus.textContent=tr('Select an existing project before chatting with Pi.','اختر مشروعًا موجودًا قبل الدردشة مع Pi.');
       await window.promptProjectChoice?.();return;
     }
-    if(attachments.some(a=>!a.cancelled&&(!a.path||a.error))){submissionStatus.textContent=tr('Wait for uploads or remove failed attachments before sending.','انتظر الرفع أو أزل المرفقات التي فشل رفعها قبل الإرسال.');return;}
+    if(attachmentBatch||attachments.some(a=>!a.cancelled&&(!a.path||a.error))){submissionStatus.textContent=tr('Wait for uploads or remove failed attachments before sending.','انتظر الرفع أو أزل المرفقات التي فشل رفعها قبل الإرسال.');return;}
     const stageConsent=budgetApproval;budgetApproval=null;
     const typedPrompt=q('promptInput').value.trim(),prompt=typedPrompt|| (attachments.some(a=>a.path&&!a.cancelled&&!a.error)?tr('Inspect the attached files with your actual Pi tools. Describe what you can verify, or explain clearly when the selected model or tools cannot read them. Do not guess file contents.','افحص المرفقات باستخدام أدوات Pi الفعلية، واشرح ما تأكدت منه أو وضح صراحةً إذا لم يستطع النموذج أو الأدوات قراءة الملفات. لا تخمن محتواها.'):'');const provider=stageConsent?.providerID??q('providerSelect').value,model=stageConsent?.modelID??q('modelSelect').value,selectedAgent='',workspaceId=activeWorkspace.id,owner=currentUser?.id;
     if(!prompt)return;
