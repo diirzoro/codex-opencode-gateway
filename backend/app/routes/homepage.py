@@ -7,6 +7,7 @@ in the database and are served back through a dedicated read-only route.
 """
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -158,12 +159,32 @@ class HomepagePatch(BaseModel):
         return _icon(value)
 
 
+class HomepageMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    direction: Literal["up", "down"]
+    adjacent_id: int = Field(gt=0)
+
+
+class HomepageArchive(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archived: bool
+
+
+def _utc(value):
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+def _validate_schedule(starts_at, ends_at):
+    if starts_at and ends_at and _utc(starts_at) > _utc(ends_at):
+        raise HTTPException(422, "The end date must be on or after the start date")
+
+
 def _live(row: HomepageItem, now: datetime) -> bool:
-    if not row.enabled:
+    if row.archived_at or not row.enabled:
         return False
-    if row.starts_at and row.starts_at > now:
+    if row.starts_at and _utc(row.starts_at) > now:
         return False
-    if row.ends_at and row.ends_at < now:
+    if row.ends_at and _utc(row.ends_at) < now:
         return False
     return True
 
@@ -180,7 +201,7 @@ def public_homepage(db: Session = Depends(get_db)):
 @router.get("/homepage/media/{item_id}")
 def homepage_media(item_id: int, db: Session = Depends(get_db)):
     row = db.get(HomepageItem, item_id)
-    if row is None or row.media_kind != "image" or not row.media_path:
+    if row is None or row.archived_at or row.media_kind != "image" or not row.media_path:
         raise HTTPException(404, "Image not found")
     path = Path(row.media_path)
     if not path.is_file():
@@ -200,6 +221,7 @@ def admin_list(_: object = Depends(require_admin), db: Session = Depends(get_db)
 @router.post("/admin/homepage", status_code=201)
 def admin_create(data: HomepageIn, _: object = Depends(require_admin), db: Session = Depends(get_db)):
     values = data.model_dump()
+    _validate_schedule(data.starts_at, data.ends_at)
     if values.get("sort_order") is None:
         values["sort_order"] = (db.scalar(select(func.max(HomepageItem.sort_order))) or 0) + 1
     row = HomepageItem(**values)
@@ -214,11 +236,44 @@ def admin_update(item_id: int, data: HomepagePatch, _: object = Depends(require_
     row = db.get(HomepageItem, item_id)
     if row is None:
         raise HTTPException(404, "Item not found")
-    for key, value in data.model_dump(exclude_unset=True).items():
+    values = data.model_dump(exclude_unset=True)
+    if "starts_at" in values or "ends_at" in values:
+        _validate_schedule(values.get("starts_at", row.starts_at), values.get("ends_at", row.ends_at))
+    for key, value in values.items():
         setattr(row, key, value)
     db.commit()
     db.refresh(row)
     return row.as_payload()
+
+
+@router.post("/admin/homepage/{item_id}/move")
+def admin_move(item_id: int, data: HomepageMove, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    records = list(db.scalars(select(HomepageItem).where(HomepageItem.archived_at.is_(None))
+                              .order_by(HomepageItem.id).with_for_update()))
+    item = next((row for row in records if row.id == item_id), None)
+    if item is None:
+        raise HTTPException(404, "Item not found")
+    group = sorted((row for row in records if row.pinned == item.pinned), key=lambda row: (row.sort_order, row.id))
+    index = group.index(item)
+    target = index + (-1 if data.direction == "up" else 1)
+    if not 0 <= target < len(group) or group[target].id != data.adjacent_id:
+        raise HTTPException(409, "The order changed. Reload the list before moving this item")
+    group[index], group[target] = group[target], group[index]
+    for order, row in enumerate(group, start=1):
+        row.sort_order = order
+    db.commit()
+    return {"moved": True}
+
+
+@router.put("/admin/homepage/{item_id}/archive")
+def admin_archive(item_id: int, data: HomepageArchive, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.get(HomepageItem, item_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "Item not found")
+    if data.archived != bool(row.archived_at):
+        row.archived_at = datetime.now(timezone.utc) if data.archived else None
+        db.commit()
+    return {"archived": data.archived}
 
 
 @router.delete("/admin/homepage/{item_id}", status_code=200)

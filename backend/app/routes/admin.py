@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 import json
 import re
@@ -5,7 +6,7 @@ import uuid as _uuid
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import DateTime, column, delete, extract, func, select, table, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from ..config import settings
@@ -542,7 +543,7 @@ def admin_workspaces(_: User = Depends(require_admin), db: Session = Depends(get
     output = []
     for workspace in db.scalars(select(Workspace).order_by(Workspace.created_at.desc())):
         owner = owners.get(workspace.user_id); project = projects.get(workspace.project_id)
-        output.append({"id": str(workspace.id), "owner": owner.username if owner else None, "project": project.name if project else None,
+        output.append({"id": str(workspace.id), "project_id": str(workspace.project_id), "owner": owner.username if owner else None, "project": project.name if project else None,
                        "status": workspace.status, "base_commit_sha": workspace.base_commit_sha, "sessions": session_counts.get(workspace.id, 0),
                        "created_at": workspace.created_at, "last_activity_at": workspace.last_activity_at})
     return output
@@ -654,6 +655,56 @@ def admin_reports(_: User = Depends(require_admin), db: Session = Depends(get_db
         "revenue": {"available": True, "items": [{"currency": currency, "amount_cents": int(amount_cents or 0)} for currency, amount_cents in totals]},
         "visitors": {"available": False, "label": "Not available yet"},
     }
+
+
+@router.get("/reports/period")
+def admin_period_report(
+    year: int = Query(ge=2000, le=2099),
+    month: int | None = Query(default=None, ge=1, le=12),
+    _: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    start = datetime(year, month or 1, 1, tzinfo=timezone.utc)
+    size = monthrange(year, month)[1] if month else 12
+    end = start + timedelta(days=size) if month else start.replace(year=year + 1)
+    part = "day" if month else "month"
+    rows = [{"period": n, "customers": 0, "projects": 0, "workspaces": 0,
+             "paid_orders": 0, "revenue": {}} for n in range(1, size + 1)]
+
+    def period_of(timestamp):
+        if db.get_bind().dialect.name == "postgresql":
+            timestamp = func.timezone("UTC", timestamp)
+        return extract(part, timestamp)
+
+    for name, model, filters in (
+        ("customers", User, (User.role == "customer",)),
+        ("projects", Project, ()),
+        ("workspaces", Workspace, ()),
+    ):
+        period = period_of(model.created_at)
+        query = (select(period, func.count()).select_from(model)
+                 .where(model.created_at >= start, model.created_at < end, *filters).group_by(period))
+        for bucket, count in db.execute(query):
+            rows[int(bucket) - 1][name] = count
+
+    paid = (PaymentOrder.status == "paid", PaymentOrder.paid_at >= start, PaymentOrder.paid_at < end)
+    period = period_of(PaymentOrder.paid_at)
+    totals = {}
+    paying_customers = 0
+    distinct_payers = (select(func.count(func.distinct(PaymentOrder.user_id)))
+                       .where(*paid).correlate(None).scalar_subquery())
+    query = (select(period, PaymentOrder.currency, func.count(), func.sum(PaymentOrder.amount_cents), distinct_payers)
+             .where(*paid).group_by(period, PaymentOrder.currency))
+    for bucket, currency, count, amount, paying_customers in db.execute(query):
+        row = rows[int(bucket) - 1]
+        row["paid_orders"] += count
+        row["revenue"][currency] = amount
+        totals[currency] = totals.get(currency, 0) + amount
+
+    return {"year": year, "month": month, "timezone": "UTC", "rows": rows,
+            "totals": {**{key: sum(row[key] for row in rows)
+                          for key in ("customers", "projects", "workspaces", "paid_orders")},
+                       "paying_customers": paying_customers, "revenue": totals}}
 
 
 # Administrative CRUD for existing subscription, order, receiving method and
@@ -1613,6 +1664,31 @@ def notification_report(service_id:str,data:NotificationReport,actor:User=Depend
     if result in {'migration_required','sender_unavailable'}:raise HTTPException(503,'Notification storage or configured sender is unavailable')
     return {'accepted':result=='accepted','state':result}
 
+_OPERATIONAL_MAIL_SERVICES = (
+    "welcome_email", "account_suspension", "system_updates", "login_security", "password_changed",
+    "email_changed", "support_received", "service_incident", "unusual_activity", "backup_status",
+)
+_MAIL_RECEIPTS = table("email_notification_receipts", column("service_id"), column("state"),
+                       column("created_at", DateTime(timezone=True)))
+
+
+def _unconfirmed_operational_mail():
+    return (_MAIL_RECEIPTS.c.service_id.in_(_OPERATIONAL_MAIL_SERVICES),
+            _MAIL_RECEIPTS.c.state == "uncertain",
+            _MAIL_RECEIPTS.c.created_at >= datetime.now(timezone.utc) - timedelta(days=30))
+
+
+@router.get("/service-integrations/notification-receipts")
+def operational_notification_receipts(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..services import email_notifications
+    if not email_notifications.ready(db):
+        return {"available": False, "items": [], "has_more": False}
+    rows = db.execute(select(_MAIL_RECEIPTS.c.service_id, _MAIL_RECEIPTS.c.created_at)
+                      .where(*_unconfirmed_operational_mail())
+                      .order_by(_MAIL_RECEIPTS.c.created_at.desc(), _MAIL_RECEIPTS.c.service_id).limit(51)).mappings().all()
+    return {"available": True, "items": [dict(row) for row in rows[:50]], "has_more": len(rows) > 50}
+
+
 @router.get("/service-integrations")
 def service_integrations(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     import os
@@ -1630,6 +1706,13 @@ def service_integrations(_: User = Depends(require_admin), db: Session = Depends
     github_verification_ready=inspect(db.connection()).has_table('github_identity_registry')
     from ..services import email_notifications
     notification_schema=email_notifications.ready(db)
+    monitoring = {
+        "unanswered": _count(db, SupportMessage, SupportMessage.folder == "received",
+                             SupportMessage.replied_at.is_(None))
+        if inspect(db.connection()).has_table(SupportMessage.__tablename__) else None,
+        "unconfirmed_submissions": db.scalar(select(func.count()).select_from(_MAIL_RECEIPTS)
+                                             .where(*_unconfirmed_operational_mail())) if notification_schema else None,
+    }
     accounts=dict((saved or {}).get('provider_accounts') or {})
     if mail.get('provider','resend') in email_delivery.PROVIDERS:accounts[mail.get('provider','resend')]=mail
     return {"email":{**email_delivery.public_config(mail),"sending_ready":mail_ready,
@@ -1640,6 +1723,7 @@ def service_integrations(_: User = Depends(require_admin), db: Session = Depends
           "message_provider":"resend",
           "provider_configurations":{pid:email_delivery.public_config(accounts.get(pid,{'provider':pid})) for pid in email_delivery.PROVIDERS},
           "saved_provider_keys":_saved_provider_keys(saved,mail)},
+       "monitoring": monitoring,
        "services":[
          {"id":"registration_verification","enabled":required,"available":True,"editable":True,
           "reason":"" if mail_ready else "Selected email provider API key is missing"},
@@ -1650,7 +1734,7 @@ def service_integrations(_: User = Depends(require_admin), db: Session = Depends
            ("welcome_email","subscription_expiry","low_balance","account_suspension",
             "payment_receipt","renewal_reminder","system_updates","login_security",
             "password_changed","email_changed","payment_failed","trial_expiring",
-            "support_received","support_unanswered","service_incident","mail_delivery_failure",
+            "support_received","service_incident",
             "unusual_activity","backup_status"))
        ]}
 

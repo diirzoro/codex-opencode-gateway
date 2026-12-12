@@ -1627,7 +1627,8 @@ const navigationReady=authReady.then(async()=>{
  await interfaceReady;if(window.passwordRecoveryActive)return;
  const socialResult=new URLSearchParams(location.hash.slice(1)).get('social');
  if(!currentUser){
-  await page(socialResult?'authPage':'landing');
+  const loginRequested=new URLSearchParams(location.search).get('login')==='1';
+  await page(socialResult||loginRequested?'authPage':'landing');
   return;
  }
  // Return a signed-in user to the page they were actually viewing

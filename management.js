@@ -53,14 +53,45 @@
       button(tr('Refresh native cache','تحديث Cache الأصلي'),async()=>display(await api('/api/admin/native/catalog-maintenance/refresh',{method:'POST'}))));
   }
   async function security(body,platform=false){
+    if(body.matches('[data-admin-panel="security"]'))body.append(node('h1',tr('Security','الأمان')));
     const change=section(body,tr('Change password','تغيير كلمة المرور'));
     form(change,f=>{input(f,tr('Current password','كلمة المرور الحالية'),'current_password','password').required=true;const n=input(f,tr('New password: 8+, number and symbol','كلمة جديدة: 8 أحرف، رقم ورمز'),'new_password','password');n.minLength=8;n.required=true},tr('Change and sign out','تغيير وتسجيل الخروج'),async values=>{await api('/api/account/password',{method:'PUT',body:JSON.stringify(values)});signOut()});
     const sessions=section(body,tr('Active sessions','الجلسات النشطة'));
-    for(const s of await api('/api/account/sessions'))row(sessions,tr(s.current?'This session':'Other session',s.current?'الجلسة الحالية':'جلسة أخرى'),new Date(s.created_at).toLocaleString(),[button(tr('Sign out','تسجيل الخروج'),async()=>{await api('/api/account/sessions/'+s.id,{method:'DELETE'});if(s.current)signOut();else await open('security')})]);
-    const twoFactor=section(body,tr('Two-factor authentication','المصادقة الثنائية'));
-    twoFactor.append(node('p',tr('Not available yet. Two-factor authentication is not implemented.','غير متاحة بعد. لم يُنفّذ إعداد المصادقة الثنائية.')));
-    const devices=section(body,tr('Devices','الأجهزة'));
-    devices.append(node('p',tr('Device identification is not available yet. Use Active sessions above to revoke a sign-in.','معلومات الأجهزة غير متاحة بعد. يمكنك إلغاء تسجيل الدخول من الجلسات النشطة أعلاه.')));
+    const entries=node('div','','management-session-list');
+    const status=node('p','','admin-feedback');status.setAttribute('role','status');
+    const refresh=button(tr('Refresh sessions','تحديث الجلسات'),loadSessions);
+    sessions.append(entries,status,refresh);
+    const owner=currentUser?.id;
+    const format=new Intl.DateTimeFormat(lang,{dateStyle:'medium',timeStyle:'short'});
+    const formatDate=value=>{const date=new Date(value);return value&&!Number.isNaN(date.getTime())?format.format(date):'—';};
+    async function loadSessions(){
+      try{
+        const records=await api('/api/account/sessions',{cache:'no-store'});
+        if(!body.contains(sessions)||currentUser?.id!==owner)return;
+        entries.replaceChildren();
+        status.textContent=records.length?'':tr('No active sessions found.','لا توجد جلسات نشطة.');
+        for(const session of records){
+          const card=node('article','','management-session-item');
+          const title=node('h3',session.current?tr('Current session','الجلسة الحالية'):tr('Other session','جلسة أخرى'));
+          const details=node('dl');
+          for(const [label,value] of [[tr('Signed in','تسجيل الدخول'),session.created_at],
+            [tr('Last activity','آخر نشاط'),session.last_seen_at],[tr('Expires without activity','تنتهي عند عدم النشاط'),session.idle_expires_at]]){
+            const field=node('div');field.append(node('dt',label),node('dd',formatDate(value)));details.append(field);
+          }
+          const end=button(tr('End session','إنهاء الجلسة'),async()=>{
+            if(!await window.confirmAction(session.current?tr('Sign out from this browser?','تسجيل الخروج من هذا المتصفح؟'):
+              tr('End this other session?','إنهاء الجلسة الأخرى؟')))return;
+            if(!body.contains(card)||currentUser?.id!==owner)return;
+            await api('/api/account/sessions/'+encodeURIComponent(session.id),{method:'DELETE'});
+            if(session.current)signOut();else await loadSessions();
+          });
+          card.append(title,details,end);entries.append(card);
+        }
+      }catch(error){
+        if(body.contains(sessions)&&currentUser?.id===owner)status.textContent=error.message;
+      }
+    }
+    await loadSessions();
     await logs(body,false,true);
   }
   async function lifecycle(body){
@@ -1594,6 +1625,8 @@
       'password.reset':['Password reset','تمت إعادة تعيين كلمة المرور'],
       'password.recovery_delivery_unavailable':['Password recovery message could not be sent','تعذر إرسال رسالة استعادة كلمة المرور'],
       'session.revoked':['Sign-in session ended','تم إنهاء جلسة دخول'],
+      'session.login':['Successful sign-in','تسجيل دخول ناجح'],
+      'security.failed_login':['Failed sign-in','محاولة دخول غير ناجحة'],
       'account.reactivation_verified':['Account reactivation verified','تم تأكيد طلب إعادة تفعيل الحساب'],
       'account.reactivation_completed':['Account reactivated','تمت إعادة تفعيل الحساب'],
       'account.suspended':['Account suspended','تم تعليق الحساب'],
@@ -1608,17 +1641,82 @@
     };
     return tr(...(labels[String(action).split(':')[0]]||(String(action).startsWith('provider')?['Provider connection activity','نشاط اتصال بأحد المزوّدات']:['Account activity recorded','تم تسجيل نشاط متعلق بالحساب'])));
   }
+  async function platformAudit(body){
+    const heading=node('h1',tr('Audit log','سجل التدقيق'));
+    const filters=node('form','','admin-filters');
+    const category=select(filters,tr('Event category','نوع الحدث'),'category',[
+      ['',tr('All categories','جميع الأنواع')],['account',tr('Accounts','الحسابات')],
+      ['security',tr('Security','الأمان')],['ai',tr('Models and providers','النماذج والمزوّدون')],
+      ['github','GitHub'],['support',tr('Support','الدعم')],['preview',tr('Previews','المعاينات')]
+    ]);
+    const from=input(filters,tr('From (UTC)','من (UTC)'),'from_date','date');
+    const to=input(filters,tr('Through (UTC)','إلى (UTC)'),'to_date','date');
+    const apply=node('button',tr('Apply filters','تطبيق الفلاتر'),'button');apply.type='submit';filters.append(apply);
+    const status=node('p','','admin-feedback');status.setAttribute('role','status');
+    const wrap=node('div','','table-wrap admin-responsive-table');
+    const table=node('table');const header=table.createTHead().insertRow();
+    const headings=[tr('Event','الحدث'),tr('Time','التوقيت'),tr('Actions','الإجراءات')];
+    for(const label of headings){const th=node('th',label);th.scope='col';header.append(th);}
+    const rows=table.createTBody();wrap.append(table);
+    const older=button(tr('Older records','سجلات أقدم'),()=>load(false));older.hidden=true;
+    body.append(heading,filters,status,wrap,older);
+    const labels={
+      'session.login':tr('Signed in','تسجيل دخول ناجح'), 'security.failed_login':tr('Failed sign-in','محاولة دخول فاشلة'),
+      'session.revoked':tr('Session ended','إنهاء جلسة'), 'ai.platform_models.published':tr('Published models','نشر نماذج'),
+      'support.feedback_reply':tr('Support replied','الرد على رسالة دعم'), 'github.repository_linked':tr('Repository linked','ربط مستودع'),
+      'github.repository_detached':tr('Repository detached','فصل مستودع'), 'account.admin_updated':tr('Account updated','تعديل حساب'),
+      'ai.external_catalog.saved':tr('Provider catalog saved','حفظ فهرس مزوّد'), 'ai.external_catalog.discovered':tr('Provider catalog scanned','فحص فهرس مزوّد'),
+      'ai.connection.verified':tr('Provider connection verified','توثيق اتصال مزوّد'), 'password.changed':tr('Password changed','تغيير كلمة المرور'),
+      'password.reset':tr('Password reset','إعادة تعيين كلمة المرور')
+    };
+    const datetime=new Intl.DateTimeFormat(lang,{dateStyle:'medium',timeStyle:'short'});
+    let before, query, revision=0;
+    async function load(reset){
+      const version=++revision;
+      if(reset){
+        before=undefined;older.hidden=true;rows.replaceChildren();
+        query=new URLSearchParams();
+        for(const field of [category,from,to])if(field.value)query.set(field.name,field.value);
+        if(from.value&&to.value&&from.value>to.value){status.textContent=tr('The start date must be on or before the end date.','يجب أن يسبق تاريخ البداية تاريخ النهاية أو يساويه.');return;}
+      }
+      status.textContent=tr('Loading events…','جارٍ تحميل الأحداث…');
+      const params=new URLSearchParams(query);if(before!==undefined)params.set('before',String(before));
+      try{
+        const items=await api('/api/admin/logs?'+params);
+        if(version!==revision||!body.contains(rows))return;
+        for(const item of items){
+          const row=rows.insertRow();const event=node('td',labels[item.action]||clientActivityLabel(item.action));
+          event.title=item.action;
+          const date=new Date(item.created_at);
+          const timestamp=Number.isNaN(date.getTime())?'—':datetime.format(date);
+          row.append(event,node('td',timestamp));
+          const actions=row.insertCell();actions.append(window.adminRecordAction('icon-eye',tr('Review event','مراجعة الحدث'),()=>
+            window.openAdminRecordReview(event.textContent,[[tr('Event code','رمز الحدث'),item.action],
+              [tr('Time','التوقيت'),timestamp],[tr('Record number','رقم السجل'),item.id],
+              [tr('Actor ID','معرّف صاحب الإجراء'),item.actor_id],[tr('Account ID','معرّف الحساب'),item.subject_id]])));
+          [...row.cells].forEach((cell,index)=>{cell.dataset.label=headings[index];});
+        }
+        before=items.at(-1)?.id;older.hidden=items.length<100;
+        status.textContent=rows.children.length?tr('Events shown: ','الأحداث المعروضة: ')+rows.children.length:tr('No matching events.','لا توجد أحداث مطابقة.');
+      }catch{
+        if(version===revision&&body.contains(rows))status.textContent=tr('Could not load the audit log. Try again.','تعذّر تحميل سجل التدقيق. حاول مجددًا.');
+      }
+    }
+    filters.onsubmit=event=>{event.preventDefault();void load(true);};
+    await load(true);
+  }
   async function logs(body,platform=false,securityOnly=false){
-    const box=section(body,tr(platform?'Audit log':securityOnly?'Login / security activity':'Account activity',platform?'سجل الإجراءات':securityOnly?'نشاط الدخول والأمان':'نشاط الحساب'));
-    const timeline=!platform&&!securityOnly&&Boolean(body.closest('[data-client-panel="account"]'));
-    if(securityOnly)box.append(node('p',tr('Recorded password and session security actions. Login event tracking is not available yet.','إجراءات كلمة المرور والجلسات المسجلة. تتبع أحداث تسجيل الدخول غير متاح بعد.')));
+    if(platform)return platformAudit(body);
+    const box=section(body,tr(securityOnly?'Login / security activity':'Account activity',securityOnly?'نشاط الدخول والأمان':'نشاط الحساب'));
+    const timeline=!securityOnly&&Boolean(body.closest('[data-client-panel="account"]'));
+    if(securityOnly)box.append(node('p',tr('Recorded sign-ins, password changes and session activity.','عمليات تسجيل الدخول وتغيير كلمة المرور وإجراءات الجلسات المسجّلة.')));
     const list=timeline?node('ol','','account-activity-list'):null;if(list)box.append(list);
     let before;
     async function load(){
-      const items=await api((platform?'/api/admin/logs':'/api/account/logs')+(before?'?before='+before:''));
-      for(const r of items.filter(r=>platform||(/^(password|session|auth|security|role)\./.test(r.action)===securityOnly))){
+      const items=await api('/api/account/logs'+(before?'?before='+before:''));
+      for(const r of items.filter(r=>/^(password|session|auth|security|role)\./.test(r.action)===securityOnly)){
         if(list){const item=node('li'),icon=node('span','','account-activity-icon');icon.append(gridIcon(String(r.action).startsWith('billing')?'icon-file':'icon-clock'));const text=node('div'),date=node('time',new Date(r.created_at).toLocaleString(lang==='ar'?'ar-u-nu-latn':'en'));date.dateTime=r.created_at;text.append(node('strong',clientActivityLabel(r.action)),date);item.append(icon,text);list.append(item);}
-        else row(box,platform?r.action:clientActivityLabel(r.action),new Date(r.created_at).toLocaleString());
+        else row(box,clientActivityLabel(r.action),new Date(r.created_at).toLocaleString());
       }
       if(list&&!list.children.length&&!box.querySelector('.account-activity-empty'))box.append(node('p',tr('No account activity yet.','لا يوجد نشاط للحساب بعد.'),'account-activity-empty'));
       before=items.at(-1)?.id;more.hidden=items.length<100;
@@ -1626,34 +1724,110 @@
     const more=button(tr('Older records','سجلات أقدم'),load);body.append(more);await load();
   }
 
-  async function locations(body,platform=false){const box=section(body,tr('Locations','المواقع'));let kind='countries',editing=null;const picker=select(box,tr('Type','النوع'),'type',[['countries',tr('Countries','الدول')],['regions',tr('Regions','المناطق')],['cities',tr('Cities','المدن')]]),list=node('div');box.append(list);const editor=section(body,tr('Location details','بيانات الموقع'));let parent;
-    const f=form(editor,f=>{input(f,tr('Name','الاسم'),'name').required=true;input(f,tr('Country code','رمز الدولة'),'code');parent=select(f,tr('Parent location','الموقع الأب'),'parent_id',[]);select(f,tr('Enabled','مفعّل'),'enabled',[['true',tr('Yes','نعم')],['false',tr('No','لا')]])},tr('Save','حفظ'),async values=>{values.enabled=values.enabled==='true';values.parent_id=values.parent_id?Number(values.parent_id):null;values.code=values.code||null;await api('/api/admin/locations/'+kind+(editing?'/'+editing:''),{method:editing?'PUT':'POST',body:JSON.stringify(values)});await refresh()});
-    const choice=select(list,tr('Choose a location','اختر الموقع'),'selected_location',[['',tr('Select from the list','اختر من القائمة')]]);
-    const actions=node('div','','row-between');list.append(actions);
-    let records=[];
-    function selected(){return records.find(r=>String(r.id)===choice.value)}
-    actions.append(
-      button(tr('Edit selected','تعديل المحدد'),()=>{
-        const r=selected();if(!r)return;
-        editing=r.id;
-        for(const [k,v] of Object.entries({...r,parent_id:r.country_id||r.region_id||'',enabled:String(r.enabled)}))
-          if(f.elements.namedItem(k))f.elements.namedItem(k).value=v;
-        f.openDialog();
-      }),
-      button(tr('Disable selected','تعطيل المحدد'),async()=>{
-        const r=selected();if(!r)return;
-        await api('/api/admin/locations/'+kind+'/'+r.id,{method:'DELETE'});
-        await refresh();
-      })
-    );
-    async function refresh(){
-      editing=null;f.reset();parent.replaceChildren(new Option('—',''));
-      if(kind!=='countries')for(const p of await api('/api/admin/locations/'+(kind==='regions'?'countries':'regions')))parent.add(new Option(p.name,p.id));
-      records=await api('/api/admin/locations/'+kind);
-      choice.replaceChildren(new Option(tr('Select from the list','اختر من القائمة'),''));
-      for(const r of records)choice.add(new Option(r.name+' · '+(r.enabled?tr('Enabled','مفعّل'):tr('Disabled','معطّل')),String(r.id)));
+  async function locations(body,platform=false){
+    body.append(node('h1',tr('Platform settings','إعدادات المنصة')));
+    const box=section(body,tr('Locations','المواقع'));
+    const filters=node('div','','admin-filters');box.append(filters);
+    const picker=select(filters,tr('Type','النوع'),'type',[
+      ['countries',tr('Countries','الدول')],['regions',tr('Regions','المناطق')],['cities',tr('Cities','المدن')]]);
+    const search=input(filters,tr('Search locations','ابحث عن موقع'),'location_search','search');
+    const parentFilter=select(filters,tr('Filter by parent','تصفية بالموقع الأب'),'parent_filter',[]);
+    const choice=select(box,tr('Choose a location','اختر الموقع'),'selected_location',[]);
+    const status=node('p','','admin-feedback');status.setAttribute('role','status');
+    const actions=node('div','','admin-location-actions');box.append(status,actions);
+    const editor=node('div');box.append(editor);
+    let editing=null,revision=0,records=[],parents=[],loading=true;
+    let code,parent;
+    const type=()=>picker.value;
+    const usesParent=()=>type()!=='countries';
+    const parentId=row=>row.country_id??row.region_id??null;
+    const selected=()=>records.find(row=>String(row.id)===choice.value);
+    const noChoice=()=>new Option(tr('Select from the list','اختر من القائمة'),'');
+    const f=form(editor,fields=>{
+      const name=input(fields,tr('Name','الاسم'),'name');name.required=true;name.maxLength=120;
+      code=input(fields,tr('Country code','رمز الدولة'),'code');code.pattern='[A-Za-z]{2}';code.maxLength=2;
+      parent=select(fields,tr('Parent location','الموقع الأب'),'parent_id',[]);
+      select(fields,tr('Enabled','مفعّل'),'enabled',[['true',tr('Yes','نعم')],['false',tr('No','لا')]]);
+    },tr('Save','حفظ'),async(values)=>{
+      const locationType=type(),id=editing;
+      const data={name:values.name,enabled:values.enabled==='true'};
+      if(usesParent())data.parent_id=id?parentId(records.find(row=>row.id===id)):Number(values.parent_id);
+      else data.code=values.code.toUpperCase();
+      await api('/api/admin/locations/'+locationType+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(data)});
+      if(type()===locationType)await refresh(id);
+      toast(tr('Location saved.','حُفظ الموقع.'));
+    });
+    const dialog=f.formDialog;
+    const dialogTitle=dialog.querySelector('h2');
+    const add=f.dialogTrigger;
+    add.textContent=tr('Add location','إضافة موقع');
+    actions.append(add);
+    add.onclick=()=>openEditor(null);
+    const edit=button(tr('Edit location','تعديل الموقع'),()=>{const row=selected();if(row)openEditor(row);});
+    edit.prepend(gridIcon('icon-edit'));
+    const review=window.adminRecordAction('icon-eye',tr('Review location','مراجعة الموقع'),()=>{
+      const row=selected();if(!row)return;
+      const parent=parents.find(item=>item.id===parentId(row));
+      window.openAdminRecordReview(row.name,[[tr('Status','الحالة'),row.enabled?tr('Enabled','مفعّل'):tr('Disabled','معطّل')],
+        [tr('Country code','رمز الدولة'),row.code],[tr('Parent location','الموقع الأب'),parent?.name]]);
+    });
+    const changeState=button(tr('Toggle location','تغيير حالة الموقع'),async()=>{
+      const row=selected(),locationType=type();if(!row)return;
+      if(row.enabled&&!await window.confirmAction(tr('Disable this location for new selections?','تعطيل اختيار هذا الموقع في السجلات الجديدة؟')))return;
+      if(type()!==locationType||selected()?.id!==row.id)return;
+      const values={name:row.name,code:row.code||null,parent_id:parentId(row),enabled:!row.enabled};
+      await api('/api/admin/locations/'+locationType+'/'+row.id,{method:'PUT',body:JSON.stringify(values)});
+      if(type()===locationType)await refresh(row.id);
+    });
+    actions.append(review,edit,changeState);
+    function openEditor(row){
+      if(loading)return;
+      editing=row?.id??null;f.reset();
+      dialogTitle.textContent=row?tr('Edit location','تعديل الموقع'):tr('Add location','إضافة موقع');
+      const hierarchical=usesParent();
+      code.parentElement.hidden=hierarchical;code.disabled=hierarchical;code.required=!hierarchical;
+      parent.parentElement.hidden=!hierarchical;parent.disabled=!hierarchical||Boolean(row);parent.required=hierarchical;
+      parent.replaceChildren(noChoice(),...parents.map(item=>new Option(item.name,String(item.id))));
+      if(row){f.elements.name.value=row.name;code.value=row.code||'';parent.value=String(parentId(row)??'');f.elements.enabled.value=String(row.enabled);}
+      else if(hierarchical)parent.value=parentFilter.value;
+      f.querySelector('[role=alert]')?.remove();f.openDialog();
     }
-    picker.onchange=()=>{kind=picker.value;refresh().catch(e=>toast(e.message))};await refresh();
+    function syncActions(){
+      const row=selected();review.disabled=edit.disabled=changeState.disabled=loading||!row;add.disabled=loading;
+      changeState.replaceChildren(gridIcon(row?.enabled?'icon-stop':'icon-restore'),
+        document.createTextNode(row?.enabled?tr('Disable location','تعطيل الموقع'):tr('Enable location','تفعيل الموقع')));
+    }
+    function renderChoices(keep=choice.value){
+      const term=search.value.trim().toLocaleLowerCase(),scope=parentFilter.value;
+      const visible=records.filter(row=>(!scope||String(parentId(row))===scope)&&
+        [row.name,row.code].some(value=>String(value||'').toLocaleLowerCase().includes(term)));
+      choice.replaceChildren(noChoice(),...visible.map(row=>new Option(row.name+' · '+(row.enabled?tr('Enabled','مفعّل'):tr('Disabled','معطّل')),String(row.id))));
+      if(visible.some(row=>String(row.id)===String(keep)))choice.value=String(keep);
+      choice.disabled=loading||!visible.length;
+      status.textContent=loading?tr('Loading locations…','جارٍ تحميل المواقع…'):
+        visible.length?tr('Locations shown: ','المواقع المعروضة: ')+visible.length:tr('No matching locations.','لا توجد مواقع مطابقة.');
+      syncActions();
+    }
+    async function refresh(keep=choice.value){
+      const request=++revision,kind=type(),scope=parentFilter.value;
+      loading=true;renderChoices(keep);
+      try{
+        const [items,ancestors]=await Promise.all([api('/api/admin/locations/'+kind),
+          kind==='countries'?[]:api('/api/admin/locations/'+(kind==='regions'?'countries':'regions'))]);
+        if(request!==revision||!body.contains(choice))return;
+        records=items.sort((a,b)=>a.name.localeCompare(b.name,lang));parents=ancestors.sort((a,b)=>a.name.localeCompare(b.name,lang));
+        parentFilter.parentElement.hidden=!usesParent();
+        parentFilter.replaceChildren(new Option(tr('All parent locations','جميع المواقع الرئيسية'),''),...parents.map(item=>new Option(item.name,String(item.id))));
+        if(parents.some(row=>String(row.id)===scope))parentFilter.value=scope;
+        loading=false;renderChoices(keep);
+      }catch(error){
+        if(request!==revision||!body.contains(choice))return;
+        records=[];loading=false;renderChoices();status.textContent=error.message;
+      }
+    }
+    picker.onchange=()=>{records=[];parents=[];search.value='';parentFilter.value='';return refresh('');};
+    search.oninput=()=>renderChoices();parentFilter.onchange=()=>renderChoices();choice.onchange=syncActions;
+    await refresh();
   }
   const github=$('#chatGithub');if(github)github.onclick=()=>open('connections');
   const oldRefreshGit=refreshGit;refreshGit=async function(){await oldRefreshGit();const b=$('#manageProviders');if(b)b.onclick=()=>open('providers')};

@@ -144,6 +144,7 @@ class HomepageItem(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -168,6 +169,7 @@ class HomepageItem(Base):
             "sort_order": self.sort_order,
             "enabled": bool(self.enabled),
             "pinned": bool(self.pinned),
+            "archived_at": self.archived_at,
             "starts_at": self.starts_at,
             "ends_at": self.ends_at,
         }

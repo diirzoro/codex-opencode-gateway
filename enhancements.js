@@ -332,18 +332,25 @@ window.renderGithubConfirmation=function(root,status,refresh){
   function adminCells(row, values) { values.forEach(function (v) { row.append(textElement('td', v === null || v === undefined ? '—' : String(v))); }); }
 
   async function loadAdminOverview() {
+    const shortcuts=document.getElementById('adminOverviewShortcuts');
+    shortcuts.replaceChildren();
+    for(const [view,label] of [['reports',tr('Period reports','تقارير الفترات')],['email',tr('Support and email','الدعم والبريد')],
+      ['health',tr('Platform status','حالة المنصة')],['audit',tr('Audit log','سجل التدقيق')]]){
+      const jump=textElement('button',label,'button ghost');jump.type='button';
+      jump.onclick=()=>window.openAdminView(view);shortcuts.append(jump);
+    }
     var o = await api('/api/admin/overview');
     var stats = document.getElementById('adminOverviewStats'); stats.replaceChildren();
-    [['Total users', 'users.total'], ['Active users', 'users.active'], ['Suspended users', 'users.suspended'], ['Admin users', 'users.admins'], ['Owner users', 'users.owners'], ['Trial users', 'users.trial_active'], ['Expired trials', 'users.trial_expired'], ['Projects', 'projects.total'], ['Workspaces', 'workspaces.total'], ['Sessions', 'sessions.total'], ['Users with credentials', 'credentials.users'], ['Stored credentials', 'credentials.stored'], ['Plans', 'plans.total'], ['Active plans', 'plans.active']].forEach(function (m) { m[0] = tr(m[0], ({'Total users':'إجمالي المستخدمين','Active users':'المستخدمون النشطون','Suspended users':'المستخدمون الموقوفون','Admin users':'مستخدمون إداريون','Owner users':'الملاك','Trial users':'مستخدمو التجربة','Expired trials':'تجارب منتهية','Projects':'المشاريع','Workspaces':'مساحات العمل','Sessions':'الجلسات','Users with credentials':'مستخدمو بيانات الاعتماد','Stored credentials':'بيانات اعتماد مخزنة','Plans':'الخطط','Active plans':'خطط نشطة'})[m[0]]);
+    [['Total users', 'users.total'], ['Active users', 'users.active'], ['Suspended users', 'users.suspended'], ['Admin users', 'users.admins'], ['Owner users', 'users.owners'], ['Trial users', 'users.trial_active'], ['Expired trials', 'users.trial_expired'], ['Projects', 'projects.total'], ['Workspaces', 'workspaces.total'], ['Sessions', 'sessions.total'], ['Plans', 'plans.total'], ['Active plans', 'plans.active']].forEach(function (m) { m[0] = tr(m[0], ({'Total users':'إجمالي المستخدمين','Active users':'المستخدمون النشطون','Suspended users':'المستخدمون الموقوفون','Admin users':'مستخدمون إداريون','Owner users':'الملاك','Trial users':'مستخدمو التجربة','Expired trials':'تجارب منتهية','Projects':'المشاريع','Workspaces':'مساحات العمل','Sessions':'الجلسات','Plans':'الخطط','Active plans':'خطط نشطة'})[m[0]]);
       var card = textElement('article', '');
       card.append(textElement('small', m[0]));
       var b = document.createElement('b'); b.textContent = adminMetric(o, m[1]); card.append(b);
       stats.append(card);
     });
     var body = document.getElementById('adminIntegrationsBody'); body.replaceChildren();
-    [['GitHub configured', o.integrations.github.configured ? 'yes' : 'no'], ['GitHub connected users', o.integrations.github.connected_users], ['OpenCode runtime mode', o.runtime.mode], ['OpenCode healthy', o.runtime.healthy ? 'yes' : 'no'], ['Payments', o.payments.status === 'not_available' ? 'Not available yet' : o.payments.status], ['Visitors', o.visitors.status === 'not_available' ? 'Not available yet' : o.visitors.status]].forEach(function (r) {
+    [['GitHub configured', o.integrations.github.configured ? 'yes' : 'no'], ['GitHub connected users', o.integrations.github.connected_users], ['OpenCode runtime mode', o.runtime.mode], ['OpenCode healthy', o.runtime.healthy == null ? tr('Check Platform status', 'راجع حالة المنصة') : o.runtime.healthy ? 'yes' : 'no'], ['Payments', o.payments.status === 'not_available' ? 'Not available yet' : o.payments.status]].forEach(function (r) {
       var yes = tr('yes', 'نعم'), no = tr('no', 'لا'), nay = tr('Not available yet', 'غير متاح بعد');
-      r[0] = tr(r[0], ({'GitHub configured': 'GitHub مكوّن', 'GitHub connected users': 'مستخدمون مرتبطون بـGitHub', 'OpenCode runtime mode': 'وضع تشغيل OpenCode', 'OpenCode healthy': 'OpenCode سليم', 'Payments': 'المدفوعات', 'Visitors': 'الزوار'})[r[0]]);
+      r[0] = tr(r[0], ({'GitHub configured': 'GitHub مكوّن', 'GitHub connected users': 'مستخدمون مرتبطون بـGitHub', 'OpenCode runtime mode': 'وضع تشغيل OpenCode', 'OpenCode healthy': 'OpenCode سليم', 'Payments': 'المدفوعات'})[r[0]]);
       if (r[1] === 'yes') r[1] = yes; else if (r[1] === 'no') r[1] = no; else if (r[1] === 'Not available yet') r[1] = nay;
       var tr2 = document.createElement('tr'); tr2.append(textElement('th', r[0])); tr2.append(textElement('td', String(r[1]))); body.append(tr2);
     });
@@ -377,10 +384,13 @@ window.renderGithubConfirmation=function(root,status,refresh){
     });
   }
 
+  let workspaceProjectFilter=null;
   async function loadAdminProjects() {
     const accountId=currentUser?.id;
     const body=document.getElementById('adminProjectsBody');
     const status=document.getElementById('adminProjectCounts');
+    const filters=document.getElementById('adminProjectFilters');
+    filters.replaceChildren();
     const canRender=()=>currentUser?.id===accountId&&['admin','owner'].includes(currentUser?.role);
     body.replaceChildren();
     status.textContent=tr('Loading customer projects…','جارٍ تحميل مشاريع العملاء…');
@@ -406,17 +416,79 @@ window.renderGithubConfirmation=function(root,status,refresh){
       data.length?tr('No active projects.','لا توجد مشاريع غير مؤرشفة.'):
         tr('There are no customer projects yet.','لا توجد مشاريع عملاء حتى الآن.');
     data.sort((a,b)=>Date.parse(b.last_activity_at||b.created_at)-Date.parse(a.last_activity_at||a.created_at));
-    for(const project of data){
-      const row=document.createElement('tr');
-      adminCells(row,[project.owner,project.name+(project.archived?' · '+tr('Archived','مؤرشف'):''),
-        labels[project.source_type]||project.source_type,project.workspaces,project.sessions,
-        project.last_activity_at?new Date(project.last_activity_at).toLocaleString(lang):'—']);
-      body.append(row);
+    const query=document.createElement('input');query.type='search';
+    const searchLabel=textElement('label',tr('Search by project or owner','ابحث باسم المشروع أو المالك'),'field');searchLabel.append(query);
+    const scope=document.createElement('select');
+    scope.add(new Option(tr('All projects','جميع المشاريع'),'all'));
+    scope.add(new Option(tr('Active','نشطة'),'active'));
+    scope.add(new Option(tr('Archived','مؤرشفة'),'archived'));
+    const scopeLabel=textElement('label',tr('Project status','حالة المشروع'),'field');scopeLabel.append(scope);
+    filters.append(searchLabel,scopeLabel);
+    const result=textElement('span','','admin-project-result');result.setAttribute('role','status');filters.append(result);
+    body.closest('.table-wrap')?.classList.add('admin-responsive-table');
+    const tableHeadings=[...body.closest('table').querySelectorAll('thead th')].map(cell=>cell.textContent);
+    function render(){
+      const term=query.value.trim().toLocaleLowerCase();
+      const visible=data.filter(project=>(scope.value==='all'||project.archived===(scope.value==='archived'))&&
+        [project.name,project.owner].some(value=>String(value||'').toLocaleLowerCase().includes(term)));
+      body.replaceChildren();
+      result.textContent=visible.length?tr('Projects shown: ','المشاريع المعروضة: ')+visible.length:tr('No matching projects.','لا توجد مشاريع مطابقة.');
+      for(const project of visible){
+        const row=document.createElement('tr');
+        adminCells(row,[project.owner,project.name+(project.archived?' · '+tr('Archived','مؤرشف'):''),
+          labels[project.source_type]||project.source_type,project.workspaces,project.sessions,
+          project.last_activity_at?new Date(project.last_activity_at).toLocaleString(lang):'—']);
+        const actions=textElement('td');const group=textElement('div','','grid-actions');
+        group.append(window.adminRecordAction('icon-eye',tr('Review project','مراجعة المشروع'),()=>window.openAdminRecordReview(project.name,[
+          [tr('Owner','المالك'),project.owner],[tr('Source','المصدر'),labels[project.source_type]||project.source_type],
+          [tr('Status','الحالة'),project.archived?tr('Archived','مؤرشف'):tr('Active','نشط')],
+          [tr('Created','تاريخ الإنشاء'),project.created_at?new Date(project.created_at).toLocaleString(lang):null],
+          [tr('Last activity','آخر نشاط'),project.last_activity_at?new Date(project.last_activity_at).toLocaleString(lang):null]
+        ])),window.adminRecordAction('icon-folder',tr('Project workspaces','مساحات عمل المشروع'),()=>{
+          workspaceProjectFilter={id:project.id,name:project.name};return window.openAdminView('workspaces');
+        }));actions.append(group);row.append(actions);
+        [...row.cells].forEach((cell,index)=>{cell.dataset.label=tableHeadings[index];});body.append(row);
+      }
     }
+    query.oninput=scope.onchange=render;render();
   }
   async function loadAdminWorkspaces() {
-    var list = await api('/api/admin/workspaces'); var body = document.getElementById('adminWorkspacesBody'); body.replaceChildren();
-    list.forEach(function (w) { var row = document.createElement('tr'); adminCells(row, [w.owner, w.project, w.status, w.base_commit_sha ? w.base_commit_sha.slice(0, 8) : '—', w.sessions, w.created_at ? new Date(w.created_at).toLocaleDateString('en-GB') : '—', w.last_activity_at ? new Date(w.last_activity_at).toLocaleString('en-GB') : '—']); body.append(row); });
+    const body=document.getElementById('adminWorkspacesBody');
+    const toolbar=document.getElementById('adminWorkspaceFilters');
+    const status=document.getElementById('adminWorkspaceStatus');
+    const owner=currentUser?.id;
+    let projectFilter=workspaceProjectFilter;workspaceProjectFilter=null;
+    body.replaceChildren();toolbar.replaceChildren();
+    status.textContent=tr('Loading workspaces…','جارٍ تحميل مساحات العمل…');
+    const search=document.createElement('input');search.type='search';
+    const label=textElement('label',tr('Search by owner or project','ابحث بالمالك أو المشروع'),'field');label.append(search);
+    const clear=textElement('button',tr('Show all workspaces','عرض جميع مساحات العمل'),'button ghost');clear.type='button';clear.hidden=!projectFilter;
+    toolbar.append(label,clear);
+    const headings=[...body.closest('table').querySelectorAll('thead th')].map(cell=>cell.textContent);
+    let workspaces;
+    try{workspaces=await api('/api/admin/workspaces');}
+    catch(error){if(currentUser?.id===owner)status.textContent=error.message;return;}
+    if(currentUser?.id!==owner||!toolbar.contains(search))return;
+    const date=value=>value?new Date(value).toLocaleString(lang):'—';
+    function render(){
+      const term=search.value.trim().toLocaleLowerCase();
+      const result=workspaces.filter(item=>(!projectFilter||item.project_id===projectFilter.id)&&
+        [item.owner,item.project].some(value=>String(value||'').toLocaleLowerCase().includes(term)));
+      status.textContent=(projectFilter?projectFilter.name+' · ':'')+(result.length?tr('Workspaces shown: ','مساحات العمل المعروضة: ')+result.length:
+        tr('No matching workspaces.','لا توجد مساحات عمل مطابقة.'));
+      body.replaceChildren();
+      for(const item of result){
+        const row=body.insertRow();adminCells(row,[item.owner,item.project,statusText(item.status),item.sessions,date(item.last_activity_at)]);
+        const actions=row.insertCell();actions.append(window.adminRecordAction('icon-eye',tr('Review workspace','مراجعة مساحة العمل'),()=>
+          window.openAdminRecordReview(item.project||tr('Workspace','مساحة العمل'),[
+            [tr('Owner','المالك'),item.owner],[tr('Status','الحالة'),statusText(item.status)],
+            [tr('Created','تاريخ الإنشاء'),date(item.created_at)],[tr('Last activity','آخر نشاط'),date(item.last_activity_at)],
+            [tr('Sessions','الجلسات'),item.sessions],[tr('Base commit','معرّف نسخة الأساس'),item.base_commit_sha]
+          ])));
+        [...row.cells].forEach((cell,index)=>{cell.dataset.label=headings[index];});
+      }
+    }
+    search.oninput=render;clear.onclick=()=>{projectFilter=null;clear.hidden=true;render();};render();
   }
   let adminGithubLoad=null;
   function loadAdminGithubAdmin() {
@@ -594,23 +666,147 @@ window.renderGithubConfirmation=function(root,status,refresh){
       else totals.forEach(function (item) { rev.append(textElement('p', item.currency + ' ' + (item.amount_cents / 100).toFixed(2))); });
     }
   }
-  async function loadAdminReports() {
-    var data = await api('/api/admin/reports');
-    var box = document.getElementById('adminReportsCounts'); if (box) {
-      box.replaceChildren();
-      [['Users', data.counts.users], ['Projects', data.counts.projects], ['Workspaces', data.counts.workspaces], ['Sessions', data.counts.sessions], ['Subscriptions', data.counts.subscriptions]].forEach(function (m) { m[0] = tr(m[0], ({'Users': 'المستخدمون', 'Projects': 'المشاريع', 'Workspaces': 'مساحات العمل', 'Sessions': 'الجلسات', 'Subscriptions': 'الاشتراكات'})[m[0]]); var c = textElement('article', ''); c.append(textElement('small', m[0])); var b = document.createElement('b'); b.textContent = m[1]; c.append(b); box.append(c); });
+  function loadAdminReports() {
+    const host = document.getElementById('adminPeriodReport');
+    const accountId = currentUser?.id;
+    const now = new Date();
+    const labels = {
+      customers: tr('New customers', 'العملاء الجدد'), paying_customers: tr('Paying customers', 'العملاء الذين دفعوا'),
+      projects: tr('New projects', 'المشاريع الجديدة'), workspaces: tr('New workspaces', 'مساحات العمل الجديدة'),
+      paid_orders: tr('Confirmed payments', 'المدفوعات المؤكدة'), revenue: tr('Confirmed revenue', 'الإيراد المؤكد')
+    };
+    const metrics = ['customers', 'projects', 'workspaces', 'paid_orders'];
+    const formatNumber = new Intl.NumberFormat(lang);
+    const formatAmount = (cents, currency) => new Intl.NumberFormat(lang, {
+      minimumFractionDigits: 2, maximumFractionDigits: 2
+    }).format(cents / 100) + ' ' + currency;
+    const monthName = new Intl.DateTimeFormat(lang, {month: 'long', timeZone: 'UTC', calendar: 'gregory'});
+    const controls = textElement('div', '', 'admin-filters');
+    const mode = document.createElement('select');
+    mode.add(new Option(tr('Monthly', 'شهري'), 'month'));
+    mode.add(new Option(tr('Annual', 'سنوي'), 'year'));
+    const year = document.createElement('input');
+    year.type = 'number'; year.min = '2000'; year.max = '2099'; year.step = '1'; year.required = true;
+    year.value = String(now.getUTCFullYear());
+    const month = document.createElement('select');
+    for (let index = 0; index < 12; index++) month.add(new Option(monthName.format(new Date(Date.UTC(2000, index, 1))), String(index + 1)));
+    month.value = String(now.getUTCMonth() + 1);
+    const addField = (caption, field) => {
+      const label = textElement('label', caption, 'field'); label.append(field); controls.append(label); return label;
+    };
+    addField(tr('Report period', 'دورية التقرير'), mode);
+    addField(tr('Year', 'السنة'), year);
+    const monthLabel = addField(tr('Month', 'الشهر'), month);
+    const show = textElement('button', tr('Show report', 'عرض التقرير'), 'button');
+    const download = textElement('button', tr('Download CSV', 'تنزيل CSV'), 'button ghost');
+    show.type = download.type = 'button'; controls.append(show, download);
+    const status = textElement('p', '', 'admin-feedback'); status.setAttribute('role', 'status');
+    const cards = textElement('div', '', 'stat-grid admin-report-cards');
+    const details = textElement('div', '', 'admin-report-details');
+    host.replaceChildren(controls, status, cards, details);
+    let revision = 0;
+    let report = null;
+    const periodLabel = entry => report.month ? formatNumber.format(entry.period) :
+      monthName.format(new Date(Date.UTC(report.year, entry.period - 1, 1)));
+    function render(data) {
+      const currencies = Object.keys(data.totals.revenue).sort();
+      const revenue = currencies.map(currency => formatAmount(data.totals.revenue[currency], currency));
+      for (const key of ['customers', 'paying_customers', 'projects', 'workspaces', 'paid_orders', 'revenue']) {
+        const card = textElement('article', '');
+        card.append(textElement('small', labels[key]));
+        if (key === 'revenue') for (const amount of revenue.length ? revenue : [tr('No confirmed revenue', 'لا يوجد إيراد مؤكد')]) card.append(textElement('b', amount));
+        else card.append(textElement('b', formatNumber.format(data.totals[key])));
+        cards.append(card);
+      }
+      const section = textElement('section', '', 'admin-section');
+      section.append(textElement('h2', data.month ? tr('Daily breakdown', 'التفصيل اليومي') : tr('Monthly breakdown', 'التفصيل الشهري')));
+      const wrap = textElement('div', '', 'table-wrap admin-responsive-table');
+      const table = document.createElement('table');
+      const headings = [data.month ? tr('Day', 'اليوم') : tr('Month', 'الشهر'), ...metrics.map(key => labels[key]), ...currencies, tr('Actions','الإجراءات')];
+      const header = table.createTHead().insertRow();
+      for (const caption of headings) { const th = textElement('th', caption); th.scope = 'col'; header.append(th); }
+      const body = table.createTBody();
+      for (const entry of data.rows) {
+        const row = body.insertRow();
+        adminCells(row, [periodLabel(entry), ...metrics.map(key => formatNumber.format(entry[key])),
+          ...currencies.map(currency => formatAmount(entry.revenue[currency] ?? 0, currency))]);
+        const actions=row.insertCell();actions.append(window.adminRecordAction('icon-eye',tr('Review period','مراجعة الفترة'),()=>
+          window.openAdminRecordReview(periodLabel(entry),[...metrics.map(key=>[labels[key],formatNumber.format(entry[key])]),
+            ...currencies.map(currency=>[labels.revenue+' · '+currency,formatAmount(entry.revenue[currency]??0,currency)])])));
+        [...row.cells].forEach((cell, index) => { cell.dataset.label = headings[index]; });
+      }
+      wrap.append(table); section.append(wrap); details.append(section);
     }
-    var revenue = document.getElementById('adminReportsRevenue'); if (revenue) {
-      revenue.replaceChildren();
-      var totals = data.revenue && data.revenue.items || [];
-      if (!totals.length) revenue.append(textElement('p', tr('No verified payments yet.', 'لا توجد مدفوعات مؤكدة بعد.')));
-      else totals.forEach(function (item) { revenue.append(textElement('p', item.currency + ' ' + (item.amount_cents / 100).toFixed(2))); });
+    async function load() {
+      const request = ++revision;
+      monthLabel.hidden = mode.value === 'year';
+      report = null; download.disabled = true; cards.replaceChildren(); details.replaceChildren();
+      if (!year.reportValidity()) { status.textContent = ''; return; }
+      status.textContent = tr('Loading period report…', 'جارٍ تحميل تقرير الفترة…');
+      const params = new URLSearchParams({year: year.value});
+      if (!monthLabel.hidden) params.set('month', month.value);
+      const isCurrent = () => request === revision && host.contains(controls) && currentUser?.id === accountId;
+      try {
+        const data = await api('/api/admin/reports/period?' + params, {cache: 'no-store'});
+        if (!isCurrent()) return;
+        report = data; render(data); download.disabled = false;
+        const period = data.month ? monthName.format(new Date(Date.UTC(data.year, data.month - 1, 1))) + ' ' + data.year : String(data.year);
+        status.textContent = period + ' · ' + tr('UTC · Revenue by confirmed payment date', 'UTC · الإيراد بحسب تاريخ تأكيد الدفع');
+      } catch {
+        if (isCurrent()) status.textContent = tr('Could not load the report. Try again.', 'تعذّر تحميل التقرير. حاول مجددًا.');
+      }
     }
+    download.onclick = () => {
+      if (!report) return;
+      const currencies = Object.keys(report.totals.revenue).sort();
+      const quote = value => {
+        const text = String(value);
+        return '"' + (/^[=+@-]/.test(text) ? "'" + text : text).replaceAll('"', '""') + '"';
+      };
+      const rows = [[tr('Date', 'التاريخ'), ...metrics.map(key => labels[key]), ...currencies], ...report.rows.map(entry => [
+        report.year + '-' + (report.month ? String(report.month).padStart(2, '0') + '-' : '') + String(entry.period).padStart(2, '0'),
+        ...metrics.map(key => entry[key]), ...currencies.map(currency => ((entry.revenue[currency] ?? 0) / 100).toFixed(2))
+      ])];
+      const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(row => row.map(quote).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+      const link = document.createElement('a'); link.href = url;
+      link.download = 'gateway-report-' + report.year + (report.month ? '-' + String(report.month).padStart(2, '0') : '') + '.csv';
+      link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    show.onclick = mode.onchange = month.onchange = year.onchange = load;
+    return load();
   }
   async function loadAdminHealth() {
-    var panel = document.getElementById('adminHealthPanel'); if (!panel) return;
-    try { var s = await api('/api/opencode/status'); panel.replaceChildren(textElement('p', 'Runtime mode: ' + s.runtime_mode + ' · healthy: ' + (s.healthy ? 'yes' : 'no')), textElement('p', 'Public multi-user ready: ' + (s.public_multi_user_ready ? 'yes' : 'no'))); }
-    catch (error) { panel.replaceChildren(textElement('p', error.message)); }
+    const panel = document.getElementById('adminHealthPanel');
+    const owner = currentUser?.id;
+    const refresh = textElement('button', tr('Refresh status', 'تحديث الحالة'), 'button ghost');
+    const grid = textElement('div', '', 'stat-grid admin-report-cards');
+    refresh.type = 'button'; panel.replaceChildren(refresh, grid);
+    async function load() {
+      refresh.disabled = true;
+      grid.replaceChildren(textElement('p', tr('Checking…', 'جارٍ التحقق…')));
+      const [gateway, runtime] = await Promise.allSettled([api('/api/health', {cache: 'no-store'}), api('/api/opencode/status', {cache: 'no-store'})]);
+      const service = runtime.status === 'fulfilled' ? runtime.value : null;
+      let native = null;
+      if (service?.runtime_mode === 'native-live') {
+        try {
+          const response = await fetch('/native-direct/api/health', {cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)});
+          if (response.ok) native = await response.json();
+        } catch { /* The native check stays unverified when there is no health response. */ }
+      }
+      if (!panel.contains(grid) || currentUser?.id !== owner) return;
+      const unavailable = tr('Unavailable', 'تعذّر الوصول');
+      const metrics = [
+        [tr('Gateway API', 'واجهة البوابة'), gateway.status === 'fulfilled' && gateway.value.status === 'ok' ? tr('Responding', 'تستجيب') : unavailable],
+        [tr('Runtime mode', 'وضع التشغيل'), service?.runtime_mode === 'disabled' ? tr('Disabled', 'معطّل') : service?.runtime_mode || unavailable],
+        [tr('Runtime health', 'صحة المحرك'), native?.service === 'pi-central' && native.status === 'ready' || service?.healthy === true ? tr('Healthy', 'سليم') : service?.healthy === false ? tr('Unhealthy', 'غير سليم') : service ? tr('Unverified', 'غير متحققة') : unavailable]
+      ];
+      grid.replaceChildren(...metrics.map(([label, value]) => {
+        const card = textElement('article', ''); card.append(textElement('small', label), textElement('b', value)); return card;
+      }));
+      refresh.disabled = false;
+    }
+    refresh.onclick = load;
+    await load();
   }
   async function loadAdminTrial() {
     var panel = document.getElementById('adminTrialPanel'); if (!panel) return;
@@ -628,7 +824,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   var ADMIN_LOADERS = { overview: loadAdminOverview, projects: loadAdminProjects, workspaces: loadAdminWorkspaces, users: loadAdminUsersData, plans: gridPlans, billing: loadAdminBilling, reports: loadAdminReports, audit: async function () {}, health: loadAdminHealth, policy: loadAdminPolicy, github: loadAdminGithubAdmin, email: async function(){ if(window.gatewayLoadServiceCenter) await window.gatewayLoadServiceCenter(); }, trial: loadAdminTrial, settings: async function () {}, security: async function () {}, account: loadAdminAccount };
 
   function setAdminView(name) {
-    if (!['overview','projects','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account'].includes(name)) name='overview';
+    if (!['overview','projects','workspaces','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account','homepage'].includes(name)) name='overview';
     adminView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-admin-panel:'+currentUser.id,name);}catch{}
     document.querySelectorAll('#adminNav [data-admin-view]').forEach(function (b) { b.classList.toggle('active', b.dataset.adminView === name); });
@@ -1541,6 +1737,9 @@ window.renderGithubConfirmation=function(root,status,refresh){
     b.append(icon(iconId));
     return b;
   }
+
+  window.adminRecordAction=gridBtn;
+  window.openAdminRecordReview=(title,fields)=>openModal(title,kv(fields.map(([label,value])=>[label,value??'—'])));
 
   function cellActions(items) {
     var wrap = el('div', 'grid-actions');
@@ -2661,8 +2860,8 @@ window.renderGithubConfirmation=function(root,status,refresh){
     const panel=document.querySelector('[data-admin-panel="reports"]');
     if(!panel)return;
     let container=panel.querySelector('#afSavedReports');
-    if(!container){container=el('section','admin-section');container.id='afSavedReports';panel.append(container);}
-    container.replaceChildren(el('h2','',tr('Saved financial reports','التقارير المالية المحفوظة')));
+    if(!container){container=el('details','admin-section');container.id='afSavedReports';panel.append(container);}
+    container.replaceChildren(el('summary','',tr('Saved financial report filters','فلاتر التقارير المالية المحفوظة')));
     container.append(el('p','lead',tr(
       'Manage saved report filters, preview and export. Verified transactions and revenue cannot be rewritten.',
       'إدارة فلاتر التقارير ومعاينتها وتصديرها. لا يمكن تغيير العمليات والإيرادات المؤكدة.')));
@@ -2700,7 +2899,11 @@ window.renderGithubConfirmation=function(root,status,refresh){
     }
   }
   const afPreviousReports=ADMIN_LOADERS.reports;
-  ADMIN_LOADERS.reports=async function(){await afPreviousReports();await afRenderReports();};
+  ADMIN_LOADERS.reports=async function(){
+    await Promise.all([afPreviousReports(), afRenderReports().catch(() => {
+      document.getElementById('afSavedReports')?.append(textElement('p', tr('Could not load saved filters.', 'تعذّر تحميل الفلاتر المحفوظة.')));
+    })]);
+  };
 
   const nativePolicyLoader=ADMIN_LOADERS.policy;
   ADMIN_LOADERS.policy=async function(){
@@ -2873,40 +3076,73 @@ window.renderGithubConfirmation=function(root,status,refresh){
     function homeField(id, labelText, tag, attrs) { var wrap = el('label'); wrap.append(el('span', '', labelText)); var input = document.createElement(tag); input.id = id; if (attrs) for (var k in attrs) input.setAttribute(k, attrs[k]); wrap.append(input); return wrap; }
     function homeOptions(select, pairs) { select.replaceChildren(); pairs.forEach(function (pair) { var o = document.createElement('option'); o.value = pair[0]; o.textContent = pair[1]; select.append(o); }); }
   
-    function adminHomepageRow(item, position, rows) {
-      var row = document.createElement('tr');
-      row.append(el('td', '', item.title_en + ' / ' + item.title_ar));
-      row.append(el('td', '', homeLabel(HOME_TYPE_LABEL, item.item_type)));
-      row.append(el('td', '', item.badge ? homeLabel(HOME_BADGE_LABEL, item.badge) : '—'));
-      var orderTd = el('td');
-      var up = el('button', 'button ghost small', '↑'); up.type = 'button'; up.disabled = position === 0; up.title = tr('Move up','تحريك لأعلى');
-      up.onclick = function () { homeMove(item, rows[position - 1]); };
-      var down = el('button', 'button ghost small', '↓'); down.type = 'button'; down.disabled = position === rows.length - 1; down.title = tr('Move down','تحريك لأسفل');
-      down.onclick = function () { homeMove(item, rows[position + 1]); };
-      orderTd.append(up, down, document.createTextNode(' ' + item.sort_order)); row.append(orderTd);
-      var pinTd = el('td'); var pinBtn = el('button', 'button ghost small', item.pinned ? '★' : '☆'); pinBtn.type = 'button';
-      pinBtn.onclick = function () { homePatch(item.id, { pinned: !item.pinned }); }; pinTd.append(pinBtn); row.append(pinTd);
-      var enTd = el('td'); var enBtn = el('button', 'button ghost small', item.enabled ? tr('Disable','تعطيل') : tr('Enable','تفعيل')); enBtn.type = 'button';
-      enBtn.onclick = function () { homePatch(item.id, { enabled: !item.enabled }); }; enTd.append(enBtn); row.append(enTd);
-      row.append(el('td', '', (item.starts_at ? String(item.starts_at).slice(0,10) : '—') + ' → ' + (item.ends_at ? String(item.ends_at).slice(0,10) : '—')));
-      var mediaTd = el('td');
-      mediaTd.append(el('span', '', item.media_kind === 'image' ? tr('image','صورة') : (item.icon || '—')));
-      var upload = document.createElement('input'); upload.type = 'file'; upload.accept = 'image/png,image/jpeg,image/webp';
-      upload.onchange = async function () { if (!upload.files[0]) return; var fd = new FormData(); fd.append('file', upload.files[0]); try { await api('/api/admin/homepage/' + item.id + '/image', { method: 'POST', body: fd }); await loadAdminHomepage(); await renderHomeCarousel(); } catch (e) { apiMessage('adminHomepageMessage', e.message, true); } };
-      mediaTd.append(upload);
-      if (item.has_image) { var rm = el('button', 'button ghost small', tr('Remove image','إزالة الصورة')); rm.type = 'button'; rm.onclick = async function () { try { await api('/api/admin/homepage/' + item.id + '/image', { method: 'DELETE' }); await loadAdminHomepage(); await renderHomeCarousel(); } catch (e) { apiMessage('adminHomepageMessage', e.message, true); } }; mediaTd.append(rm); }
-      row.append(mediaTd);
-      var actTd = el('td');
-      var edit = el('button', 'button ghost small', tr('Edit','تعديل')); edit.type = 'button'; edit.onclick = function () { homeEditItem(item); };
-      var del = el('button', 'button ghost small', tr('Delete','حذف')); del.type = 'button';
-      del.onclick = async function () { if (!await window.confirmAction(tr('Delete this homepage item?','حذف هذا العنصر؟'))) return; try { await api('/api/admin/homepage/' + item.id, { method: 'DELETE' }); await loadAdminHomepage(); await renderHomeCarousel(); } catch (e) { apiMessage('adminHomepageMessage', e.message, true); } };
-      actTd.append(edit, del); row.append(actTd);
+    function adminHomepageRow(item, position, rows, headings) {
+      const row=document.createElement('tr');
+      const title=el('td');title.append(el('strong','',lang==='ar'?item.title_ar:item.title_en));
+      const subtitle=el('small','homepage-admin-alt-title',lang==='ar'?item.title_en:item.title_ar);subtitle.dir='auto';title.append(subtitle);
+      const type=el('td','',homeLabel(HOME_TYPE_LABEL,item.item_type));
+      const dates=el('td','',(item.starts_at?String(item.starts_at).slice(0,10):'—')+' / '+(item.ends_at?String(item.ends_at).slice(0,10):'—'));
+      const status=el('td');
+      const now=Date.now();
+      const state=item.archived_at?tr('Archived','مؤرشف'):!item.enabled?tr('Disabled','معطّل'):item.starts_at&&Date.parse(item.starts_at)>now?tr('Scheduled','مجدول'):
+        item.ends_at&&Date.parse(item.ends_at)<now?tr('Ended','انتهى'):tr('Published','منشور');
+      status.append(el('strong','',state));
+      if(item.pinned)status.append(el('small','homepage-admin-alt-title',tr('Pinned','مثبّت')));
+      const actions=el('td');const controls=el('div','homepage-admin-row-actions');actions.append(controls);
+      const action=(icon,label,run,disabled=false)=>{
+        const button=window.adminRecordAction(icon,label,async()=>{
+          button.disabled=true;
+          try{await run();}catch(error){apiMessage('adminHomepageMessage',error.message,true);}
+          finally{button.disabled=false;}
+        },disabled);
+        controls.append(button);return button;
+      };
+      action('icon-eye',tr('Review homepage item','مراجعة عنصر الصفحة الرئيسية'),()=>window.openAdminRecordReview(
+        lang==='ar'?item.title_ar:item.title_en,[[tr('Arabic title','العنوان العربي'),item.title_ar],
+          [tr('English title','العنوان الإنجليزي'),item.title_en],[tr('Arabic description','الوصف العربي'),item.body_ar],
+          [tr('English description','الوصف الإنجليزي'),item.body_en],[tr('Status','الحالة'),state],
+          [tr('Schedule (UTC)','الجدولة (UTC)'),dates.textContent],[tr('Button URL','رابط الزر'),item.cta_url]]));
+      const archived=Boolean(item.archived_at);
+      if(!archived){
+        action('icon-edit',tr('Edit','تعديل'),()=>homeEditItem(item));
+        action(item.enabled?'icon-stop':'icon-plus',item.enabled?tr('Disable','تعطيل'):tr('Enable','تفعيل'),()=>homePatch(item.id,{enabled:!item.enabled}));
+        const pin=action('icon-pin',item.pinned?tr('Unpin','إلغاء التثبيت'):tr('Pin','تثبيت'),()=>homePatch(item.id,{pinned:!item.pinned}));
+        pin.setAttribute('aria-pressed',String(item.pinned));
+        action('icon-up',tr('Move up','تحريك لأعلى'),()=>homeMove(item,'up',rows[position-1]),position===0||rows[position-1].pinned!==item.pinned);
+        action('icon-down',tr('Move down','تحريك لأسفل'),()=>homeMove(item,'down',rows[position+1]),position===rows.length-1||rows[position+1].pinned!==item.pinned);
+      }
+      action(archived?'icon-restore':'icon-archive',archived?tr('Restore item','استعادة العنصر'):tr('Archive item','أرشفة العنصر'),async()=>{
+        if(!await window.confirmAction(archived?tr('Restore this homepage item?','استعادة هذا العنصر؟'):
+          tr('Archive and remove this item from the homepage?','أرشفة هذا العنصر وإخفاؤه من الصفحة الرئيسية؟')))return;
+        await api('/api/admin/homepage/'+item.id+'/archive',{method:'PUT',body:JSON.stringify({archived:!archived})});
+        await refreshHomepage(archived?tr('Item restored.','استُعيد العنصر.'):tr('Item archived.','أُرشف العنصر.'));
+      });
+      if(archived)action('icon-trash',tr('Delete archived item','حذف العنصر المؤرشف'),async()=>{
+        if(!await window.confirmAction(tr('Permanently delete this archived item?','حذف هذا العنصر المؤرشف نهائيًا؟')))return;
+        await api('/api/admin/homepage/'+item.id,{method:'DELETE'});
+        await refreshHomepage(tr('Item deleted.','حُذف العنصر.'));
+      });
+      row.append(title,type,dates,status,actions);
+      [...row.cells].forEach((cell,index)=>{cell.dataset.label=headings[index];});
       return row;
     }
-  
-    async function homePatch(id, payload) { try { await api('/api/admin/homepage/' + id, { method: 'PATCH', body: JSON.stringify(payload) }); await loadAdminHomepage(); await renderHomeCarousel(); } catch (e) { apiMessage('adminHomepageMessage', e.message, true); } }
-    async function homeMove(item, neighbour) { if (!neighbour) return; try { await api('/api/admin/homepage/' + item.id, { method: 'PATCH', body: JSON.stringify({ sort_order: neighbour.sort_order }) }); await api('/api/admin/homepage/' + neighbour.id, { method: 'PATCH', body: JSON.stringify({ sort_order: item.sort_order }) }); await loadAdminHomepage(); await renderHomeCarousel(); } catch (e) { apiMessage('adminHomepageMessage', e.message, true); } }
-  
+
+    async function refreshHomepage(message){
+      await loadAdminHomepage();
+      if(document.getElementById('adminHomepageMessage'))apiMessage('adminHomepageMessage',message);
+      await renderHomeCarousel();
+    }
+    async function homePatch(id,payload){
+      await api('/api/admin/homepage/'+id,{method:'PATCH',body:JSON.stringify(payload)});
+      await refreshHomepage(tr('Item updated.','تم تحديث العنصر.'));
+    }
+    async function homeMove(item,direction,adjacent){
+      if(!adjacent)return;
+      try{await api('/api/admin/homepage/'+item.id+'/move',{method:'POST',body:JSON.stringify({direction,adjacent_id:adjacent.id})});}
+      catch(error){if(error.status===409)await loadAdminHomepage();throw error;}
+      await refreshHomepage(tr('Order updated.','تم تحديث الترتيب.'));
+    }
+
     function homeEditItem(item) {
       var set = function (id, v) { var node = document.getElementById(id); if (node) node.value = v == null ? '' : v; };
       set('homeTitleEn', item.title_en); set('homeTitleAr', item.title_ar);
@@ -2918,26 +3154,44 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var pin = document.getElementById('homePinned'); if (pin) pin.checked = !!item.pinned;
       home.editing = item.id;
       var submit = document.getElementById('homeSubmit'); if (submit) submit.textContent = tr('Save changes','حفظ التغييرات');
-      var cancel = document.getElementById('homeCancel'); if (cancel) cancel.hidden = false;
-      var form = document.getElementById('adminHomepageForm'); if (form) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const form=document.getElementById('adminHomepageForm');
+      document.getElementById('homepageEditorTitle').textContent=tr('Edit homepage item','تعديل عنصر الصفحة الرئيسية');
+      document.getElementById('homeImageCurrent').hidden=!item.has_image;
+      const preview=document.getElementById('homeImagePreview');
+      if(item.image_url)preview.src=item.image_url;else preview.removeAttribute('src');
+      document.getElementById('homeImage').value='';
+      form.openDialog();
     }
   
+    let homepageArchiveOnly=false;
     function buildAdminHomepage(panel, rows) {
       panel.replaceChildren();
       var msg = el('div', 'api-message'); msg.id = 'adminHomepageMessage'; panel.append(msg);
-      var wrap = el('div', 'table-wrap');
-      var table = document.createElement('table'); var thead = document.createElement('thead'); var htr = document.createElement('tr');
-      ['Title','Type','Badge','Order','Pinned','Enabled','Starts / Ends','Media','Actions'].forEach(function (t) { htr.append(el('th', '', t)); });
-      thead.append(htr); table.append(thead);
-      var body = document.createElement('tbody'); body.id = 'adminHomepageBody'; table.append(body);
-      rows.forEach(function (item, index) { body.append(adminHomepageRow(item, index, rows)); });
-      wrap.append(table); panel.append(wrap);
+      const wrap=el('div','table-wrap admin-responsive-table');
+      const table=document.createElement('table');const head=table.createTHead().insertRow();
+      const headings=[tr('Title','العنوان'),tr('Type','النوع'),tr('Schedule (UTC)','الجدولة (UTC)'),tr('Status','الحالة'),tr('Actions','الإجراءات')];
+      for(const label of headings){const th=el('th','',label);th.scope='col';head.append(th);}
+      const body=table.createTBody();body.id='adminHomepageBody';
+      const empty=el('p','admin-feedback');wrap.append(table,empty);
+      const archiveFilter=document.createElement('select');
+      archiveFilter.add(new Option(tr('Current items','العناصر الحالية'),'current'));
+      archiveFilter.add(new Option(tr('Archived items','العناصر المؤرشفة'),'archived'));
+      archiveFilter.value=homepageArchiveOnly?'archived':'current';
+      const filterLabel=el('label','field',tr('Show','عرض'));filterLabel.append(archiveFilter);
+      function renderItems(){
+        const selected=rows.filter(item=>Boolean(item.archived_at)===homepageArchiveOnly);
+        body.replaceChildren(...selected.map((item,index)=>adminHomepageRow(item,index,selected,headings)));
+        empty.hidden=Boolean(selected.length);
+        empty.textContent=homepageArchiveOnly?tr('No archived items.','لا توجد عناصر مؤرشفة.'):tr('No current items.','لا توجد عناصر حالية.');
+      }
+      archiveFilter.onchange=()=>{homepageArchiveOnly=archiveFilter.value==='archived';renderItems();};
+      renderItems();
   
       var form = document.createElement('form'); form.className = 'manage-form'; form.id = 'adminHomepageForm';
       form.append(homeField('homeTitleEn', tr('Title (EN)','العنوان (إنجليزي)'), 'input', { required: 'required', maxlength: '200' }));
       form.append(homeField('homeTitleAr', tr('Title (AR)','العنوان (عربي)'), 'input', { required: 'required', maxlength: '200' }));
-      form.append(homeField('homeBodyEn', tr('Description (EN)','الوصف (إنجليزي)'), 'input', { maxlength: '1000' }));
-      form.append(homeField('homeBodyAr', tr('Description (AR)','الوصف (عربي)'), 'input', { maxlength: '1000' }));
+      form.append(homeField('homeBodyEn', tr('Description (EN)','الوصف (إنجليزي)'), 'textarea', { maxlength: '1000' }));
+      form.append(homeField('homeBodyAr', tr('Description (AR)','الوصف (عربي)'), 'textarea', { maxlength: '1000' }));
       var typeField = homeField('homeType', tr('Content type','نوع المحتوى'), 'select'); homeOptions(typeField.querySelector('select'), Object.keys(HOME_TYPE_LABEL).map(function (k) { return [k, homeLabel(HOME_TYPE_LABEL, k)]; })); form.append(typeField);
       var badgeField = homeField('homeBadge', tr('Badge','الشارة'), 'select'); homeOptions(badgeField.querySelector('select'), [['', tr('None','بدون')]].concat(Object.keys(HOME_BADGE_LABEL).map(function (k) { return [k, homeLabel(HOME_BADGE_LABEL, k)]; }))); form.append(badgeField);
       var iconField = homeField('homeIcon', tr('Icon','الأيقونة'), 'select'); homeOptions(iconField.querySelector('select'), HOME_ICONS.map(function (i) { return [i, i.replace('icon-', '')]; })); form.append(iconField);
@@ -2945,20 +3199,43 @@ window.renderGithubConfirmation=function(root,status,refresh){
       form.append(homeField('homeCtaAr', tr('CTA label (AR)','نص الزر (عربي)'), 'input', { maxlength: '80' }));
       form.append(homeField('homeCtaUrl', tr('CTA URL','رابط الزر'), 'input', { maxlength: '500', placeholder: 'https://… or /path' }));
       form.append(homeField('homeSort', tr('Order','الترتيب'), 'input', { type: 'number', min: '0', max: '100000' }));
-      form.append(homeField('homeStart', tr('Starts on','يبدأ في'), 'input', { type: 'date' }));
-      form.append(homeField('homeEnd', tr('Ends on','ينتهي في'), 'input', { type: 'date' }));
+      form.append(homeField('homeStart', tr('Starts on (UTC)','يبدأ في (UTC)'), 'input', { type: 'date' }));
+      form.append(homeField('homeEnd', tr('Ends on (UTC)','ينتهي في (UTC)'), 'input', { type: 'date' }));
       form.append(homeField('homeImage', tr('Image (optional, ≤3 MB)','صورة (اختياري، ≤3 ميجابايت)'), 'input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' }));
       var pinRow = el('label', 'checkbox-row'); var pin = document.createElement('input'); pin.type = 'checkbox'; pin.id = 'homePinned'; pinRow.append(pin, el('span', '', tr('Pinned / featured','مثبّت / مميّز'))); form.append(pinRow);
-      var actions = el('div', 'admin-actions');
-      var submit = el('button', 'button', tr('Add item','إضافة عنصر')); submit.type = 'submit'; submit.id = 'homeSubmit';
-      var cancel = el('button', 'button ghost', tr('Cancel edit','إلغاء التعديل')); cancel.type = 'button'; cancel.id = 'homeCancel'; cancel.hidden = true;
-      actions.append(submit, cancel); form.append(actions);
-      panel.append(form);
-  
-      home.editing = null;
-      cancel.onclick = function () { home.editing = null; form.reset(); submit.textContent = tr('Add item', 'إضافة عنصر'); cancel.hidden = true; };
+      const currentImage=el('div','homepage-admin-image');currentImage.id='homeImageCurrent';currentImage.hidden=true;
+      const preview=document.createElement('img');preview.id='homeImagePreview';preview.alt=tr('Current image','الصورة الحالية');
+      const remove=el('button','button ghost small',tr('Remove image','إزالة الصورة'));remove.type='button';
+      remove.onclick=async()=>{
+        const id=home.editing;if(!id||!await window.confirmAction(tr('Remove the current image?','إزالة الصورة الحالية؟')))return;
+        try{
+          const result=await api('/api/admin/homepage/'+id+'/image',{method:'DELETE'});
+          const item=rows.find(row=>row.id===id);if(item)Object.assign(item,result);
+          currentImage.hidden=true;preview.removeAttribute('src');await renderHomeCarousel();
+        }
+        catch(error){formStatus.textContent=error.message;}
+      };
+      currentImage.append(preview,remove);form.append(currentImage);
+      const formStatus=el('p','admin-feedback');formStatus.setAttribute('role','status');form.append(formStatus);
+      const submit = el('button', 'button', tr('Add item','إضافة عنصر')); submit.type = 'submit'; submit.id = 'homeSubmit';form.append(submit);
+      const editor=el('div','homepage-admin-editor admin-filters');editor.append(filterLabel);panel.append(editor);
+      const dialog=window.mountFormDialog(editor,form,tr('Homepage item','عنصر الصفحة الرئيسية'),tr('Add homepage item','إضافة عنصر للصفحة الرئيسية'));
+      dialog.setAttribute('aria-labelledby','homepageEditorTitle');dialog.querySelector('h2').id='homepageEditorTitle';
+      form.dialogTrigger.onclick=()=>{
+        home.editing=null;form.reset();currentImage.hidden=true;formStatus.textContent='';
+        dialog.querySelector('h2').textContent=tr('Add homepage item','إضافة عنصر للصفحة الرئيسية');
+        submit.textContent=tr('Add item','إضافة عنصر');form.openDialog();
+      };
+      dialog.addEventListener('close',()=>{formStatus.textContent='';});
+      panel.append(wrap);
+
       form.onsubmit = async function (event) {
         event.preventDefault();
+        const existing=rows.find(row=>row.id===home.editing);
+        const schedule=(id,field,time)=>{
+          const date=value(id);if(!date)return null;
+          return existing?.[field]?.slice(0,10)===date?existing[field]:date+time;
+        };
         var payload = {
           item_type: value('homeType'), badge: value('homeBadge') || null,
           title_en: value('homeTitleEn'), title_ar: value('homeTitleAr'),
@@ -2966,18 +3243,30 @@ window.renderGithubConfirmation=function(root,status,refresh){
           cta_label_en: value('homeCtaEn') || null, cta_label_ar: value('homeCtaAr') || null,
           cta_url: value('homeCtaUrl') || null, icon: value('homeIcon') || null,
           pinned: pin.checked,
-          starts_at: value('homeStart') || null, ends_at: value('homeEnd') || null
+          starts_at: schedule('homeStart','starts_at','T00:00:00Z'),
+          ends_at: schedule('homeEnd','ends_at','T23:59:59.999Z')
         };
         var sort = value('homeSort'); if (sort !== '') payload.sort_order = Number(sort);
-        submit.disabled = true;
+        const file=document.getElementById('homeImage').files[0];
+        if(file&&file.size>3*1024*1024){formStatus.textContent=tr('The image must be 3 MB or smaller.','يجب ألا تتجاوز الصورة 3 ميجابايت.');return;}
+        const editing=home.editing;
+        submit.disabled=true;formStatus.textContent='';
         try {
-          var saved = home.editing ? await api('/api/admin/homepage/' + home.editing, { method: 'PATCH', body: JSON.stringify(payload) }) : await api('/api/admin/homepage', { method: 'POST', body: JSON.stringify(payload) });
-          var fileInput = document.getElementById('homeImage');
-          if (fileInput && fileInput.files && fileInput.files[0]) { var fd = new FormData(); fd.append('file', fileInput.files[0]); await api('/api/admin/homepage/' + saved.id + '/image', { method: 'POST', body: fd }); }
-          apiMessage('adminHomepageMessage', home.editing ? tr('Item updated','تم تحديث العنصر') : tr('Item added','تمت إضافة العنصر'));
-          await loadAdminHomepage(); await renderHomeCarousel();
-        } catch (error) { apiMessage('adminHomepageMessage', error.message, true); }
-        finally { submit.disabled = false; }
+          const saved=await api('/api/admin/homepage'+(editing?'/'+editing:''),{method:editing?'PATCH':'POST',body:JSON.stringify(payload)});
+          home.editing=saved.id;
+          if(file){
+            const data=new FormData();data.append('file',file);
+            try{await api('/api/admin/homepage/'+saved.id+'/image',{method:'POST',body:data});}
+            catch(error){
+              submit.textContent=tr('Save changes','حفظ التغييرات');
+              formStatus.textContent=tr('The item was saved. Image upload failed: ','حُفظ العنصر. تعذّر رفع الصورة: ')+error.message;
+              await renderHomeCarousel();return;
+            }
+          }
+          dialog.close();
+          await refreshHomepage(editing?tr('Item updated.','تم تحديث العنصر.'):tr('Item added.','تمت إضافة العنصر.'));
+        }catch(error){formStatus.textContent=error.message;}
+        finally{submit.disabled=false;}
       };
     }
   
@@ -2985,7 +3274,10 @@ window.renderGithubConfirmation=function(root,status,refresh){
       var panel = document.getElementById('adminHomepagePanel');
       if (!panel) return;
       try { var rows = await api('/api/admin/homepage', { cache: 'no-store' }); buildAdminHomepage(panel, rows); }
-      catch (error) { panel.replaceChildren(textElement('p', error.message)); }
+      catch (error) {
+        const retry=el('button','button ghost',tr('Try again','حاول مجددًا'));retry.type='button';retry.onclick=loadAdminHomepage;
+        panel.replaceChildren(textElement('p',error.message),retry);
+      }
     }
     ADMIN_LOADERS.homepage = loadAdminHomepage;
   
