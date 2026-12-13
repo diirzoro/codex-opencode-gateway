@@ -318,11 +318,18 @@ def archive_user(user_id:_uuid.UUID,actor:User=Depends(require_admin),db:Session
         raise HTTPException(403,'Administrator accounts cannot be removed')
     if user.status=='identity_released':
         raise HTTPException(409,'This account identity has already been released; archival cannot restore it')
-    from .management import stop_work,revoke,audit
-    if user.status!='archived':
-        stop_work(db,user);revoke(db,user);user.status='archived'
-        audit(db,actor,'account.admin_archived',user.id);db.commit()
+    _archive_customer(db, actor, user)
+    db.commit()
     return {'archived':True,'data_preserved':True,'id':str(user.id)}
+
+def _archive_customer(db, actor, user):
+    from .management import stop_work, revoke, audit
+    if user.status != 'archived':
+        stop_work(db, user)
+        revoke(db, user)
+        user.status = 'archived'
+        audit(db, actor, 'account.admin_archived', user.id)
+
 
 class ReleaseArchivedIdentifiers(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -340,8 +347,7 @@ def release_archived_identifiers(user_id:_uuid.UUID,data:ReleaseArchivedIdentifi
     Projects, Native history, subscriptions and payment records keep their
     original UUID/foreign keys. This is NOT a hard-delete/personal-data purge.
     """
-    from ..models import AuthSession, PasswordReset, EmailVerification, GithubAuthState
-    from .management import revoke, audit
+    from ..models import GithubAuthState
     user=db.scalar(select(User).where(User.id==user_id).with_for_update())
     if user is None:raise HTTPException(404,'User not found')
     if user.id==actor.id or user.role in {'admin','owner'} or actor.role not in {'admin','owner'}:
@@ -354,6 +360,19 @@ def release_archived_identifiers(user_id:_uuid.UUID,data:ReleaseArchivedIdentifi
         raise HTTPException(409,'Disconnect the archived account GitHub connection before releasing identifiers')
     if db.scalar(select(GithubAuthState.state).where(GithubAuthState.user_id==user.id)):
         raise HTTPException(409,'Pending GitHub authorization must expire and be cleared before identity release')
+    _release_customer_identity(db, actor, user)
+    try:db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,'Identity release conflicted with a concurrent account change') from None
+    return {'released':True,'id':str(user.id),'registration_identifiers_available':True,
+            'account_reactivation_disabled':True,'project_data_preserved':True,
+            'permanent_account_deletion':False}
+
+
+def _release_customer_identity(db, actor, user):
+    from ..models import PasswordReset, EmailVerification
+    from .management import revoke, audit
     # A released account cannot log in, obtain an account-recovery link or
     # enter the paid reactivation flow. Rotating the identity, not User.id,
     # leaves original project ownership isolated from subsequent signups.
@@ -373,56 +392,106 @@ def release_archived_identifiers(user_id:_uuid.UUID,data:ReleaseArchivedIdentifi
     user.status='identity_released'
     user.last_login_at=None
     audit(db,actor,'account.identifiers_released',user.id)
-    try:db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409,'Identity release conflicted with a concurrent account change') from None
-    return {'released':True,'id':str(user.id),'registration_identifiers_available':True,
-            'account_reactivation_disabled':True,'project_data_preserved':True,
-            'permanent_account_deletion':False}
-
 
 class PermanentUserDelete(BaseModel):
     model_config=ConfigDict(extra='forbid')
     confirm_username:str=Field(min_length=1,max_length=80)
-    confirmation:str=Field(pattern='^DELETE PERMANENTLY' + '$')
+    confirmation: Literal['DELETE PERMANENTLY']
+    expected_outcome: Literal['archived', 'identity_released', 'deleted'] | None = None
+
+
+def _removable_customer(db, user_id, actor, *, lock=False):
+    query = select(User).where(User.id == user_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    user = db.scalar(query)
+    if user is None:
+        raise HTTPException(404, 'User not found')
+    if user.id == actor.id or user.role != 'customer':
+        raise HTTPException(403, 'Only customer accounts can be removed')
+    if user.status == 'identity_released':
+        raise HTTPException(409, 'This account identity has already been released')
+    return user
+
+
+def _customer_removal_outcome(db, user):
+    from sqlalchemy import or_
+    project_count, active_projects = db.execute(
+        select(func.count(Project.id),
+               func.count(Project.id).filter(Project.archived_at.is_(None)))
+        .where(Project.user_id == user.id)
+    ).one()
+    # Archiving an order only hides it in the list and does not settle it.
+    open_orders = select(PaymentOrder.id).where(
+        PaymentOrder.user_id == user.id,
+        PaymentOrder.status.in_(['awaiting_payment', 'pending_review']),
+    )
+    paid_subscription = select(Subscription.id).where(
+        Subscription.user_id == user.id, Subscription.status == 'active',
+        Subscription.current_period_end > datetime.now(timezone.utc),
+    )
+    active_payments = any(db.scalar(query.limit(1)) is not None for query in (open_orders, paid_subscription))
+    result = {'active_projects': active_projects, 'active_payments': active_payments}
+    if active_projects or active_payments:
+        return {**result, 'outcome': 'archived'}
+
+    # Archived projects and historical payment orders retain a required account
+    # FK. Keep the anonymous row for retained history without changing billing.
+    financial_records = (
+        select(PaymentOrder.id).where(or_(PaymentOrder.user_id == user.id, PaymentOrder.reviewed_by == user.id)),
+        select(BillingMethod.id).where(BillingMethod.user_id == user.id),
+        select(Subscription.id).where(Subscription.user_id == user.id, Subscription.status != 'trial'),
+    )
+    retain = project_count or any(db.scalar(query.limit(1)) is not None for query in financial_records)
+    return {**result, 'outcome': 'identity_released' if retain else 'deleted'}
+
+
+@router.get('/users/{user_id}/removal')
+def customer_removal(user_id: _uuid.UUID, actor: User = Depends(require_admin), db: Session = Depends(get_db)):
+    user = _removable_customer(db, user_id, actor)
+    return _customer_removal_outcome(db, user)
+
 
 
 @router.post('/users/{user_id}/delete-permanently')
 def permanently_delete_user(user_id:_uuid.UUID,data:PermanentUserDelete,
                             actor:User=Depends(require_admin),db:Session=Depends(get_db)):
-    """Actually DELETE the user row, only when owned data can be removed safely.
-
-    Do not substitute an identity_released tombstone. A non-empty GitHub or
-    local project requires a separate owner-reviewed Native/filesystem cleanup,
-    and paid records require a statutory retention decision. We refuse either
-    rather than deleting another service's work, invoices or runtime history.
-    All DB mutations below are one transaction, rolled back on FK conflict.
-    """
-    from sqlalchemy import delete, or_, inspect
+    """Archive customers with projects; otherwise remove the account's access."""
+    from sqlalchemy import inspect
     from ..database import Base
-    user=db.scalar(select(User).where(User.id==user_id).with_for_update())
-    if user is None:raise HTTPException(404,'User not found')
-    if user.id==actor.id or user.role in {'admin','owner'}:
-        raise HTTPException(403,'Administrators and the current account cannot be permanently deleted here')
-    if user.status not in {'archived','identity_released'}:
-        raise HTTPException(409,'Archive this customer first; permanent deletion requires a separate confirmation')
-    if data.confirm_username!=user.username:
-        raise HTTPException(400,'Type the current archived username exactly; account was not deleted')
-    # Never destroy local source, GitHub copies, OpenCode conversations, or
-    # actual financial records in a generic user-row deletion.
-    blockers={}
-    for model,name in ((Project,'projects'),(Workspace,'workspaces'),
-                       (WorkspaceSession,'conversations'),(PaymentOrder,'payment_orders'),
-                       (GithubConnection,'github_connections')):
-        if db.scalar(select(model.user_id).where(model.user_id==user.id).limit(1)) is not None:
-            blockers[name]=True
-    if blockers:
-        raise HTTPException(409,'Permanent deletion requires separate review/cleanup of: '+', '.join(blockers))
+    from ..models import GithubAuthState
+    from .management import revoke
+
+    user = _removable_customer(db, user_id, actor, lock=True)
+    if data.confirm_username != user.username:
+        raise HTTPException(400, 'Type the current username exactly to confirm removal')
+    result = _customer_removal_outcome(db, user)
+    outcome = result['outcome']
+    if data.expected_outcome is not None and data.expected_outcome != outcome:
+        raise HTTPException(409, {'code': 'customer_removal_changed',
+                                  'message': 'Account data changed; review the removal again.'})
+    if outcome == 'archived':
+        _archive_customer(db, actor, user)
+        db.commit()
+        return {**result, 'archived': True, 'database_row_deleted': False, 'id': str(user_id)}
+
+    if outcome == 'identity_released':
+        # Retire the account's local GitHub authorization when its login
+        # identity is removed.
+        try:
+            db.execute(delete(GithubAuthState).where(GithubAuthState.user_id == user_id))
+            db.execute(delete(GithubConnection).where(GithubConnection.user_id == user_id))
+            _release_customer_identity(db, actor, user)
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, 'Account removal conflicted with a concurrent change') from None
+        return {**result, 'released': True, 'database_row_deleted': False, 'id': str(user_id)}
+
+    revoke(db, user)
     # Revoke sessions and remove every account-owned dependent row with an
     # actual users.id FK, even if a new migration adds such a table later.
-    # Audit and third-party payments remain but their nullable user references
-    # are anonymized, protecting records belonging to others.
+    # Keep audit entries while unlinking only references to this customer.
     inspector=inspect(db.connection())
     try:
         for table in reversed(Base.metadata.sorted_tables):
@@ -431,13 +500,11 @@ def permanently_delete_user(user_id:_uuid.UUID,data:PermanentUserDelete,
                      if any(fk.column.table.name=='users' and fk.column.name=='id'
                             for fk in column.foreign_keys)]
             if not columns:continue
-            if table.name in {'projects','workspaces','workspace_sessions','payment_orders','github_connections'}:
+            if table.name in {'projects','workspaces','workspace_sessions','payment_orders','billing_methods'}:
                 continue
             if table.name=='account_audit':
-                db.execute(update(table).where(or_(*(c==user.id for c in columns)))
-                           .values({c.name:None for c in columns}))
-                continue
-            if table.name=='payment_orders':
+                for column in columns:
+                    db.execute(update(table).where(column == user.id).values({column.name: None}))
                 continue
             owned=table.c.get('user_id')
             if owned is not None and any(owned is col for col in columns):
@@ -451,17 +518,17 @@ def permanently_delete_user(user_id:_uuid.UUID,data:PermanentUserDelete,
                         raise HTTPException(409,'Other records still depend on this user: '+table.name)
                 else:
                     db.execute(update(table).where(column==user.id).values({column.name:None}))
-        # A customer can have been an invoice reviewer without owning a paid
-        # order. Preserve the order and drop only the reviewer reference.
-        db.execute(update(PaymentOrder).where(PaymentOrder.reviewed_by==user.id).values(reviewed_by=None))
         db.execute(delete(User).where(User.id==user.id))
         db.flush()
         if db.get(User,user_id) is not None:raise HTTPException(409,'Database did not confirm permanent deletion')
         db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
     except IntegrityError:
         db.rollback()
         raise HTTPException(409,'Other database records still reference this user; no deletion occurred') from None
-    return {'deleted':True,'database_row_deleted':True,'id':str(user_id),
+    return {**result,'deleted':True,'database_row_deleted':True,'id':str(user_id),
             'projects_deleted':False,'payment_records_deleted':False}
 
 
