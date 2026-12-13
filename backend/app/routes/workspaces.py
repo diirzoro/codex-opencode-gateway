@@ -649,23 +649,26 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             return {"state": "blocked", "reason": reason}
 
     from ..services import github_preview_jobs
-    state = github_preview_jobs.status(db, login.user, workspace)
+    try:
+        state = github_preview_jobs.status(db, login.user, workspace)
+    except HTTPException as error:
+        if isinstance(error.detail, dict) and error.detail.get("code") == "github_preview_build_failed":
+            return {"state": "failed", "reason": error.detail["code"], "run_id": error.detail.get("run_id")}
+        raise
     if state["mode"] == github_preview_jobs.MODE and state["state"] != "failed":
         return {"state": state["state"], "mode": state["mode"]}
     if state["mode"] == "static":
         return {"state": "static_available", "mode": "static"}
-    frontend_only = state["launch"].get("source_subdir") == "frontend"
+    frontend_only = state.get("launch", {}).get("source_subdir") == "frontend"
     if body.operation == "start":
-        if not state["launch"]["profile_available"]:
-            return {"state": "blocked", "reason": "unsupported_preview_profile",
-                    "frontend_only": frontend_only}
         try:
             limits = user_dependency_limits(db, login.user)
             state = github_preview_jobs.start(db, login.user, workspace, limits=limits)
         except HTTPException as error:
-            if isinstance(error.detail, dict) and error.detail.get("code") == "external_preview_consent_required":
-                return {"state": "blocked", "reason": "external_preview_consent_required",
-                        "frontend_only": frontend_only}
+            code = error.detail.get("code") if isinstance(error.detail, dict) else None
+            if code in {"external_preview_consent_required", "github_preview_profile_unsupported",
+                        "github_preview_unavailable"}:
+                return {"state": "blocked", "reason": code, "frontend_only": frontend_only}
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
             return {"state": "blocked", "reason": reason, "frontend_only": frontend_only}
@@ -712,7 +715,11 @@ def workspace_preview_live(workspace_id: uuid.UUID,asset_path: str,request: Requ
 
 @router.get("/workspaces/{workspace_id}/preview")
 def workspace_preview(workspace_id: uuid.UUID,path: str=Query(default="index.html",max_length=1000),user: User=Depends(require_user),db: Session=Depends(get_db)):
-    return preview.render(manager.owned(db,Workspace,workspace_id,user.id),path)
+    workspace = manager.owned(db, Workspace, workspace_id, user.id)
+    if preview.detect(workspace)["framework"] != "html":
+        raise HTTPException(422, {"code": "github_preview_required",
+                                  "message": "Use GitHub Actions to preview this project."})
+    return preview.render(workspace, path)
 
 @router.get("/workspaces/{workspace_id}/logs")
 def logs(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db)):

@@ -400,6 +400,11 @@ const PROJECT_SANDBOX_ENABLED=process.env.PI_PROJECT_SANDBOX==="1";
 if(PROJECT_SANDBOX_ENABLED&&process.env.PI_PROJECT_SANDBOX_ORIGIN&&
    !["https://opencode-gateway.codes","https://test.opencode-gateway.codes"].includes(process.env.PI_PROJECT_SANDBOX_ORIGIN))
   throw Error("Invalid project isolation origin; refusing unsafe startup");
+const LIVE_GATEWAY_ORIGIN="https://opencode-gateway.codes";
+const LIVE_PROJECT_MODEL_TOOLS=new Set(["read","edit","write","grep","find","ls","todo","project_preview"]);
+function projectModelToolAllowed(origin,name){
+  return origin!==LIVE_GATEWAY_ORIGIN||LIVE_PROJECT_MODEL_TOOLS.has(name);
+}
 const PROJECT_TOOL_NAMES=["read","bash","edit","write","grep","find","ls","powershell"];
 async function projectToolWorkerMain() {
   // Serialized into `node -e` inside bwrap; no application file is created.
@@ -925,6 +930,8 @@ class SdkAgent {
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
+      if(!projectModelToolAllowed(scope.origin,event.toolName))
+        return {block:true,reason:"Use project_preview for preview builds through GitHub Actions."};
       if(agent?.budgetStage==="analysis"&&event.toolName!=="read")
         return {block:true,reason:"Analysis can only read indexed files in this project."};
       if(agent?.budgetWritePaths&&!["read","write","edit","project_preview"].includes(event.toolName))
@@ -952,8 +959,14 @@ class SdkAgent {
         "Use preinstalled local packages and local images, fonts, scripts and styles. "+
         "Do not generate new CDN dependencies or live external API/database calls for preview. "+
         "For required production integrations, isolate them behind a separate production configuration and provide local mock data/services for preview; do not remove existing production integrations without consent. "+
-        "If a dependency is unavailable locally, report it and request administrator preparation; do not claim the preview works. "+
-        "When the user requests a preview, use project_preview if available. "+
+        (scope.origin===LIVE_GATEWAY_ORIGIN?
+          "Never install dependencies or build previews in the workspace. Declare dependencies in the project manifest. "+
+          "Only plain HTML previews are served directly. Request every other preview with project_preview through GitHub Actions. "+
+          "If the tool returns external_preview_consent_required, ask the user to open Preview and approve the GitHub build. "+
+          "If GitHub is unavailable, the project type is unsupported, or the build fails, report the reason. "+
+          "Do not attempt a local build or claim a preview succeeded without a successful tool result. ":
+          "If a dependency is unavailable locally, report it and request administrator preparation; do not claim the preview works. "+
+          "When the user requests a preview, use project_preview if available. ")+
         "Start it once, then check status if it is building. Report the actual state and HTTP check. "+
         "Never present a frontend-only result as a working API or database. "+
         "For multi-step work, use the installed Pi todo tool when available. "+
@@ -1032,7 +1045,7 @@ class SdkAgent {
       sdk.createReadToolDefinition(scope.directory),sdk.createWriteToolDefinition(scope.directory),
       sdk.createEditToolDefinition(scope.directory)
     ];
-    if(previewParameters&&scope.origin==="https://opencode-gateway.codes"){
+    if(previewParameters&&scope.origin===LIVE_GATEWAY_ORIGIN){
       customTools.push({
         name:"project_preview",
         label:"Project Preview",
@@ -1075,11 +1088,12 @@ class SdkAgent {
       resourceLoader,noTools:false,
       customTools
     }));}catch(error){projectSandbox?.close();throw error;}
-    // Activate every tool already registered in Pi, including the seven
-    // built-ins and installed extension tools. No new tools or APIs are added.
+    // Live sessions permit file tools and the Gateway preview route only.
+    // Operator git uses a separate path and does not invoke these model tools.
     if(typeof session.getAllTools==="function"&&
        typeof session.setActiveToolsByName==="function")
-      session.setActiveToolsByName(session.getAllTools().map(tool=>tool.name));
+      session.setActiveToolsByName(session.getAllTools().map(tool=>tool.name)
+        .filter(name=>projectModelToolAllowed(scope.origin,name)));
     agent=new SdkAgent(scope,session,runtime,credentialStore);
     agent.budgetExternalExtensions=external;
     agent.projectSandbox=projectSandbox;

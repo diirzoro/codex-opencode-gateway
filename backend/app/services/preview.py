@@ -87,8 +87,9 @@ def detect(workspace):
         ("requirements.txt", "python"), ("manage.py", "django"),
         ("artisan", "laravel"), ("composer.json", "php"),
         ("Cargo.toml", "rust"), ("go.mod", "go"), ("pubspec.yaml", "flutter"),
-        ("pom.xml", "java"), ("build.gradle", "java"),
+        ("pom.xml", "java"), ("build.gradle", "java"), ("build.gradle.kts", "java"),
         ("Main.java", "java"), ("server.js", "node"), ("index.html", "html"),
+        ("app.py", "python"), ("main.py", "python"), ("index.php", "php"),
         ("frontend/package.json", "node"),
     )
     found = []
@@ -132,7 +133,7 @@ def detect(workspace):
     elif "Cargo.toml" in files: kind = "rust"
     elif "go.mod" in files: kind = "go"
     elif "pubspec.yaml" in files: kind = "flutter"
-    elif "pom.xml" in files or "build.gradle" in files or "Main.java" in files: kind = "java"
+    elif files.intersection({"pom.xml", "build.gradle", "build.gradle.kts", "Main.java"}): kind = "java"
     # A dependency-free Node HTTP server needs no package.json. Prefer this
     # explicit server entry over index.html so its routes reach the isolated
     # runner. A generic index.js may be a browser asset, so is not sufficient.
@@ -140,6 +141,11 @@ def detect(workspace):
     elif "vite" in frontend_deps and "next" not in frontend_deps:
         kind = "vite"
         source_subdir = "frontend"
+    elif "frontend/package.json" in files:
+        kind = "node"
+        source_subdir = "frontend"
+    elif files.intersection({"app.py", "main.py"}): kind = "python"
+    elif "index.php" in files: kind = "php"
     elif "index.html" in files: kind = "html"
     else: kind = "unknown"
     return {
