@@ -1897,58 +1897,89 @@ window.renderGithubConfirmation=function(root,status,refresh){
   /* ============ 5. grids for admin sections ============ */
   var NOT_AVAILABLE = tr('Not available yet', 'غير متاح بعد');
 
-  function openAdminAccountRemoval(u){
+  async function openAdminAccountRemoval(user) {
+    const endpoint='/api/admin/users/'+user.id;
+    let removal;
+    try {
+      removal=await api(endpoint+'/removal');
+    } catch(error) {
+      apiMessage('adminUserMessage',error.message,true);
+      return;
+    }
+
     const body=document.createElement('section');
-    const info=textElement('p',tr(
-      'Archive: keep access disabled and allow account recovery. Delete permanently: physically erase the CUSTOMER row from the database after explicit confirmations. Deletion is REFUSED while projects, conversations, connected GitHub or payment orders remain; review those assets separately first. No project files or invoices are silently deleted.',
-      'الأرشفة: تعطيل الحساب مع إمكانية استرجاعه. الحذف النهائي: حذف سجل العميل فعليًا من قاعدة البيانات بعد تأكيدين واضحين. يُرفض الحذف إذا بقيت مشاريع أو محادثات أو اتصال GitHub أو طلبات دفع؛ راجع هذه البيانات أولًا. لن تُحذف الملفات أو الفواتير بصمت.'
+    const summary=textElement('p',tr(
+      'Active projects: '+removal.active_projects,
+      'المشاريع النشطة: '+removal.active_projects
     ));
+    body.append(summary);
+    if(removal.active_payments){
+      body.append(textElement('p',tr('This account has a pending payment or an active paid subscription.',
+        'لدى هذا الحساب طلب دفع قائم أو اشتراك مدفوع سارٍ.')));
+    }
+
+    const archive=removal.outcome==='archived';
+    const release=removal.outcome==='identity_released';
+    const info=archive
+      ? tr('This account cannot be deleted. Archiving keeps the records and allows account recovery.',
+           'لا يمكن حذف هذا الحساب. الأرشفة تحفظ سجلاته وتتيح استرجاعه.')
+      : release
+        ? tr('Account access and sign-in details will be removed permanently. Archived records will be kept.',
+             'ستُزال بيانات الدخول وإمكانية الوصول نهائيًا، مع الاحتفاظ بالسجلات السابقة.')
+        : tr('This account can be deleted permanently now.', 'يمكن حذف هذا الحساب نهائيًا الآن.');
     const feedback=textElement('p','','manage-identity-removal-feedback');
     feedback.setAttribute('role','alert');
-    body.append(info,feedback);
-    const archive=textElement('button',tr('Archive · recoverable','أرشفة · قابلة للاسترجاع'),'button ghost small');
-    archive.type='button';
-    archive.disabled=u.status==='archived'||u.status==='identity_released';
-    archive.onclick=async()=>{
-      if(!await window.confirmAction(tr('Archive '+u.username+'? This account remains in the database and may be recovered.','أرشفة '+u.username+'؟ يبقى الحساب في قاعدة البيانات ويمكن استرجاعه.')))return;
-      archive.disabled=remove.disabled=true;
-      try{
-        await api('/api/admin/users/'+u.id,{method:'DELETE'});
-        feedback.textContent=tr('Account archived; identifiers remain reserved.','تمت الأرشفة؛ تظل بيانات التسجيل محجوزة.');
-        modal.close();await gridUsers();
-      }catch(error){feedback.textContent=error.message;archive.disabled=remove.disabled=false;}
-    };
-    const remove=textElement('button',tr('Delete customer from database permanently','حذف العميل نهائيًا من قاعدة البيانات'),'button danger small');
-    remove.type='button';
-    remove.onclick=async()=>{
-      if(u.status!=='archived'&&u.status!=='identity_released'){
-        feedback.textContent=tr('First archive this account using the separate Archive button. No change was made.','يجب أرشفة هذا العميل أولًا من زر الأرشفة المنفصل. لم يتم تعديل الحساب.');return;
-      }
-      const typed=await window.requestInput(tr(
-        'Permanently delete this customer from the database. Type the EXACT current username: '+u.username+'. Deletion will be refused if projects, conversations or payments remain.',
-        'لحذف هذا العميل نهائيًا من قاعدة البيانات اكتب اسم المستخدم الحالي حرفيًا: '+u.username+'. يُرفض الحذف إذا بقيت مشاريع أو محادثات أو مدفوعات.'
-      ));
-      if(typed!==u.username){if(typed!==null)feedback.textContent=tr('Username confirmation did not match.','اسم المستخدم المُدخل لا يطابق المطلوب.');return;}
-      if(!await window.confirmAction(tr(
-        'PERMANENT DATABASE DELETE of '+u.username+'. This cannot be undone. Are you certain?',
-        'حذف نهائي لا رجعة فيه لسجل '+u.username+' من قاعدة البيانات. هل تؤكد ذلك؟'
-      )))return;
-      archive.disabled=remove.disabled=true;
-      try{
-        const result=await api('/api/admin/users/'+u.id+'/delete-permanently',{
-          method:'POST',body:JSON.stringify({confirm_username:u.username,confirmation:'DELETE PERMANENTLY'})
+    body.append(textElement('p',info),feedback);
+
+    const button=textElement('button',archive
+      ? (user.status==='archived' ? tr('Already archived','الحساب مؤرشف') : tr('Archive account','أرشفة الحساب'))
+      : release ? tr('Remove account access permanently','إزالة الدخول نهائيًا') : tr('Delete customer permanently','حذف العميل نهائيًا'),
+      archive?'button ghost small':'button danger small');
+    button.type='button';
+    button.disabled=archive&&user.status==='archived';
+    button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        if(archive){
+          if(!await window.confirmAction(tr('Archive '+user.username+' and preserve the account records?',
+            'هل تؤكد أرشفة '+user.username+' مع الاحتفاظ بسجلات الحساب؟')))return;
+        }else{
+          const typed=await window.requestInput(tr(
+            'This cannot be undone. Type the current username to confirm: '+user.username,
+            'هذا الإجراء نهائي. اكتب اسم المستخدم لتأكيده: '+user.username
+          ));
+          if(typed===null)return;
+          if(typed!==user.username){
+            feedback.textContent=tr('Username confirmation did not match.','اسم المستخدم المُدخل لا يطابق المطلوب.');
+            return;
+          }
+        }
+        const result=await api(endpoint+'/delete-permanently',{
+          method:'POST',body:JSON.stringify({confirm_username:user.username,confirmation:'DELETE PERMANENTLY',
+            expected_outcome:removal.outcome})
         });
-        if(result.database_row_deleted!==true||result.deleted!==true)
-          throw Error(tr('Database deletion was not confirmed.','لم تؤكد قاعدة البيانات حذف العميل.'));
-        feedback.textContent=tr('Customer row deleted permanently.','حُذف سجل العميل نهائيًا من قاعدة البيانات.');
-        modal.close();await gridUsers();
-      }catch(error){
-        feedback.textContent=error.message;
-        archive.disabled=remove.disabled=false;
+        const message=result.outcome==='archived'
+          ? tr('Customer archived.','تمت أرشفة حساب العميل.')
+          : result.outcome==='identity_released'
+            ? tr('Account access removed. Historical records were kept.','تمت إزالة الدخول، مع الاحتفاظ بالسجلات السابقة.')
+            : tr('Customer deleted permanently.','حُذف العميل نهائيًا.');
+        modal.close();
         await gridUsers();
+        apiMessage('adminUserMessage',message);
+      }catch(error){
+        if(!modal.open){
+          apiMessage('adminUserMessage',error.message,true);
+          return;
+        }
+        feedback.textContent=error.detail?.code==='customer_removal_changed'
+          ? tr('Account data changed. Close this window and review the removal again.',
+               'تغيّرت حالة الحساب. أغلق هذه النافذة وافتح إجراء الحذف من جديد.')
+          : error.message;
+      }finally{
+        button.disabled=false;
       }
     };
-    const modal=openModal(tr('Manage account · '+u.username,'إدارة الحساب · '+u.username),body,[archive,remove]);
+    const modal=openModal(tr('Manage account · '+user.username,'إدارة الحساب · '+user.username),body,[button]);
   }
 
   async function activatePendingCustomer(user) {
@@ -2066,7 +2097,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
           ['icon-edit', tr('Edit user', 'تعديل المستخدم'), function () { openUserModal(u, true); }],
           ['icon-close', u.status==='active'?tr('Suspend','تعليق'):tr('Activate','تفعيل'), function(){return adminPatchUser(u.id,{status:u.status==='active'?'suspended':'active'});},u.id===currentUser.id||u.role==='owner'||u.status==='pending_email'||['archived','identity_released'].includes(u.status)||(currentUser.role!=='owner'&&u.role==='admin')],
           ['icon-plus',tr('Extend trial','تمديد التجربة'),async function(){var value=await window.requestInput(tr('Trial days','أيام التجربة'),'10');if(value===null)return;var days=Number(value);if(!Number.isInteger(days)||days<0||days>3650){toast(tr('Invalid days','عدد أيام غير صالح'));return;}await adminPatchUser(u.id,{trial_days:days});}],
-          ['icon-trash',tr('Choose archive or permanent login-identity removal','اختيار الأرشفة أو حذف هوية الدخول نهائيًا'),function(){openAdminAccountRemoval(u);},u.id===currentUser.id||['admin','owner'].includes(u.role)||u.status==='identity_released'],
+          ['icon-trash',tr('Remove customer account','إزالة حساب العميل'),function(){openAdminAccountRemoval(u);},u.id===currentUser.id||['admin','owner'].includes(u.role)||u.status==='identity_released'],
         ]);
         if (u.status === 'pending_email' && u.role === 'customer') {
           const activate = el('button', 'button small', tr('Activate without email verification', 'تفعيل دون تحقق البريد'));
