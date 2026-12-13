@@ -1219,13 +1219,31 @@ class SdkAgent {
     const completedBudget=event.type==="agent_settled"?this.budgetStage:null;
     if(event.type==="agent_start"){
       this.active=true;this.runSawAssistantText=false;this.lastProviderFailure=null;
+      this.responseTiming={started:performance.now(),firstText:null,firstTool:null};
       console.info("[Pi TEST] model run started",this.id.slice(0,15));
     }
-    if(event.type==="message_end"&&event.message?.role==="assistant"&&
-       Array.isArray(event.message.content)&&event.message.content.some(part=>
-         part?.type==="text"&&String(part.text||"").trim()))
-      this.runSawAssistantText=true;
+    const textMessage=event.type==="message_end"&&event.message?.role==="assistant"&&
+      Array.isArray(event.message.content)&&event.message.content.some(part=>
+        part?.type==="text"&&String(part.text||"").trim());
+    if(textMessage)this.runSawAssistantText=true;
+    const timing=this.responseTiming;
+    if(timing){
+      const part=event.assistantMessageEvent;
+      const fragment=part?.type==="text_delta"?part.delta:part?.type==="text_end"?part.content:null;
+      const streamedText=event.type==="message_update"&&typeof fragment==="string"&&fragment.trim();
+      if(timing.firstText===null&&(textMessage||streamedText))timing.firstText=performance.now();
+      if(timing.firstTool===null&&event.type==="tool_execution_start")timing.firstTool=performance.now();
+    }
     if(event.type==="agent_settled"){
+      if(timing){
+        const elapsed=at=>at===null?null:Math.round(at-timing.started);
+        console.info("[Pi] response timing",{
+          origin:this.scope.origin,provider:this.runningModel?.providerID,model:this.runningModel?.modelID,
+          firstTextMs:elapsed(timing.firstText),firstToolMs:elapsed(timing.firstTool),
+          totalMs:elapsed(performance.now()),aborted:Boolean(event.aborted)
+        });
+        this.responseTiming=null;
+      }
       // Restore the original tool inventory after the read-only planning run.
       // Never leave the full Pi project in a partially restricted state.
       if(this.budgetStage==="analysis"){
