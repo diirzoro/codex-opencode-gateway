@@ -4002,7 +4002,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           return {accepted:true,queued:true};
         }
         if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
-        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…'))submissionStatus.textContent=tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
+        if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&
+           submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…')){
+          submissionStatus.textContent=piLiveActivity.hidden?
+            tr('Pi received the request; awaiting provider response.','استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.'):'';
+        }
         if(receipt?.unavailableImages&&!submissionStatus.dataset.piProviderError)submissionStatus.textContent=tr(
           'Pi received the message. The selected model cannot read the attached images.',
           'استلم Pi الرسالة. النموذج المختار لا يستطيع قراءة الصور المرفقة.');

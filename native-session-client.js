@@ -483,16 +483,41 @@
     await window.nativeDirectTest.ensureSession({force});
     if(!current(id,user)||epoch!==generation)return;
     const source=new EventSource(url(row.workspace_id,'event'));stream=source;streamId=id;let timer,fileTimer,pending=false,lastMessageRead=0,opened=false,needsSnapshot=false;const eventIDs=new Set(),changedTools=new Set(),liveTools=new Map();
-    let began=0,lastActivity=0,stage='',disconnected=false;
+    let began=null,lastActivity=null,stageBegan=null,firstTextAt=null,stage='',disconnected=false,observedRunStart=false;
+    const seconds = (end, start) => Math.max(0, Math.floor((end-start)/1000))+'s';
+    const receiptWaiting=label('Pi received the request; awaiting provider response.',
+      'استلم Pi الطلب؛ جارٍ انتظار رد المزوّد.');
+    function clearWaitingReceipt(){
+      const status=document.getElementById('submissionStatus');
+      if(status?.textContent===receiptWaiting)status.textContent='';
+    }
     function updateActivity(){
       if(stream!==source||!current(id,user))return;
       const line=document.getElementById('piLiveActivity');if(!line)return;
-      if(!began){line.hidden=true;return;}
-      const elapsed=Math.max(0,Math.floor((Date.now()-began)/1000));
-      const since=Math.max(0,Math.floor((Date.now()-lastActivity)/1000));
-      line.hidden=false;line.textContent=(disconnected?label('Connection interrupted; reconnecting','انقطع الاتصال؛ جارٍ إعادة الربط'):stage||label('Waiting for provider; no tool event received','انتظار المزود؛ لم يصل نشاط أدوات بعد'))+' · '+label('Elapsed','المدة')+': '+elapsed+'s · '+label('Last activity','آخر نشاط')+': '+since+'s'+(since>=30?' · '+label('No recent event; execution not confirmed','لا أحداث حديثة؛ استمرار التنفيذ غير مؤكد'):'');
+      if(began===null){line.hidden=true;line.textContent='';return;}
+      const now=performance.now();
+      const currentStage=disconnected?label('Connection interrupted; reconnecting','انقطع الاتصال؛ جارٍ إعادة الربط'):stage;
+      const firstText=!observedRunStart||firstTextAt===null?'':' · '+label('First text after','وصل أول نص بعد')+' '+seconds(firstTextAt,began);
+      const runLabel=observedRunStart?label('Total run','إجمالي التشغيل'):label('Observed time','من بدء المتابعة');
+      line.hidden=false;
+      line.textContent=currentStage+' · '+label('Current stage','المرحلة الحالية')+': '+seconds(now,stageBegan)
+        +' · '+runLabel+': '+seconds(now,began)+firstText
+        +' · '+label('Last activity','آخر نشاط')+': '+seconds(now,lastActivity)
+        +(now-lastActivity>=30000?' · '+label('No recent event; execution not confirmed','لا أحداث حديثة؛ استمرار التنفيذ غير مؤكد'):'');
     }
-    function markActivity(value){if(!began)began=Date.now();lastActivity=Date.now();stage=value;updateActivity();}
+    function markActivity(value,{text=false}={}){
+      const now=performance.now();
+      if(began===null)began=now;
+      if(value!==stage||stageBegan===null)stageBegan=now;
+      if(text&&firstTextAt===null)firstTextAt=now;
+      lastActivity=now;stage=value;updateActivity();
+    }
+    function clearActivity(){
+      began=lastActivity=stageBegan=firstTextAt=null;
+      stage='';observedRunStart=false;
+      liveTools.clear();
+      updateActivity();
+    }
     const activityTimer=setInterval(updateActivity,1000);
     function filesChanged(){clearTimeout(fileTimer);fileTimer=setTimeout(()=>{if(stream===source&&current(id,user))window.refreshNativeFiles?.({workspaceId:row.workspace_id,owner:user});},400);}
     // Coalesce token/part bursts into bounded snapshots. The native SSE
@@ -534,6 +559,12 @@
       }
       const p=e.properties||{};
       if(e.type==="pi.ui_question"||e.type==="pi.ui_question_closed"){
+        if(began!==null){
+          clearWaitingReceipt();
+          markActivity(e.type==="pi.ui_question"
+            ?label("Waiting for your answer","بانتظار إجابتك")
+            :label("Resuming after your answer","جارٍ متابعة الطلب بعد الإجابة"));
+        }
         void window.refreshWorkspaceQuestions?.();
         return;
       }
@@ -545,13 +576,13 @@
       }
       if(e.type==="pi.message_update"){
         const part=p.assistantMessageEvent;
-        if(part?.type==="text_delta"&&typeof part.delta==="string"&&part.delta){
-          const status=document.getElementById("submissionStatus");
-          if(status&&!status.dataset.piProviderError)status.textContent=label("Receiving model reply…","جارٍ استلام رد النموذج…");
-          markActivity(label("Receiving model reply","جارٍ استلام رد النموذج"));
-          piReply(id,part.delta);
+        const fragment=part?.type==="text_delta"?part.delta:part?.type==="text_end"?part.content:null;
+        if(typeof fragment==="string"&&fragment){
+          clearWaitingReceipt();
+          markActivity(label("Receiving model reply","جارٍ استلام رد النموذج"),
+            {text:Boolean(fragment.trim())});
+          piReply(id,fragment,part.type==="text_end");
         }
-        else if(part?.type==="text_end"&&typeof part.content==="string")piReply(id,part.content,true);
         return;
       }
       if(e.type==="pi.budget_usage"&&activeSession?.id===id){
@@ -583,12 +614,13 @@
         }
         return;
       }
-      if(e.type==="pi.provider_error"){began=0;liveTools.clear();updateActivity();presentProviderFailure(id,p.kind||"provider_error");return;}
+      if(e.type==="pi.provider_error"){clearActivity();presentProviderFailure(id,p.kind||"provider_error");return;}
       if(/^pi\.tool_execution_(start|update|end)$/.test(e.type)){
         // Pi SDK is the authority. Do not infer tool usage from model prose.
         const tool=String(p.toolName||""),callId=String(p.toolCallId||"");
         const finished=e.type==="pi.tool_execution_end";
         if(tool&&callId){
+          clearWaitingReceipt();
           const args=p.args&&typeof p.args==="object"?p.args:{};
           const file=relativeFile(args.path||args.filePath||"",row)||liveTools.get(callId)?.file||"";
           if(!finished){liveTools.set(callId,{file});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
@@ -623,6 +655,7 @@
         if(m?.role==="assistant"){
           const content=Array.isArray(m.content)?m.content.filter(x=>x?.type==="text").map(x=>x.text||"").join(""):"";
           if(content.trim()){
+            if(firstTextAt===null)markActivity(label("Receiving model reply","جارٍ استلام رد النموذج"),{text:true});
             piReply(id,content,true);
             // A genuine text reply supersedes stale errors from prior runs.
             if(activeSession?.id===id){
@@ -637,7 +670,10 @@
         return;
       }
       if(e.type==="pi.agent_start"){
-        began=0;liveTools.clear();markActivity(label("Request started; waiting for provider","بدأ الطلب؛ انتظار رد المزود"));
+        clearActivity();
+        clearWaitingReceipt();
+        observedRunStart=true;
+        markActivity(label("Waiting for the model’s first response","بانتظار أول استجابة من النموذج"));
         statuses.set(id,"submitted");
         if(activeSession?.id===id){
           const status=document.getElementById("submissionStatus");
@@ -646,7 +682,7 @@
         return;
       }
       if(e.type==="pi.agent_settled"){
-        began=0;liveTools.clear();updateActivity();
+        clearActivity();
         const finalState=statuses.get(id)==="failed"?"failed":"idle";
         statuses.set(id,finalState);statusEvents.set(id,(statusEvents.get(id)||0)+1);
         if(activeSession?.id===id){
@@ -735,7 +771,7 @@
       opened=true;dirty={messages:true,status:true,controls:true,todos:true};schedule();
     };
     source.onerror=()=>{if(current(id,user)&&stream===source){disconnected=true;updateActivity();$('#runtimeStatus').textContent=label('Pi reply stream disconnected; reconnecting…','انقطع بث رد Pi؛ جارٍ إعادة الاتصال…');}};
-    const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);clearInterval(activityTimer);began=0;updateActivity();close();};
+    const close=source.close.bind(source);source.close=()=>{clearTimeout(timer);clearTimeout(fileTimer);clearInterval(activityTimer);clearActivity();close();};
   }
   function stop(){stream?.close();stream=null;streamId='';}
   async function archives(id){
