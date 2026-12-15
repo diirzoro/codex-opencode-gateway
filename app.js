@@ -14,12 +14,10 @@ copy.en.projectPreviewGuide='Project preview guide';
 Object.assign(copy.ar, {
   publicProjectDemo: 'شاهد مشروعًا يعمل',
   startTrial: 'ابدأ التجربة المجانية',
-  tryAsGuest: 'جرّب كضيف',
 });
 Object.assign(copy.en, {
   publicProjectDemo: 'See a working project',
   startTrial: 'Start free trial',
-  tryAsGuest: 'Try as guest',
 });
 
 function applyPrefs(){
