@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
@@ -12,7 +13,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.models import AuthSession, User
 from app.routes import management
-from app.security.sessions import idle_expires_at
+from app.security.sessions import hash_session_token, idle_expires_at
 from app.services import guest_workspace, workspaces
 from app.services.entitlements import aware
 
@@ -118,3 +119,31 @@ def test_guest_availability_defaults_closed(monkeypatch):
     client = guest_client()
     assert client.get("/api/auth/guest/availability").json() == {"enabled": False}
     assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 404
+
+def test_stale_login_cookie_does_not_block_guest_start(guest_site):
+    engine, _, _ = guest_site
+    stamp = datetime.now(timezone.utc)
+    raw = "test-customer-session"
+    with Session(engine) as db:
+        customer = User(id=uuid4(), username="test_customer", email="customer@example.invalid",
+                        password_hash="test", phone="", postal_code="", role="customer",
+                        status="active", trial_started_at=stamp, trial_ends_at=stamp + timedelta(days=30))
+        db.add(customer)
+        db.add(AuthSession(user_id=customer.id, token_hash=hash_session_token(raw),
+                           last_seen_at=stamp, expires_at=stamp + timedelta(days=1)))
+        db.commit()
+
+    client = guest_client()
+    client.cookies.set(settings.session_cookie_name, raw)
+    assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 409
+    with Session(engine) as db:
+        db.execute(update(AuthSession).where(AuthSession.token_hash == hash_session_token(raw))
+                   .values(last_seen_at=stamp - timedelta(minutes=16)))
+        db.commit()
+    assert start(client)["role"] == "guest"
+    assert client.post("/api/auth/logout").status_code == 204
+    assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+
+    unknown = guest_client()
+    unknown.cookies.set(settings.session_cookie_name, "nonexistent-old-cookie")
+    assert start(unknown)["role"] == "guest"
