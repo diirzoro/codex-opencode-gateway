@@ -13,8 +13,8 @@ from pathlib import Path
 ROOT = Path("/var/lib/opencode-preview-library")
 NPM = ROOT / "npm"
 CONTAINER_NPM = "/preview-library/npm"
-MAX_LIBRARY_BYTES = 256 * 1024 * 1024
-MAX_LIBRARY_FILES = 2048
+MAX_LIBRARY_BYTES = 10 * 1024 * 1024 * 1024
+MAX_LIBRARY_FILES = 8192
 
 
 def enabled():
