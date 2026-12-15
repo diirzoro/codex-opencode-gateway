@@ -97,7 +97,7 @@ jobs:
             -e "ssh -p $port -o BatchMode=yes -o StrictHostKeyChecking=yes" \
             ./ "$VPS_USER@$VPS_HOST:/home/tahir/opencode-gateway-release/"
 
-      - name: Replace LIVE OpenCode source with Pi Gateway
+      - name: Deploy the pinned Pi Gateway release to LIVE
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -109,8 +109,8 @@ jobs:
           set -euo pipefail
           port="${VPS_SSH_PORT:-22}"
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
-          # One existing Pi service is shared by TEST and LIVE, never restarted
-          # or overwritten by this job. Only LIVE Gateway and LIVE Nginx change.
+          # The existing Pi runtime is shared with TEST. Its source is updated
+          # and its service restarted only when the pinned Pi source differs.
           printf '%s\n' "$VPS_SUDO_PASSWORD" | \
             ssh -T -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" \

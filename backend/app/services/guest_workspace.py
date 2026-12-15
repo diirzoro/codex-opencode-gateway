@@ -28,7 +28,7 @@ _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _READ = {
     "/api/auth/me", "/api/dashboard", "/api/profile/access",
     "/api/opencode/catalog/providers", "/api/opencode/display-policy",
-    "/api/opencode/status", "/api/projects", "/api/workspaces",
+    "/api/opencode/status", "/api/native-test/state", "/api/projects", "/api/workspaces",
     "/api/workspace-context", "/api/templates",
 }
 _WRITE = {"/api/auth/activity", "/api/opencode/pi-bootstrap", "/api/projects"}

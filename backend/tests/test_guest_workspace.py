@@ -84,6 +84,7 @@ def test_guest_workspaces_are_private_and_expire_in_one_hour(guest_site):
     assert first.get(second_path + "/preview").status_code == 404
     assert second.get(first_path).status_code == 404
     assert guest_client().get(first_path).status_code == 401
+    assert first.get("/api/native-test/state").status_code == 200
     assert first.get("/api/admin/users").status_code == 403
     assert first.get(first_path + "/export").status_code == 403
     assert first.post(first_path + "/preview/access").status_code == 403
