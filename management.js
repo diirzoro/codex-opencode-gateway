@@ -285,19 +285,22 @@
         for(const item of request.packages||[]){
           packages.append(node('li',item.package+(item.version?' @ '+item.version:'')+' · '+(item.reason==='registry_metadata'?tr('Registry metadata required','بيانات السجل مطلوبة'):tr('Archive missing','الأرشيف غير موجود'))));
         }
-        details.append(packages);
+        details.append(node('p',tr('Customer: ','العميل: ')+request.user_id),packages);
+        if(request.decision_comment)details.append(node('p',tr('Decision comment: ','تعليق القرار: ')+request.decision_comment));
         if(request.state==='pending'){
+          const label=node('label',tr('Decision comment','تعليق القرار')), comment=node('textarea');
+          comment.maxLength=1000;comment.rows=3;label.append(comment);details.append(label);
           details.append(button(tr('Approve missing packages','الموافقة على المكتبات الناقصة'),async()=>{
             if(!await window.confirmAction(tr('Download only the missing verified public packages for this exact project revision to the shared library?','تنزيل المكتبات العامة الناقصة فقط، بعد التحقق منها، إلى المكتبة المشتركة لهذا الإصدار المحدد من المشروع؟')))return;
             status.textContent=tr('Preparing approved packages…','جارٍ تجهيز المكتبات المعتمدة…');
             try{
-              const result=await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/approve',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true})});
+              const result=await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/approve',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true,comment:comment.value.trim()})});
               status.textContent=tr('Verified packages: ','عدد المكتبات المتحقق منها: ')+result.verified_packages;
               await refresh();
             }catch(error){status.textContent=error.message;throw error;}
           }),button(tr('Decline request','رفض الطلب'),async()=>{
             if(!await window.confirmAction(tr('Decline the package request for this project revision?','رفض طلب المكتبات لهذا الإصدار من المشروع؟')))return;
-            await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/reject',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true})});
+            await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/reject',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true,comment:comment.value.trim()})});
             status.textContent=tr('Package request declined.','رُفض طلب المكتبات.');
             await refresh();
           }));

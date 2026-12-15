@@ -1951,6 +1951,7 @@ class PreviewPackageApprovalIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     confirm: Literal[True]
+    comment: str = Field(default="", max_length=1000)
 
 
 @router.get("/preview-library")
@@ -1969,11 +1970,11 @@ def preview_package_requests(_: User = Depends(require_admin)):
 def approve_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
                              actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import preview_package_approval
-    return preview_package_approval.approve(db, actor, workspace_id, data.source_digest)
+    return preview_package_approval.approve(db, actor, workspace_id, data.source_digest, data.comment.strip())
 
 
 @router.post("/preview-package-requests/{workspace_id}/reject")
 def reject_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
                             actor: User = Depends(require_admin)):
     from ..services import preview_package_approval
-    return preview_package_approval.reject(actor, workspace_id, data.source_digest)
+    return preview_package_approval.reject(actor, workspace_id, data.source_digest, data.comment.strip())

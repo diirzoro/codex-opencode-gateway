@@ -194,7 +194,7 @@ def notification_requests(user_id):
             if row["requested_at"] > cutoff and (user_id is None or row["user_id"] == str(user_id))]
 
 
-def reject(actor, workspace_id, source_digest):
+def reject(actor, workspace_id, source_digest, comment=""):
     if actor.role not in {"admin", "owner"}:
         raise HTTPException(403, "Administrator access required")
     with _approval_lock(), _locked() as root:
@@ -205,12 +205,12 @@ def reject(actor, workspace_id, source_digest):
         if row["state"] == "approved":
             raise HTTPException(409, "Package request is already approved")
         if row["state"] == "pending":
-            row.update(state="rejected", rejected_at=time.time())
+            row.update(state="rejected", rejected_at=time.time(), rejected_by=str(actor.id), decision_comment=comment)
             _write(path, row)
         return row
 
 
-def approve(db, actor, workspace_id, source_digest):
+def approve(db, actor, workspace_id, source_digest, comment=""):
     from ..models import User, Workspace
     from . import preview_runner, preview_snapshot, storage_policy
     from .entitlements import access_payload
@@ -258,7 +258,7 @@ def approve(db, actor, workspace_id, source_digest):
         except npm.PackagePreparationError as exc:
             raise HTTPException(422, str(exc)) from exc
         row.update(state="approved", approved_by=str(actor.id), approved_at=time.time(),
-                   verified_packages=len(packages))
+                   verified_packages=len(packages), decision_comment=comment)
         with _locked():
             current = _load(path)
             if not current or current["source_digest"] != source_digest:
