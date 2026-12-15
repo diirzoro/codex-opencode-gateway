@@ -2576,36 +2576,3 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
-
-.app-header .guest-entry {
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.app-header .guest-entry[hidden] {
-  display: none;
-}
-
-#authDialog .auth-tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-#authDialog .auth-tabs .guest-entry {
-  display: grid;
-  place-items: center;
-  min-block-size: 44px;
-  padding: .4rem;
-  color: var(--auth-blue);
-  font-weight: 650;
-  text-align: center;
-  text-decoration: none;
-}
-
-#authDialog .auth-tabs .guest-entry:hover {
-  text-decoration: underline;
-}
-
-#authDialog .auth-tabs .guest-entry:focus-visible {
-  outline: 2px solid var(--auth-blue);
-  outline-offset: -2px;
-}
