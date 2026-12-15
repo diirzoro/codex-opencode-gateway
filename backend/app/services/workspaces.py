@@ -9,34 +9,26 @@ from ..config import settings
 from ..models import Project, Workspace, GithubConnection
 
 TEMPLATES = {
-    "aden-cafe-demo": {
-        "index.html": """<!doctype html>
-<html lang="ar" dir="rtl">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مقهى عدن</title>
-<link rel="stylesheet" href="styles.css">
-<main>
-  <header><p>قهوة يمنية</p><h1>مقهى عدن</h1><p>جلسة هادئة وفنجان من البن اليمني.</p></header>
-  <section aria-labelledby="menu"><h2 id="menu">القائمة</h2>
-    <ul><li>قهوة يمنية بالهيل</li><li>قشر بالقرفة</li><li>شاي عدني بالحليب</li></ul>
-  </section>
-</main>
-</html>
-""",
-        "styles.css": """body { margin: 0; color: #342216; background: #fff5e6; font: 1rem/1.8 system-ui, sans-serif; }
-main { max-width: 52rem; margin: auto; padding: 2rem 1rem; }
-header, section { padding: 1.5rem; border-radius: 1rem; }
-header { color: #fff5e6; background: #633c25; }
-h1 { font-size: clamp(2rem, 8vw, 4rem); margin: 0; }
-ul { display: flex; gap: 1rem; padding: 0; list-style: none; }
-li { min-width: 10rem; padding: 1rem; border-radius: .75rem; background: #f2ddc2; }
-""",
-    },
+    "aden-cafe-demo": None,
     "html": {"index.html": "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>New project</title><link rel=\"stylesheet\" href=\"styles.css\"><h1>New project</h1><script src=\"app.js\"></script></html>\n", "styles.css": "body { font-family: system-ui; margin: 3rem; }\n", "app.js": "'use strict';\n"},
     "python": {"main.py": "def main():\n    print('New project')\n\nif __name__ == '__main__':\n    main()\n", "requirements.txt": "# Add project dependencies here.\n"},
     "node": {"package.json": '{"name":"new-project","private":true,"scripts":{"start":"node index.js"}}\n', "index.js": "console.log('New project');\n"},
 }
+
+_ADEN_CAFE_SOURCE = Path(__file__).resolve().parents[3] / "public/demo/aden-cafe"
+
+
+def template_files(template):
+    if template == "aden-cafe-demo":
+        html = (_ADEN_CAFE_SOURCE / "index.html").read_text(encoding="utf-8")
+        # Exclude the catalogue links and metadata from private editable copies.
+        html = re.sub(r"(?m)^ *<!-- public-demo -->.*?<!-- /public-demo -->\n", "", html, flags=re.DOTALL)
+        return {
+            "index.html": html,
+            "styles.css": (_ADEN_CAFE_SOURCE / "styles.css").read_text(encoding="utf-8"),
+        }
+    return TEMPLATES.get(template, {})
+
 
 _FULL_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
@@ -605,7 +597,7 @@ def create(db, user, name, source_type, template=None, repository=None, branch=N
         else:
             (path/".gitignore").write_text(".env\n.env.*\n!.env.example\n.venv/\nnode_modules/\n__pycache__/\n",encoding="utf-8")
             (path/"README.md").write_text("# "+name+"\n",encoding="utf-8")
-            for filename, content in TEMPLATES.get(template,{}).items():
+            for filename, content in template_files(template).items():
                 (path/filename).write_text(content,encoding="utf-8")
             git(workspace,"init","--initial-branch=work")
         # Verify aggregate owner use AFTER clone/template creation and BEFORE publish.

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>جرّب تعديل مقهى عدن | OpenCode Gateway</title>
+  <meta name="description" content="عدّل مشروع مقهى عدن في المتصفح، عاين التغييرات، واستعد المشروع الأصلي في أي وقت.">
+  <link rel="canonical" href="https://opencode-gateway.codes/ar/aden-cafe/editor">
+  <link rel="stylesheet" href="/guides.css">
+  <link rel="stylesheet" href="/ar/aden-cafe/editor.css">
+  <script defer src="/ar/aden-cafe/editor.js"></script>
+</head>
+<body>
+  <header class="guide-header">
+    <a class="brand" href="/">OpenCode Gateway</a>
+    <a href="/ar/aden-cafe/">شاهد القالب الأصلي</a>
+  </header>
+  <main>
+    <h1>جرّب تعديل مقهى عدن</h1>
+    <p>جرّب تغيير اسم المقهى أو لون الخلفية، ثم اعرض النتيجة. تبقى التعديلات في هذا التبويب فقط، وتعود النسخة الأصلية عند إعادة تحميل الصفحة.</p>
+    <div class="workbench">
+      <form id="cafe-editor">
+        <label for="cafe-html"><bdi>HTML</bdi> محتوى الصفحة</label>
+        <textarea id="cafe-html" maxlength="24000" dir="ltr" spellcheck="false" disabled></textarea>
+        <label for="cafe-css"><bdi>CSS</bdi> الألوان والتنسيق</label>
+        <textarea id="cafe-css" maxlength="24000" dir="ltr" spellcheck="false" disabled></textarea>
+        <div class="editor-actions">
+          <button id="apply-preview" class="cta" type="submit" disabled>اعرض التعديلات</button>
+          <button id="restore-original" type="button" disabled>استعادة الأصل</button>
+        </div>
+        <p id="editor-status" role="status">جارٍ تحميل القالب…</p>
+      </form>
+      <div class="result">
+        <h2>معاينة المشروع</h2>
+        <iframe id="cafe-preview" title="معاينة تعديلات مقهى عدن" sandbox referrerpolicy="no-referrer"></iframe>
+      </div>
+    </div>
+    <p class="private-copy"><a href="/?signup=1&amp;lang=ar&amp;template=aden-cafe-demo">ابدأ من نسخة خاصة</a> لحفظ تعديلاتك ومواصلة العمل في حسابك التجريبي.</p>
+  </main>
+</body>
+</html>

@@ -212,6 +212,11 @@ for url, (name, media_type) in {
     "/en/project-preview": ("public/guides/project-preview-en.html", "text/html"),
     "/ar/demo": ("public/demo/work-tracker-ar.html", "text/html"),
     "/en/demo": ("public/demo/work-tracker-en.html", "text/html"),
+    "/ar/aden-cafe/": ("public/demo/aden-cafe/index.html", "text/html"),
+    "/ar/aden-cafe/editor": ("public/demo/aden-cafe/editor.html", "text/html"),
+    "/ar/aden-cafe/editor.css": ("public/demo/aden-cafe/editor.css", "text/css"),
+    "/ar/aden-cafe/editor.js": ("public/demo/aden-cafe/editor.js", "text/javascript"),
+    "/ar/aden-cafe/styles.css": ("public/demo/aden-cafe/styles.css", "text/css"),
     "/demo.css": ("public/demo/demo.css", "text/css"),
     "/guides.css": ("public/guides/guides.css", "text/css"),
 }.items():

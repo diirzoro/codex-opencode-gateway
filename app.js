@@ -1,6 +1,7 @@
 const $=(q,root=document)=>root.querySelector(q), $$=(q,root=document)=>[...root.querySelectorAll(q)];
 const landingQuery = new URLSearchParams(location.search);
 const signupRequested = landingQuery.get('signup') === '1';
+let adenCafeRequested = signupRequested && landingQuery.get('template') === 'aden-cafe-demo';
 const signupLanguage = signupRequested && ['ar', 'en'].includes(landingQuery.get('lang'))
   ? landingQuery.get('lang') : null;
 let lang=signupLanguage||localStorage.getItem('og-lang')||'ar', dark=localStorage.getItem('og-theme')==='dark';
@@ -838,7 +839,7 @@ $('#registerForm').onsubmit=async event=>{
   const loggedIn=await api('/api/auth/me',{allowAnonymous:true});
   if(!loggedIn||loggedIn.status!=='active')throw new Error(lang==='ar'?'لم يتم إنشاء جلسة دخول؛ لا يمكن تجاوز التحقق من البريد.':'No authenticated session; email verification cannot be bypassed.');
   renderProfile(await api('/api/profile',{method:'PATCH',body:JSON.stringify(prefs)}));
-  $('#registerPassword').value='';await page(pendingIdea?'onboarding':'accountPage');
+  $('#registerPassword').value='';await page(pendingIdea || adenCafeRequested ? 'onboarding' : 'accountPage');
  }catch(error){
   if(error.status===429&&!isEdit){
    // Response to an already-accepted message may have been lost; do not send
@@ -879,6 +880,7 @@ async function openWorkspaceAfterLogin(){
  const job={owner:id,promise:null};openWorkspaceAfterLogin.pending=job;
  job.promise=(async()=>{
  if(['admin','owner'].includes(currentUser?.role)){await page('adminPage');return;}
+ if(adenCafeRequested){await page('onboarding');return;}
  const owner=currentUser?.id;if(!owner)return;
  try{
   const context=await restoreWorkspaceContext();
@@ -1665,6 +1667,11 @@ const navigationReady=authReady.then(async()=>{
   }
   return;
  }
+ if (adenCafeRequested && !['admin', 'owner'].includes(currentUser.role)
+     && !socialResult && !landingQuery.has('github')) {
+   await page('onboarding');
+   return;
+ }
  // Return a signed-in user to the page they were actually viewing
  // before a refresh, rather than sending them to the public Landing page.
  // The per-account page identifier contains no sensitive data or credentials.
@@ -1845,7 +1852,17 @@ applyPrefs();
       const message=document.getElementById(id==='adminPlanForm'?'adminPlanMessage':id==='adminPolicyForm'?'adminPolicyMessage':'projectMessage');if(message)form.append(message);
     }
     const onboarding=document.getElementById('onboarding');
-    const chooseProject=()=>void window.chooseNewProject?.();
+    const chooseProject=()=>{
+      if (!window.chooseNewProject) return;
+      const source = adenCafeRequested ? 'demo' : 'blank';
+      if (adenCafeRequested) {
+        adenCafeRequested = false;
+        const url = new URL(location.href);
+        for (const key of ['signup', 'lang', 'template']) url.searchParams.delete(key);
+        history.replaceState(history.state, '', url);
+      }
+      void window.chooseNewProject(source);
+    };
     document.getElementById('onboardingNewProject').onclick=chooseProject;
     new MutationObserver(records=>{
       const wasActive=records[0]?.oldValue?.split(/\s+/).includes('active');
