@@ -17,7 +17,7 @@ from ..models import (
     AccountAudit, AuthSession, ExecutionEvent, Project, ProjectNativeSessionBinding,
     User, Workspace, WorkspaceSession,
 )
-from ..security.sessions import hash_session_token, new_session_token
+from ..security.sessions import hash_session_token, idle_expires_at, new_session_token, normal_access_ready
 from .entitlements import aware
 
 ROLE = "guest"
@@ -55,13 +55,16 @@ def route_allowed(method, path):
 
 def issue(db, raw=None, *, now=None, language="ar"):
     now = now or datetime.now(timezone.utc)
-    if raw and raw.startswith(TOKEN_PREFIX):
-        session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
-        if session and session.user.role == ROLE and session.revoked_at is None and aware(session.expires_at) > now:
-            return session.user, raw, aware(session.expires_at)
-        raise HTTPException(410, "Guest session ended. Create an account to continue.")
     if raw:
-        raise HTTPException(409, "Sign out before starting a guest session")
+        session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
+        active = bool(session and not session.revoked_at and idle_expires_at(session) > now
+                      and normal_access_ready(session.user))
+        if raw.startswith(TOKEN_PREFIX):
+            if active and session.user.role == ROLE:
+                return session.user, raw, aware(session.expires_at)
+            raise HTTPException(410, "Guest session ended. Create an account to continue.")
+        if active:
+            raise HTTPException(409, "Sign out before starting a guest session")
     identifier = uuid4()
     expiry = now + LIFETIME
     user = User(id=identifier, username=f"guest_{identifier.hex}",
