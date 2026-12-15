@@ -1961,9 +1961,18 @@ def preview_library_inventory(_: User = Depends(require_admin)):
 
 
 @router.get("/preview-package-requests")
-def preview_package_requests(_: User = Depends(require_admin)):
+def preview_package_requests(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import preview_package_approval
-    return preview_package_approval.list_requests()
+    records = preview_package_approval.list_requests()
+    for record in records:
+        workspace = db.get(Workspace, _uuid.UUID(record["workspace_id"]))
+        if workspace is None or str(workspace.user_id) != record["user_id"]:
+            continue
+        customer = db.get(User, workspace.user_id)
+        project = db.get(Project, workspace.project_id)
+        record["customer_name"] = customer.username if customer else None
+        record["project_name"] = project.name if project and project.user_id == workspace.user_id else None
+    return records
 
 
 @router.post("/preview-package-requests/{workspace_id}/approve")

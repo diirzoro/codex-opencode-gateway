@@ -86,7 +86,7 @@
     if (item.category === 'platform') return () => page('landing');
     if (admin) {
       const views = {account: 'account', support: 'email', providers: 'policy',
-        github: 'github', billing: 'billing', preview: 'projects', packages: 'github'};
+        github: 'github', billing: 'billing', preview: 'projects', packages: 'libraries'};
       const target = {health: 'health', users: 'users'}[item.target];
       return async () => {
         await window.openAdminView(target || views[item.category]);

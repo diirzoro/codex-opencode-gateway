@@ -285,7 +285,7 @@
         for(const item of request.packages||[]){
           packages.append(node('li',item.package+(item.version?' @ '+item.version:'')+' · '+(item.reason==='registry_metadata'?tr('Registry metadata required','بيانات السجل مطلوبة'):tr('Archive missing','الأرشيف غير موجود'))));
         }
-        details.append(node('p',tr('Customer: ','العميل: ')+request.user_id),packages);
+        details.append(node('p',tr('Customer: ','العميل: ')+(request.customer_name||request.user_id)),node('p',tr('Project: ','المشروع: ')+(request.project_name||request.workspace_id)),node('p',tr('Reason: Required runtime dependencies are missing from the approved library.','السبب: اعتماديات تشغيل مطلوبة غير موجودة في المكتبة المعتمدة.')),packages);
         if(request.decision_comment)details.append(node('p',tr('Decision comment: ','تعليق القرار: ')+request.decision_comment));
         if(request.state==='pending'){
           const label=node('label',tr('Decision comment','تعليق القرار')), comment=node('textarea');

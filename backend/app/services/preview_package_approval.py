@@ -62,7 +62,7 @@ def state(workspace, source_digest):
         row = _load(root / (str(UUID(str(workspace.id))) + ".json"))
     if not row or row["user_id"] != str(workspace.user_id) or row["source_digest"] != source_digest:
         return {"state": "expired"}
-    return {"state": row["state"]}
+    return {"state": row["state"], "decision_comment": row.get("decision_comment", "")}
 
 
 def _load(path):
