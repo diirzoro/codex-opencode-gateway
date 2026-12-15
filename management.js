@@ -24,7 +24,7 @@
     if(isPlatform&&!admin())throw new Error('Administrator access required');
     if(name==='providers'&&!isPlatform&&root.providerView?.workspaceId===(root.dataset.connectionWorkspace||'')&&root.providerView.owner===currentUser.id)return root.providerView.refresh(false);
     root.providerController?.abort();root.replaceChildren();root.dataset.managementSection=name;
-    const loader={security,billing,connections,roles,locations,logs,providers,lifecycle,nativeCatalog}[name];
+    const loader={security,billing,connections,roles,locations,logs,providers,lifecycle,nativeCatalog,libraries}[name];
     if(!loader)throw new Error('Unknown section');
     try{await loader(root,isPlatform)}catch(e){root.append(node('p',e.message))}
   }
@@ -237,6 +237,36 @@
     try{render(await api(endpoint));}catch(error){status.textContent=error.message;}
   }
 
+  async function libraries(body,platform=false){
+    if(!platform||!admin())return;
+    const box=section(body,tr('Central package inventory','جرد المكتبة المركزية'));
+    const status=node('p'), entries=node('div'), search=node('input');
+    status.setAttribute('role','status');search.type='search';
+    search.placeholder=tr('Search name or version','البحث بالاسم أو الإصدار');
+    search.setAttribute('aria-label',search.placeholder);
+    const owner=currentUser.id;
+    let records=[];
+    function show(){
+      entries.replaceChildren();
+      const filter=search.value.trim().toLowerCase(), matches=records.filter(p=>(p.name+' '+p.version).toLowerCase().includes(filter));
+      const list=node('div');
+      for(const p of matches.slice(0,200))row(list,p.name+' @ '+p.version,(p.bytes/1024).toFixed(1)+' KiB');
+      entries.append(list);
+      if(matches.length>200)entries.append(node('p',tr('Showing first 200; narrow your search','عرض أول 200؛ حدد البحث')));
+    }
+    search.oninput=show;
+    async function refresh(){
+      const data=await api('/api/admin/preview-library');
+      if(currentUser?.id!==owner||!body.contains(box))return;
+      records=data.packages||[];
+      status.textContent=data.available?tr('Archives: ','الأرشيفات: ')+data.archive_count+' · '+(data.bytes/1048576).toFixed(1)+' / '+(data.limit_bytes/1048576).toFixed(0)+' MiB · '+tr('Unidentified: ','غير معرّفة: ')+data.unidentified:tr('Library unavailable','المكتبة غير متاحة');
+      show();
+    }
+    box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries);
+    try{await refresh()}catch(error){status.textContent=error.message}
+    if(currentUser?.id===owner&&body.contains(box))await previewPackageApprovals(body);
+  }
+
   async function previewPackageApprovals(body){
     const box=section(body,tr('Shared preview library approvals','موافقات مكتبة المعاينة المشتركة'));
     box.id='previewPackageApprovals';
@@ -279,7 +309,7 @@
     try{await refresh();}catch(error){status.textContent=error.message;}
   }
 
-  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);await previewPackageApprovals(body);const connections=await api('/api/admin/connections');const linked=await api('/api/github/admin/linked-repositories');const linkedBox=section(body,tr('Linked repositories','المستودعات المرتبطة'));for(const entry of linked)row(linkedBox,entry.repository,entry.user_id+' · '+(entry.detached?tr('Detached','مفصول'):tr('Linked','مربوط')),entry.detached?[]:[button(tr('Disconnect repository','فصل المستودع'),async()=>{if(!await window.confirmAction(tr('Disconnect this repository only? Files and GitHub account remain.','فصل هذا المستودع فقط؟ تبقى الملفات وحساب GitHub.')))return;await api('/api/github/admin/linked-repositories/'+entry.project_id,{method:'PUT',body:JSON.stringify({linked:false})});await open('connections',true);})]);if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
+  async function connections(body,platform=false){const box=section(body,tr('GitHub connections','اتصالات GitHub'));if(platform){await previewRepositorySettings(body);const connections=await api('/api/admin/connections');const linked=await api('/api/github/admin/linked-repositories');const linkedBox=section(body,tr('Linked repositories','المستودعات المرتبطة'));for(const entry of linked)row(linkedBox,entry.repository,entry.user_id+' · '+(entry.detached?tr('Detached','مفصول'):tr('Linked','مربوط')),entry.detached?[]:[button(tr('Disconnect repository','فصل المستودع'),async()=>{if(!await window.confirmAction(tr('Disconnect this repository only? Files and GitHub account remain.','فصل هذا المستودع فقط؟ تبقى الملفات وحساب GitHub.')))return;await api('/api/github/admin/linked-repositories/'+entry.project_id,{method:'PUT',body:JSON.stringify({linked:false})});await open('connections',true);})]);if(!connections.length)box.append(node('p',tr('No customer GitHub connections yet. App settings are shown above.','لا توجد اتصالات GitHub للعملاء بعد. إعدادات التطبيق معروضة أعلاه.')));for(const c of connections)row(box,c.login,c.user_id,[button(tr('Disconnect','إلغاء الربط'),async()=>{if(!await window.confirmAction(tr('Disconnect this account and revoke its GitHub credentials? All project files remain.','فصل هذا الحساب وإبطال اعتمادات GitHub؟ تبقى جميع ملفات مشاريعه.')))return;await api('/api/admin/connections/'+c.user_id,{method:'DELETE'});await open('connections',true)})]);return}
     box.append(node('p',tr('Connect your own GitHub account and choose its repositories. This authorizes repository access only; your Gateway sign-in stays unchanged.','اربط حساب GitHub الخاص بك واختر مستودعاته. هذا تفويض للمستودعات فقط؛ يبقى تسجيل دخولك إلى Gateway كما هو.')));
     const status=await api('/api/github/status');row(box,status.github_login||status.account_login||tr('Not connected','غير متصل'),status.configured?tr('GitHub App configured','تطبيق GitHub مهيأ'):tr('Administrator must configure the GitHub App','يجب على الإدارة إعداد تطبيق GitHub'));
     window.renderGithubConfirmation(box,status,()=>open('connections'));

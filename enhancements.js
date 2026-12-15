@@ -2946,6 +2946,8 @@ window.renderGithubConfirmation=function(root,status,refresh){
       managementHost(document.querySelector('[data-admin-panel="policy"]'),'adminNativeCatalogMaintenance'),
       'providers',true);
   };
+  copy.en.adminLibraries='Libraries';copy.ar.adminLibraries='إدارة المكتبات';
+  ADMIN_LOADERS.libraries=function(){return window.renderManagement(document.querySelector('[data-admin-panel="libraries"]'),'libraries',true)};
   ADMIN_LOADERS.audit=function(){return window.renderManagement(document.querySelector('[data-admin-panel="audit"]'),'logs',true)};
   ADMIN_LOADERS.github=loadAdminGithubAdmin;
   ADMIN_LOADERS.settings=function(){return window.renderManagement(document.querySelector('[data-admin-panel="settings"]'),'locations',true)};
