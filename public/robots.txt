@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /api/
+Disallow: /native-direct/
+Disallow: /preview/
+
+Sitemap: https://opencode-gateway.codes/sitemap.xml

@@ -7,11 +7,16 @@
     // the saved view. Never paint Landing temporarily for signed-in users.
     document.documentElement.classList.add('bootstrapping','restoring-initial-view');
   </script>
-  <meta name="theme-color" content="#ffffff"><meta name="description" content="Your projects, conversations, and reviewed code changes in one Pi workspace."><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 20'%3E%3Cpath fill='%2324272d' d='M12 4H4V16H12V4ZM16 20H0V0H16V20Z'/%3E%3C/svg%3E"><title>Pi Gateway — Hosted Pi</title>
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="افتح مشاريع GitHub، واربط مزوّد ذكاء اصطناعي مدعومًا بمفتاحك، وعاين تغييرات مشروعك من المتصفح. جرّب المنصة 30 يومًا بعد تأكيد بريدك.">
+  <link rel="canonical" href="https://opencode-gateway.codes/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 20'%3E%3Cpath fill='%2324272d' d='M12 4H4V16H12V4ZM16 20H0V0H16V20Z'/%3E%3C/svg%3E">
+  <title>OpenCode Gateway | برمجة بالذكاء الاصطناعي من المتصفح</title>
   <link rel="stylesheet" href="styles.css?v=20261212-admin">
   <style>
     html.bootstrapping .page,html.restoring-initial-view .page { display:none!important }
     html.bootstrapping #welcomeSidebar,html.bootstrapping [data-header-guest] { display:none!important }
+    #projectPreviewGuide{display:inline-block;margin-block-start:12px;padding:8px;color:var(--primary2);font-weight:600}
     .pricing{padding:2.5rem 0;border-top:1px solid var(--border,#e6e6e6);background:var(--panel2)}
     .pricing-head{text-align:center;margin-bottom:1.25rem}
     .pricing-cards{display:flex;gap:1rem;flex-wrap:wrap;justify-content:center}
@@ -546,6 +551,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 <div class="welcome-center"><div class="intro-badge"><span></span><span data-i18n="yourSpace">YOUR IDEAS. YOUR WORKSPACE.</span></div><h1 data-i18n="welcomeTitle">What will you build today?</h1><p class="welcome-subtitle" data-i18n="welcomeSubtitle">A little less setup. A lot more possibility.</p>
 <form class="welcome-composer" id="welcomePrompt"><textarea id="welcomeInput" rows="2" data-i18n-placeholder="welcomePlaceholder" placeholder="Describe an idea, start a project, or make something better…" aria-label="Project idea"></textarea><div class="composer-toolbar"><span class="composer-mode"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-opencode"/></svg></span><span data-i18n="buildWithAi">Build with your AI</span></span><button type="submit" class="send-circle" aria-label="Start your project"><svg class="ui-icon" aria-hidden="true"><use href="#icon-arrow"/></svg></button></div></form>
 <div class="quick-actions"><button data-quick="blank"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg></span><span data-i18n="startBlank">Start from scratch</span></button><button data-open-workspace><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-folder"/></svg></span><span data-i18n="openProject">Open a project</span></button></div>
+<a id="projectPreviewGuide" href="/ar/project-preview" data-i18n="projectPreviewGuide">دليل معاينة المشروع</a>
 <div class="welcome-divider"><span></span><p data-i18n="madeForFlow">A workspace that stays out of your way</p><span></span></div><div class="feature-carousel" id="homeCarousel" aria-roledescription="carousel"></div></div>
 <section class="pricing"><div class="pricing-head"><h2 data-i18n="pricingTitle">Simple pricing</h2><p data-i18n="pricingSubtitle">Pay only for the time you use. No hidden fees.</p></div><div class="pricing-cards" id="pricingCards"></div><p class="pricing-summary" id="pricingSummary" data-i18n="pricingSummary">$2 / 1 month · $3 / 2 months · $5 / 3 months</p></section><footer class="welcome-footer"><span data-i18n="independentNotice">Independent workspace. Pi and GitHub are external services.</span><span>Pi Gateway <span class="footer-dot">·</span> 2026</span></footer></section></div></main>
 
