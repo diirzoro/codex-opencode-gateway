@@ -1,0 +1,142 @@
+"""Temporary Gateway workspace identities. Guest data has no archival period."""
+from datetime import datetime, timedelta, timezone
+import logging
+import os
+from pathlib import Path
+import re
+import shutil
+from uuid import UUID, uuid4
+
+import httpx
+from fastapi import HTTPException
+from sqlalchemy import delete, or_, select, update
+
+from ..config import settings
+from ..database import SessionLocal
+from ..models import (
+    AccountAudit, AuthSession, ExecutionEvent, Project, ProjectNativeSessionBinding,
+    User, Workspace, WorkspaceSession,
+)
+from ..security.sessions import hash_session_token, new_session_token
+from .entitlements import aware
+
+ROLE = "guest"
+TOKEN_PREFIX = "guest."
+LIFETIME = timedelta(hours=1)
+logger = logging.getLogger(__name__)
+_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_READ = {
+    "/api/auth/me", "/api/dashboard", "/api/profile/access",
+    "/api/opencode/catalog/providers", "/api/opencode/display-policy",
+    "/api/opencode/status", "/api/projects", "/api/workspaces",
+    "/api/workspace-context", "/api/templates",
+}
+_WRITE = {"/api/auth/activity", "/api/opencode/pi-bootstrap", "/api/projects"}
+_PROJECT_READ = re.compile(rf"/api/projects/{_UUID}(?:/native-binding)?")
+_WORKSPACE_READ = re.compile(
+    rf"/api/workspaces/{_UUID}(?:/(?:storage|files(?:/content)?|git/status|diff|logs|"
+    r"runtime/(?:state|capabilities)|preview(?:/(?:status|capabilities|compatibility|plan))?))?"
+)
+_WORKSPACE_WRITE = re.compile(rf"/api/workspaces/{_UUID}/preview/(?:start|stop)")
+_BINDING = re.compile(rf"/api/projects/{_UUID}/native-binding")
+
+
+def enabled():
+    return os.getenv("GATEWAY_GUEST_WORKSPACE") == "1"
+
+
+def route_allowed(method, path):
+    if method in {"GET", "HEAD"}:
+        return path in _READ or bool(_PROJECT_READ.fullmatch(path) or _WORKSPACE_READ.fullmatch(path))
+    if method == "POST":
+        return path in _WRITE or bool(_BINDING.fullmatch(path) or _WORKSPACE_WRITE.fullmatch(path))
+    return False
+
+
+def issue(db, raw=None, *, now=None, language="ar"):
+    now = now or datetime.now(timezone.utc)
+    if raw and raw.startswith(TOKEN_PREFIX):
+        session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
+        if session and session.user.role == ROLE and session.revoked_at is None and aware(session.expires_at) > now:
+            return session.user, raw, aware(session.expires_at)
+        raise HTTPException(410, "Guest session ended. Create an account to continue.")
+    if raw:
+        raise HTTPException(409, "Sign out before starting a guest session")
+    identifier = uuid4()
+    expiry = now + LIFETIME
+    user = User(id=identifier, username=f"guest_{identifier.hex}",
+                email=f"{identifier.hex}@guest.invalid", phone="", postal_code="",
+                password_hash="!guest!", role=ROLE, status="active",
+                trial_started_at=now, trial_ends_at=expiry,
+                preferred_language=language if language in {"ar", "en"} else "ar")
+    raw = TOKEN_PREFIX + new_session_token()[0]
+    db.add(user)
+    db.add(AuthSession(user_id=identifier, token_hash=hash_session_token(raw),
+                       last_seen_at=now, expires_at=expiry))
+    db.commit()
+    db.refresh(user)
+    return user, raw, expiry
+
+
+def purge_native(user_id, workspaces):
+    from ..routes.management import _ai_pi_control_headers
+    with httpx.Client(transport=httpx.HTTPTransport(uds=os.getenv("PI_SOCKET", "/run/pi-central/pi.sock")),
+                      timeout=5, trust_env=False) as client:
+        client.post("http://pi/internal/guest/purge", headers=_ai_pi_control_headers(),
+                    json={"user_id": str(user_id), "workspaces": workspaces}).raise_for_status()
+
+
+def remove_directory(root: Path, user_id: UUID):
+    directory = root / str(user_id)
+    if directory.is_symlink():
+        raise OSError("Unexpected guest directory link")
+    if directory.is_dir():
+        shutil.rmtree(directory)
+
+
+def purge(db, user_id, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    user = db.scalar(select(User).where(User.id == user_id, User.role == ROLE)
+                     .with_for_update(skip_locked=True))
+    if not user or aware(user.trial_ends_at) > now:
+        return False
+    # Native must acknowledge revocation and removal before the workspace files
+    # can be removed. Retain the identity on failure so maintenance can retry.
+    workspaces = [{"id": str(row.id), "project_id": str(row.project_id)}
+                  for row in db.scalars(select(Workspace).where(Workspace.user_id == user_id))]
+    purge_native(user_id, workspaces)
+    db.execute(delete(AccountAudit).where(or_(AccountAudit.actor_id == user_id,
+                                               AccountAudit.subject_id == user_id)))
+    db.execute(delete(ProjectNativeSessionBinding).where(ProjectNativeSessionBinding.user_id == user_id))
+    db.execute(delete(ExecutionEvent).where(ExecutionEvent.session_id.in_(
+        select(WorkspaceSession.id).where(WorkspaceSession.user_id == user_id))))
+    db.execute(delete(WorkspaceSession).where(WorkspaceSession.user_id == user_id))
+    db.execute(delete(Workspace).where(Workspace.user_id == user_id))
+    db.execute(delete(Project).where(Project.user_id == user_id))
+    db.delete(user)
+    db.flush()
+    remove_directory(settings.workspace_root, user_id)
+    remove_directory(settings.runtime_root, user_id)
+    db.commit()
+    return True
+
+
+def end(db, user_id):
+    now = datetime.now(timezone.utc)
+    db.execute(update(User).where(User.id == user_id, User.role == ROLE).values(trial_ends_at=now))
+    db.execute(update(AuthSession).where(AuthSession.user_id == user_id).values(revoked_at=now))
+    db.commit()
+    return purge(db, user_id, now=now)
+
+
+def sweep():
+    stamp = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        expired = list(db.scalars(select(User.id).where(User.role == ROLE, User.trial_ends_at <= stamp)
+                                  .order_by(User.trial_ends_at).limit(100)))
+        for user_id in expired:
+            try:
+                purge(db, user_id, now=stamp)
+            except Exception:
+                db.rollback()
+                logger.warning("Temporary guest workspace cleanup will be retried")

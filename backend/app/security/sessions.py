@@ -27,6 +27,8 @@ def idle_expires_at(session):
     seen = seen if seen.tzinfo else seen.replace(tzinfo=timezone.utc)
     absolute = session.expires_at
     absolute = absolute if absolute.tzinfo else absolute.replace(tzinfo=timezone.utc)
+    if getattr(getattr(session, "user", None), "role", None) == "guest":
+        return absolute
     return min(seen + IDLE_TIMEOUT, absolute)
 
 def new_session_token() -> tuple[str, str]:

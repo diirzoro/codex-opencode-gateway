@@ -50,6 +50,12 @@ def require_user(request: Request, db: Session = Depends(get_db)) -> User:
     request.state.auth_session = session
     if not normal_access_ready(session.user):
         raise HTTPException(403, "Account is not active")
+    if session.user.role == "guest":
+        from ..services.guest_workspace import TOKEN_PREFIX, enabled, route_allowed
+        if not enabled() or not raw.startswith(TOKEN_PREFIX):
+            raise HTTPException(401, "Guest session unavailable")
+        if not route_allowed(request.method, request.url.path):
+            raise HTTPException(403, "Create an account to use this feature")
     return session.user
 
 def require_admin(user: User = Depends(require_user)) -> User:

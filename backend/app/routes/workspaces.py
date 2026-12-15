@@ -97,9 +97,14 @@ def _reject_duplicate_repository(db, user_id, repository_id, repository, *, excl
 @router.post("/projects",status_code=201)
 def create_project(data: CreateProject,user: User=Depends(require_user),db: Session=Depends(get_db)):
     if data.working_paths and data.source_type!="github": raise HTTPException(422,"Selective working directories apply only to GitHub projects")
+    if user.role == "guest" and data.source_type not in {"blank", "template"}:
+        raise HTTPException(403, "Guest projects must be local")
     github_source=_github_source(db,user,data) if data.source_type=="github" else None
     # Serialize this owner's simultaneous imports against the unified quota.
     db.scalar(select(User).where(User.id==user.id).with_for_update())
+    if user.role == "guest" and db.scalar(select(Project.id).where(Project.user_id == user.id).limit(1)):
+        raise HTTPException(409, "A guest session can create one project")
+
     if github_source:
         _reject_duplicate_repository(db, user.id, github_source["repository_id"], data.repository)
     manager.require_account_local_headroom(db,user.id)
@@ -572,6 +577,8 @@ def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_u
 
 
 def _preview_outcome(db, user, workspace, operation, **options):
+    if user.role == "guest":
+        return operation(db, user, workspace, **options)
     from ..services.notification_alerts import record_preview_outcome
     try:
         result = operation(db, user, workspace, **options)
@@ -625,6 +632,8 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
 
+    if login.user.role == "guest" and body.operation == "browse":
+        return {"state": "blocked", "reason": "guest_html_preview_in_workspace"}
     if body.operation == "browse":
         import json
         from ..services import preview_access

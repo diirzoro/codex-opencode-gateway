@@ -2576,3 +2576,9 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
+
+[data-guest-entry][hidden] { display: none !important; }
+[data-guest-enabled] #authDialog .auth-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-guest-workspace] .session-idle-warning button { display: none; }
+[data-guest-workspace] #clientNav [data-client-view="billing"],
+[data-guest-workspace] #clientNav #clientConnections { display: none; }

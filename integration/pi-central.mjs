@@ -215,7 +215,7 @@ async function scope(req,query){
     if(pathname==="/provider"&&req.method==="GET"&&fromGateway(req))
       return {catalog:true,userId:"internal",testOwner:false};
     const account=browserPrincipal(req);
-    return {catalog:true,userId:account.user_id,testOwner:
+    return {catalog:true,userId:account.user_id,account,testOwner:
       process.env.PI_TEST_SINGLE_OWNER_TOOLS==="1"&&account.role==="owner"};
   }
   const account=browserPrincipal(req);
@@ -682,19 +682,21 @@ class ProjectToolSandbox {
       this.rejectStartup=reject;
       const plan=projectSandboxPlan(this.scope);
       try{
+        const networkEnabled=this.scope.account&&this.scope.account.role!=="guest";
         if(this.scope.account){
           this.limits=projectToolResourceLimits(this.scope);
-          plan.args.splice(plan.args.indexOf("--"),0,"--setenv","PI_PROJECT_LIMITS_FD","4",
-            "--setenv","PI_PROJECT_NETWORK_FD","5");
+          const descriptors=["--setenv","PI_PROJECT_LIMITS_FD","4"];
+          if(networkEnabled)descriptors.push("--setenv","PI_PROJECT_NETWORK_FD","5");
+          plan.args.splice(plan.args.indexOf("--"),0,...descriptors);
         }
         const diagnostic=process.argv.includes("--isolation-probe");
         this.child=withWorkspaceDirectory(this.scope,"",fd=>spawn(plan.file,plan.args,{
           cwd:"/",env:plan.env,stdio:["pipe","pipe",diagnostic?"pipe":"ignore",fd,this.limits?.fd??"ignore",
-            this.scope.account?"pipe":"ignore"],detached:true}));
+            networkEnabled?"pipe":"ignore"],detached:true}));
         if(diagnostic)this.child.stderr.on("data",chunk=>{
           this.startupDiagnostic=((this.startupDiagnostic||"")+chunk.toString()).slice(0,4000);
         });
-        if(this.scope.account)this.network=projectNetworkBridge(this.child.stdio[5]);
+        if(networkEnabled)this.network=projectNetworkBridge(this.child.stdio[5]);
       }catch(error){this.close();throw error;}
       finally{this.limits?.closeDescriptor();}
       const currentChild=this.child;
@@ -929,8 +931,10 @@ class SdkAgent {
         previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status"),Type.Literal("browse")]),steps:Type.Optional(Type.Array(Type.Object({action:Type.Union(["navigate","click","fill","expect"].map(v=>Type.Literal(v))),target:Type.String({maxLength:300}),role:Type.Optional(Type.String()),value:Type.Optional(Type.String({maxLength:512}))}),{maxItems:6}))});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
+    const toolAllowed=name=>projectModelToolAllowed(scope.origin,name)&&
+      (scope.account?.role!=="guest"||["read","write","edit","project_preview"].includes(name));
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
-      if(!projectModelToolAllowed(scope.origin,event.toolName))
+      if(!toolAllowed(scope.origin,event.toolName))
         return {block:true,reason:"Use project_preview for preview builds through GitHub Actions."};
       if(agent?.budgetStage==="analysis"&&event.toolName!=="read")
         return {block:true,reason:"Analysis can only read indexed files in this project."};
@@ -1093,7 +1097,7 @@ class SdkAgent {
     if(typeof session.getAllTools==="function"&&
        typeof session.setActiveToolsByName==="function")
       session.setActiveToolsByName(session.getAllTools().map(tool=>tool.name)
-        .filter(name=>projectModelToolAllowed(scope.origin,name)));
+        .filter(toolAllowed));
     agent=new SdkAgent(scope,session,runtime,credentialStore);
     agent.budgetExternalExtensions=external;
     agent.projectSandbox=projectSandbox;
@@ -2491,9 +2495,38 @@ const server=http.createServer(async(req,res)=>{
       if(payload.origin!==gatewayOrigin(req)||!accountGrantCurrent(payload)||!grantWorkspaceRootsValid(payload)||
          payload.issued_at<Date.now()-45000)
         return error(res,401,"Invalid or superseded account authority");
+      if(payload.role==="guest"&&!projectSandboxEnabled(payload.origin))
+        return error(res,503,"Guest requires isolated project execution");
       const ticket=randomUUID();
       pendingTickets.set(ticket,{account:payload,expires:Date.now()+45000});
       return json(res,200,{ticket});
+    }
+    if(pathname==="/internal/guest/purge"&&req.method==="POST"){
+      if(!fromGateway(req)||!projectSandboxEnabled(gatewayOrigin(req)))
+        return error(res,403,"Authenticated isolated Gateway cleanup only");
+      const {user_id:uid,workspaces}=await body(req,8192);
+      const valid=value=>typeof value==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+      if(!valid(uid)||!Array.isArray(workspaces)||workspaces.length>1||
+         !workspaces.every(work=>valid(work?.id)&&valid(work?.project_id)))
+        return error(res,422,"Invalid temporary workspace");
+      const origin=gatewayOrigin(req);
+      const authorities=[...sessionAuthorities.values(),...pendingTickets.values(),...browserGrants.values()];
+      if(authorities.some(entry=>entry.account.user_id===uid&&
+         (entry.account.role!=="guest"||entry.account.origin!==origin)))
+        return error(res,403,"Only temporary guest workspaces can be removed");
+      revokeBrowserGrants(uid,origin,null,true);
+      modelsSnapshots.delete(uid);
+      const pending=workspaces.map(work=>creating.get(projectIdFor({
+        userId:uid,workspaceId:work.id,projectId:work.project_id}))).filter(Boolean);
+      if(pending.length)return error(res,409,"Temporary session is still closing");
+      const parent=path.resolve(ROOT,"projects");
+      const directory=path.join(parent,uid);
+      if(existsSync(directory)){
+        if(lstatSync(directory).isSymbolicLink()||realpathSync(directory)!==directory)
+          return error(res,403,"Unsafe temporary conversation directory");
+        rmSync(directory,{recursive:true,force:true});
+      }
+      return json(res,200,{removed:true});
     }
     if(pathname==="/internal/invalidate"&&req.method==="POST"){
       if(!fromGateway(req))return error(res,403,"Local Gateway invalidation only");
@@ -2552,13 +2585,19 @@ const server=http.createServer(async(req,res)=>{
         const selected=["provider","free"].includes(view)?(query.get("providerID")||""):"";
         const refresh=query.get("refresh")==="1";
         const native=await nativeDiscovery(s.userId,{refresh,providerId:selected});
-        const catalog=providerCatalog(native.models,native.providers,view,selected);
+        const guestShared=s.account?.role==="guest"?s.account.shared:null;
+        const models=guestShared?native.models.filter(model=>
+          guestShared[model.provider]?.models?.includes(model.id)):native.models;
+        const providers=guestShared?native.providers.filter(provider=>
+          Object.hasOwn(guestShared,typeof provider==="string"?provider:provider.id)):native.providers;
+        const catalog=providerCatalog(models,providers,view,selected);
         if(refresh)catalog.catalog_source="pi-online";
         return json(res,200,catalog);
       }
       // Discover installed Pi extensions, skills and prompts for all signed-in
       // accounts through Pi itself; no second registry or Python proxy.
       if(pathname==="/agent"&&req.method==="GET") {
+        if(s.account?.role==="guest")return json(res,200,nativeCommands([]));
         const commands=await nativeCommandDiscovery(s.userId);
         return json(res,200,nativeCommands(commands));
       }
@@ -2801,7 +2840,10 @@ const server=http.createServer(async(req,res)=>{
     }
     if(action==="prompt_async" && req.method==="POST") {
       // 25 MiB of files expands to ~33.4 MiB as Base64; other routes keep 12 MiB.
-      const b=await body(req,40*1024*1024);
+      const guest=s.account?.role==="guest";
+      const b=await body(req,guest?64*1024:40*1024*1024);
+      if(guest&&(!Array.isArray(b.parts)||b.parts.some(part=>part?.type!=="text")||b.budget!==undefined))
+        return error(res,403,"Guest sessions support text prompts only","not_submitted");
       if(!b.model?.providerID||!b.model?.modelID)
         return error(res,422,"Select a verified provider and model from Gateway","not_submitted");
       // One-time Gateway handoff already authorized this account's Pi session.

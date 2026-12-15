@@ -51,15 +51,29 @@ async def retention_maintenance():
                 import logging
                 logging.getLogger(__name__).warning("Retention maintenance pass could not complete")
 
+async def guest_maintenance():
+    from .services import guest_workspace
+    while True:
+        await asyncio.sleep(5 if guest_workspace.enabled() else 60)
+        try:
+            await asyncio.to_thread(guest_workspace.sweep)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning("Guest cleanup could not run")
+
+
 @asynccontextmanager
 async def lifespan(app):
     cleanup = asyncio.create_task(retention_maintenance())
+    guests = asyncio.create_task(guest_maintenance())
     try:
         yield
     finally:
         cleanup.cancel()
-        with suppress(asyncio.CancelledError):
-            await cleanup
+        guests.cancel()
+        for task in (cleanup, guests):
+            with suppress(asyncio.CancelledError):
+                await task
 
 preview_access.install_access_log_redaction()
 

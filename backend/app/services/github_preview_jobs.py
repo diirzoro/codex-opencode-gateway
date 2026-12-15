@@ -128,6 +128,8 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
         framework = info['framework']
         if framework == 'html':
             return {"state": "static_available", "mode": "static", "execution_enabled": False}
+        if user.role == "guest":
+            raise HTTPException(403, "Guest preview supports HTML projects")
         github_node = info.get('node_postgres') and info.get('node_offline')
         if not github_node and framework not in {'vite', 'react'}:
             raise HTTPException(422, {
