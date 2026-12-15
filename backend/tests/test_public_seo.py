@@ -5,10 +5,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.workspaces import template_files
 
 SITE = "https://opencode-gateway.codes"
 GUIDES = {"ar": "/ar/project-preview", "en": "/en/project-preview"}
 DEMOS = {"ar": "/ar/demo", "en": "/en/demo"}
+CAFE = "/ar/aden-cafe/"
 
 
 class PageMetadata(HTMLParser):
@@ -41,6 +43,11 @@ class PageMetadata(HTMLParser):
     (DEMOS["ar"], "text/html"),
     (DEMOS["en"], "text/html"),
     ("/demo.css", "text/css"),
+    (CAFE, "text/html"),
+    (CAFE + "styles.css", "text/css"),
+    (CAFE + "editor", "text/html"),
+    (CAFE + "editor.css", "text/css"),
+    (CAFE + "editor.js", "text/javascript"),
 ])
 def test_public_seo_response(path, media_type):
     client = TestClient(app)
@@ -60,7 +67,7 @@ def test_crawl_metadata_matches_the_public_routes():
     assert PageMetadata(client.get("/").text).canonical == SITE + "/"
     urls = [element.text for element in ET.fromstring(client.get("/sitemap.xml").content)
             .findall("{*}url/{*}loc")]
-    assert urls == [SITE + "/", *(SITE + path for path in (*GUIDES.values(), *DEMOS.values()))]
+    assert urls == [SITE + "/", *(SITE + path for path in (*GUIDES.values(), *DEMOS.values(), CAFE))]
     assert f"Sitemap: {SITE}/sitemap.xml" in client.get("/robots.txt").text.splitlines()
     for localized_routes in (GUIDES, DEMOS):
         for language, direction in (("ar", "rtl"), ("en", "ltr")):
@@ -75,9 +82,35 @@ def test_seo_routes_respect_explicit_public_boundary(monkeypatch):
     preview = "https://preview.example"
     monkeypatch.setenv("PREVIEW_PUBLIC_ORIGIN", preview)
     preview_client = TestClient(app, base_url=preview)
-    for path in ("/robots.txt", "/sitemap.xml", "/guides.css", "/demo.css", *GUIDES.values(), *DEMOS.values()):
+    for path in ("/robots.txt", "/sitemap.xml", "/guides.css", "/demo.css", CAFE, CAFE + "styles.css", CAFE + "editor", CAFE + "editor.css", CAFE + "editor.js", *GUIDES.values(), *DEMOS.values()):
         assert preview_client.get(path).status_code == 404
     client = TestClient(app, base_url=gateway)
     assert client.get("/public/guides/project-preview-en.html").status_code == 404
     assert client.get("/public/demo/work-tracker-en.html").status_code == 404
     assert client.get("/docs/PI_CENTRAL_MIGRATION_AR.md").status_code == 404
+
+
+def test_public_cafe_matches_the_editable_template_without_its_catalogue_links():
+    client = TestClient(app)
+    public_page = client.get(CAFE)
+    assert public_page.status_code == 200
+    assert PageMetadata(public_page.text).canonical == SITE + CAFE
+    assert 'href="/?signup=1&amp;lang=ar&amp;template=aden-cafe-demo"' in public_page.text
+    assert 'href="/ar/aden-cafe/editor"' in public_page.text
+    editor = client.get(CAFE + "editor")
+    assert editor.status_code == 200
+    assert 'title="معاينة تعديلات مقهى عدن" sandbox referrerpolicy="no-referrer"' in editor.text
+    files = template_files("aden-cafe-demo")
+    assert "مقهى عدن" in files["index.html"]
+    assert "قهوة يمنية بالهيل" in files["index.html"]
+    assert "public-demo" not in files["index.html"]
+    assert "signup=1" not in files["index.html"]
+    assert PageMetadata(files["index.html"]).canonical is None
+    assert client.get(CAFE + "styles.css").text == files["styles.css"]
+    assert client.get("/public/demo/aden-cafe/index.html").status_code == 404
+    response = client.post("/api/projects", json={
+        "source_type": "template",
+        "template": "aden-cafe-demo",
+        "project_name": "مقهى عدن",
+    })
+    assert response.status_code == 401

@@ -1,0 +1,18 @@
+body { background: #f4f6fb; }
+.guide-header { background: var(--bg); }
+main { max-inline-size: 78rem; margin-inline: auto; padding: clamp(.85rem, 4vw, 2.7rem); }
+.workbench { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; gap: 1rem; }
+.workbench > * { background: var(--bg); border: 1px solid var(--line); border-radius: .85rem; padding: clamp(.7rem, 2vw, 1.2rem); }
+label { display: block; margin-block-end: .3rem; font-weight: 650; }
+textarea { display: block; inline-size: 100%; min-block-size: 8rem; margin-block-end: .9rem; padding: .65rem; resize: vertical; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: .45rem; font: .84rem/1.45 monospace; }
+.editor-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+button { min-block-size: 44px; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .625rem; color: var(--text); background: var(--panel); font: inherit; cursor: pointer; }
+button:disabled { cursor: default; opacity: .65; }
+button.cta { border-color: transparent; }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#editor-status { min-block-size: 1.65rem; margin-block: .55rem 0; }
+#cafe-preview { min-block-size: 22rem; block-size: 100%; aspect-ratio: auto; margin: 0; }
+.private-copy { margin-block-start: 1rem; }
+@media (max-width: 47rem) {
+  .workbench { grid-template-columns: 1fr; }
+}

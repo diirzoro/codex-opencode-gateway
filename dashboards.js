@@ -2714,7 +2714,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(created&&currentUser?.id===owner){
         if(window.nativeSession?.active())await window.nativeDirectTest.ensureSession({force:true});
         if(currentUser?.id===owner){
-          if(choice.source==='demo')pendingIdea='راجع معاينة المشروع وأصلح التفاف قائمة القهوة على الجوال مع الحفاظ على دعم العربية.';
+          if(choice.source==='demo')pendingIdea=tr(
+            'Add an opening hours section and check the café page on mobile.',
+            'أضف قسمًا لساعات العمل وراجع عرض صفحة المقهى على الجوال.'
+          );
           await openWorkspace(created.project,created.workspace);
         }
       }
