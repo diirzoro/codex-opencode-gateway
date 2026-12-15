@@ -145,6 +145,9 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
             raise HTTPException(402, 'PostgreSQL preview requires at least 512 MiB total RAM')
         # A user-supplied dist is never a substitute for a verified build.
         source_bytes = frontend_snapshot(workspace, info['source_subdir'])
+        # Inspect the exact exported source, not a mutable workspace or local cache.
+        from .preview_build_preflight import validate_source
+        validate_source(source_bytes)
         digest = hashlib.sha256(source_bytes).hexdigest()
         cached = read_cache(path, ('node-' if github_node else '') + digest)
         if cached is not None:

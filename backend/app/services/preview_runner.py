@@ -417,7 +417,7 @@ def fetch_asset(workspace, path: str, *, relay_prefix: str | None = None, browse
         media_type = str(result.get("type") or "application/octet-stream").split(";")[0]
         if media_type not in ("text/html", "text/css", "application/javascript",
                               "text/javascript", "application/json", "image/png",
-                              "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/x-icon",
+                              "image/jpeg", "image/svg+xml", "image/gif", "image/webp", "image/avif", "image/x-icon",
                               "font/woff", "font/woff2", "font/ttf", "font/otf", "application/manifest+json", "text/plain"):
             media_type = "application/octet-stream"
         # Dynamic servers can also serve root-relative CSS and JS assets.

@@ -189,6 +189,10 @@ def compatibility(workspace):
             if re.search(pattern, source, re.IGNORECASE):
                 findings.append({"kind": kind, "path": filename})
     return {"policy": "local_only", "external_runtime_network": False,
+            "build_location": "github_actions_only_except_html",
+            "supported_build_profiles": ["vite", "react", "approved_node_postgres"],
+            "local_build_dependencies_required": False,
+            "runtime_download_requires_admin": True,
             "assessment": "partial" if findings else "no_known_external_reference",
             "files_checked": scanned, "findings": findings,
             "exhaustive": False}

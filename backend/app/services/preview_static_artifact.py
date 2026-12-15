@@ -14,7 +14,7 @@ from urllib.parse import unquote,urlsplit
 
 MAX_ASSET_BYTES=2*1024*1024
 EXTENSIONS={'.html','.htm','.js','.mjs','.css','.json','.svg','.png','.jpg','.jpeg',
-            '.gif','.webp','.ico','.woff','.woff2','.ttf','.otf','.txt','.webmanifest'}
+            '.gif','.webp','.avif','.ico','.woff','.woff2','.ttf','.otf','.txt','.webmanifest'}
 
 def artifact_root(source):
     root=Path(source)/'dist'
@@ -90,7 +90,7 @@ def rewrite_references(body,media_type,prefix,*,sandbox=False):
         replacements+=1
         if replacements>512:raise ValueError('Preview reference limit exceeded')
         return 'url('+prefix+path+')' if css else match.group(1)+prefix+path+match.group(1)
-    asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
+    asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
     text=re.sub(r'(["\'])/('+asset+r')\1',rebase,text)
     if sandbox and media_type in {'application/javascript','text/javascript'}:
         text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?(?:\?[A-Za-z0-9_?=&%./-]*)?)\1',rebase,text)
