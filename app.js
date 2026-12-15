@@ -14,10 +14,12 @@ copy.en.projectPreviewGuide='Project preview guide';
 Object.assign(copy.ar, {
   publicProjectDemo: 'شاهد مشروعًا يعمل',
   startTrial: 'ابدأ التجربة المجانية',
+  tryAsGuest: 'جرّب كضيف',
 });
 Object.assign(copy.en, {
   publicProjectDemo: 'See a working project',
   startTrial: 'Start free trial',
+  tryAsGuest: 'Try as guest',
 });
 
 function applyPrefs(){
@@ -559,10 +561,13 @@ const api=async(path,options={})=>{
 };
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),3500)}
 function clearAuthenticatedState(destination='authPage',options={}){
+ const guestEnded=currentUser?.role==='guest'&&destination==='authPage';
+
  if(!options.preserveEmailVerification)window.clearEmailCodeState?.();
  authenticationRevision++;for(const controller of authenticatedRequests)controller.abort();authenticatedRequests.clear();
  window.authSession?.stop();window.workspaceRuntime?.clear();stopEvents();eventCursors.clear();
- currentUser=null;activeWorkspace=activeProject=activeSession=null;workspaceSelectionRevision++;sessionSelectionRevision++;messageRenderRevision++;
+ currentUser=null;document.documentElement.removeAttribute('data-guest-workspace');
+ activeWorkspace=activeProject=activeSession=null;workspaceSelectionRevision++;sessionSelectionRevision++;messageRenderRevision++;
  try{for(let i=sessionStorage.length-1;i>=0;i--){const key=sessionStorage.key(i);if(key?.startsWith('og-')&&!(options.preserveEmailVerification&&key==='og-email-verification'))sessionStorage.removeItem(key);}for(const key of ['og-workspace','og-page','og-clientview'])localStorage.removeItem(key);}catch(error){}
  for(const dialog of $$('dialog[open]'))if(dialog.id!=='authDialog')dialog.close();
  for(const root of $$('[data-management-section]')){root.providerController?.abort();root.providerView=null;}
@@ -573,6 +578,10 @@ function clearAuthenticatedState(destination='authPage',options={}){
  for(const row of $$('.signout-row'))row.remove();
  for(const select of $$('#agentSelect,#providerSelect,#modelSelect')){select.replaceChildren(new Option(select.id==='agentSelect'?(lang==='ar'?'افتراضي Pi':'Pi default'):'',''));select.disabled=true;}
  pendingIdea='';window.dispatchEvent(new Event('authentication-cleared'));updateNavigation();showPage(destination);
+ if(guestEnded){
+   $('[data-auth-tab="register"]')?.click();
+   apiMessage('registerMessage', lang==='ar'?'انتهت جلسة الضيف. أنشئ حسابًا لمواصلة العمل.':'Your guest session ended. Create an account to continue.');
+ }
 }
 window.logoutSession=async()=>{try{
   // End Pi's own browser session without sending logout through Python.
@@ -625,6 +634,7 @@ window.authSession=(()=>{
    stay.onclick=()=>{dirty=true;flush();};warning.append(message,stay);document.body.append(warning);
   }
   warning.firstChild.textContent=label('Your session will expire in ','ستنتهي جلسة الدخول خلال ')+Math.ceil(remaining/1000)+label(' seconds. Unsaved text will be cleared.',' ثانية. سيُمسح النص غير المحفوظ.');
+  warning.lastChild.hidden=currentUser.role==='guest';
   warning.lastChild.textContent=label('Stay signed in','البقاء مسجّلًا');
   // Native dialogs are in the top layer; keep the security warning readable there.
   const host=$('dialog[open]')||document.body;if(warning.parentElement!==host)host.append(warning);
@@ -653,7 +663,9 @@ const value=id=>$('#'+id).value.trim();
 function textElement(tag,text,className){const el=document.createElement(tag);el.textContent=text;if(className)el.className=className;return el}
 async function fillSelect(id,path,placeholder){const el=$('#'+id);el.replaceChildren(new Option(placeholder,''));if(path)for(const row of await api(path))el.add(new Option(row.name,row.id))}
 function renderProfile(user){
- currentUser=user;if(user.status==='active')window.clearEmailCodeState?.();updateNavigation();
+ currentUser=user;
+ document.documentElement.toggleAttribute('data-guest-workspace',user.role==='guest');
+ if(user.status==='active')window.clearEmailCodeState?.();updateNavigation();
  window.authSession?.start();
  const fields={profileStatus:user.status,profileTrial:user.trial_remaining_days,profileUsername:user.username,profileEmail:user.email,profilePhone:user.phone,profileLocation:[user.country,user.region,user.city,user.postal_code].filter(Boolean).join(' · '),profilePreferences:lang+' · '+(dark?'dark':'light')};
  for(const [id,text] of Object.entries(fields)){const field=document.getElementById(id);if(field)field.textContent=text??'—';}
@@ -1640,6 +1652,33 @@ const authReady=(async()=>{
   }else if(currentUser)toast(error.message);
  }
 })();
+void Promise.all([authReady, interfaceReady]).then(async()=>{
+  const entries=$$('[data-guest-entry]');
+  const access=await api('/api/auth/guest/availability',{allowAnonymous:true});
+  if(!access.enabled)return;
+  document.documentElement.setAttribute('data-guest-enabled','');
+  const refresh=()=>entries.forEach(button=>{button.hidden=Boolean(currentUser);});
+  refresh();
+  window.addEventListener('authentication-cleared',refresh);
+  for(const button of entries)button.addEventListener('click',async()=>{
+    if(currentUser||button.disabled)return;
+    entries.forEach(entry=>{entry.disabled=true;});
+    try{
+      const user=await api('/api/auth/guest',{method:'POST',body:JSON.stringify({language:lang}),allowAnonymous:true});
+      renderProfile(user);
+      refresh();
+      await page('onboarding');
+    }catch(error){
+      if(error.status===410){
+        $('[data-auth-tab="register"]')?.click();
+        await page('authPage');
+      }
+      toast(error.message);
+    }finally{
+      entries.forEach(entry=>{entry.disabled=false;});
+    }
+  });
+}).catch(()=>{});
 let registrationCountries=null;
 function ensureRegistrationCountries(){if(!$('#registerCountry').required)return Promise.resolve();if(!registrationCountries)registrationCountries=fillSelect('registerCountry','/api/locations/countries','Select country').catch(error=>{registrationCountries=null;apiMessage('registerMessage',error.message,true)});return registrationCountries;}
 document.addEventListener('click',event=>{if(event.target.closest('[data-auth-tab="register"]'))ensureRegistrationCountries();});

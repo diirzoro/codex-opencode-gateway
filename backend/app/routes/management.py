@@ -1161,6 +1161,14 @@ def _ai_free_platform_defaults(rows):
     return defaults
 
 
+def _ai_guest_default(db, rows=None):
+    if rows is None:
+        rows = _ai_provider_rows(db, None, include_connected_models=True, connected_only=True)
+    defaults = _ai_free_platform_defaults(rows)
+    provider = "opencode" if "opencode" in defaults else next(iter(defaults), None)
+    return {"provider_id": provider, "model_id": defaults[provider]} if provider else None
+
+
 @router.get("/opencode/catalog/providers")
 def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     include_connected_models: bool = False,
@@ -1168,6 +1176,21 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     pi_supported: bool = False, provider_directory: bool = False,
                     user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Read saved catalog, or explicitly search Pi native providers on demand."""
+    if user.role == "guest":
+        rows = _ai_provider_rows(db, user.id, include_connected_models=True, connected_only=True)
+        selection = _ai_guest_default(db, rows)
+        selected = []
+        if selection:
+            provider_id, model_id = selection["provider_id"], selection["model_id"]
+            for provider in rows:
+                if provider["id"] == provider_id:
+                    selected.append({**provider, "models": {model_id: provider["models"][model_id]},
+                                     "platform_models": [model_id], "default_model": model_id})
+        return {"all": selected, "connected": [p["id"] for p in selected],
+                "default": {provider_id: model_id} if selection else {},
+                "free_default_provider": selection["provider_id"] if selection else None,
+                "preferred_customer_model": selection,
+                "source": "gateway", "budget_modes": {"analysis": False, "execution": False}}
     if provider_directory:
         return {"source": "provider-directory", "connectable": _ai_provider_directory(db)}
     if pi_supported:
@@ -1558,6 +1581,17 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
             AiProviderModel.provider_id.in_(list(shared)), AiProviderModel.active.is_(True))):
         if model.model_id in shared[model.provider_id]["models"] and _ai_is_external_candidate(model):
             shared[model.provider_id].setdefault("external_models", {})[model.model_id] = json.loads(model.details_json)
+    if user.role == "guest":
+        selection = _ai_guest_default(db)
+        if not selection:
+            raise HTTPException(503, "The platform default model is temporarily unavailable")
+        provider_id, model_id = selection["provider_id"], selection["model_id"]
+        credential = shared.get(provider_id)
+        if not credential or model_id not in credential["models"]:
+            raise HTTPException(503, "The platform default model is temporarily unavailable")
+        shared = {provider_id: {**credential, "models": [model_id]}}
+        personal = {}
+        rules = {**rules, "budget_modes": {"analysis": False, "execution": False}}
     for record in personal.values():
         record.pop("_disabled", None)
     grant = {"user_id": str(user.id), "role": user.role,

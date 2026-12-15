@@ -1376,7 +1376,7 @@
       // Do not call clearAttachments() during lightweight workspace restoration;
       // doing so aborts restore/settings with "clearAttachments is not defined".
       stopEvents();workspaceSelectionRevision++;activeProject=project;activeWorkspace=workspace;activeSession=null;
-      try{localStorage.setItem('og-workspace',workspace.id);}catch(error){}return;
+      try{if(currentUser?.role!=='guest')localStorage.setItem('og-workspace',workspace.id);}catch(error){}return;
     }
     initializeWorkspace();if(!workspaceInitialized||openWorkspace===lazyOpenWorkspace)throw new Error('Workspace initialization did not complete');return openWorkspace(project,workspace,options);
   };
@@ -1709,7 +1709,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     chosenProvider=values.provider;chosenModel=values.model;await refreshChoices(chosenProvider,true);saveNativeSelection();
   });controls.append(manualModel);
   function savedBudgetModel(){try{const id=currentUser?.id;if(!id)return null;const v=JSON.parse(localStorage.getItem('og-model-preference:'+id)||'null');return typeof v?.providerID==='string'&&typeof v?.modelID==='string'&&v.providerID&&v.modelID?v:null;}catch{return null;}}
-  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));localStorage.setItem('og-model-by-provider:'+currentUser.id+':'+providerID,modelID);}catch{}}
+  function persistBudgetModel(providerID,modelID){if(!currentUser?.id||currentUser.role==='guest'||!providerID||!modelID)return;try{localStorage.setItem('og-model-preference:'+currentUser.id,JSON.stringify({providerID,modelID}));localStorage.setItem('og-model-by-provider:'+currentUser.id+':'+providerID,modelID);}catch{}}
   function rememberedProviderModel(providerID){try{return localStorage.getItem('og-model-by-provider:'+currentUser?.id+':'+providerID)||'';}catch{return '';}}
   function saveNativeSelection(){if(window.nativeSession?.active()&&activeSession)window.nativeSession.select(activeSession.id,{providerID:q('providerSelect').value,modelID:q('modelSelect').value,agent:agent.value,variant:nativeVariant.value||undefined});}
   function renderNativeVariants(){
@@ -2688,8 +2688,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     const choice=preferredSource==='demo'?{source:'demo'}:await window.requestForm(tr('New project','مشروع جديد'),[{
       name:'source',value:preferredSource,label:tr('Project source','مصدر المشروع'),options:[
         {value:'blank',label:tr('Blank project','مشروع فارغ')},
-        {value:'github',label:tr('GitHub project','مشروع GitHub')},
-        {value:'zip',label:tr('Upload a ZIP project','رفع مشروع ZIP')},
+        ...(currentUser?.role==='guest'?[]:[
+          {value:'github',label:tr('GitHub project','مشروع GitHub')},
+          {value:'zip',label:tr('Upload a ZIP project','رفع مشروع ZIP')}
+        ]),
         {value:'demo',label:tr('Explore the Aden Café demo','جرّب نموذج مقهى عدن')}
       ]
     }],tr('Continue','متابعة'));
@@ -3648,7 +3650,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     if(admin()){await page('adminPage');return;}
     if(sending||pendingSubmission)throw new Error(tr('Confirm or cancel the pending submission before switching workspaces.','تحقق من الطلب المعلّق أو ألغِه قبل تغيير مساحة العمل.'));
     if(!await usableWorkspace(workspace)){toast(tr('Project files are unavailable. Create or open another project.','ملفات المشروع غير متاحة. أنشئ مشروعًا أو افتح مشروعًا آخر.'));if(navigate)await page('workspaceHomePage');return;}
-    saveNativeDraft();window.closeNativeFile?.();if(activeWorkspace?.id!==workspace.id){clearAttachments();storageData=null;storageChip.textContent='';}detailLoads.delete(workspace.id);stopEvents();workspaceSelectionRevision++;activeProject=project;activeWorkspace=workspace;activeSession=null;restoreNativeDraft();window.resetWorkspaceQueue?.();window.resetWorkspaceQuestions?.();window.refreshWorkspaceTodos?.(true);retrySubmission.hidden=true;submissionStatus.textContent='';capabilityView.open=false;capabilityWorkspace='';capabilityBody.replaceChildren();activityStage.textContent=activitySummary.textContent='';try{localStorage.setItem('og-workspace',workspace.id);}catch(error){}
+    saveNativeDraft();window.closeNativeFile?.();if(activeWorkspace?.id!==workspace.id){clearAttachments();storageData=null;storageChip.textContent='';}detailLoads.delete(workspace.id);stopEvents();workspaceSelectionRevision++;activeProject=project;activeWorkspace=workspace;activeSession=null;restoreNativeDraft();window.resetWorkspaceQueue?.();window.resetWorkspaceQuestions?.();window.refreshWorkspaceTodos?.(true);retrySubmission.hidden=true;submissionStatus.textContent='';capabilityView.open=false;capabilityWorkspace='';capabilityBody.replaceChildren();activityStage.textContent=activitySummary.textContent='';try{if(currentUser?.role!=='guest')localStorage.setItem('og-workspace',workspace.id);}catch(error){}
     discovery++;modelRequest++;chatProviderSnapshot=null;chosenAgent=chosenProvider=chosenModel='';providers=[];runtimeReady=agentsReady=modelsReady=false;retryModels.hidden=true;q('providerSelect').replaceChildren(new Option(tr('Loading providers…','جارٍ تحميل المزوّدات…'),''));q('modelSelect').replaceChildren(new Option(tr('Model','النموذج'),''));events.replaceChildren();changesStamp++;changedFiles.replaceChildren();diffView.textContent='';clearPreview();previewStatus.textContent=tr('Select Start to check this project’s preview availability.','اختر التشغيل للتحقق من توفر معاينة هذا المشروع.');previewPath.hidden=false;filesTree.replaceChildren();filesStatus.textContent=tr('Loading files…','جارٍ تحميل الملفات…');
     q('stopAgent').disabled=true;q('workspaceRepo').textContent=project.repository||project.name;q('workspaceBranch').textContent=project.branch||'—';gitState.textContent=project.source_type==='github'?tr('GitHub: checking…','GitHub: جارٍ التحقق…'):tr('Local project · stored on Gateway','مشروع محلي · محفوظ في Gateway');
     renderWorkspaceEmpty();q('promptInput').value=pendingIdea;window.resizeWorkspaceComposer?.();pendingIdea='';agent.hidden=false;agent.replaceChildren(new Option(tr('Pi default','افتراضي Pi'),''));updateSend();
@@ -3724,7 +3726,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   // Input revisions protect even an identical new draft (or deliberate deletion).
   let composerDraftRevision=0;
   let nativeDraftContext='';
-  const nativeDraftKey=()=>currentUser&&activeWorkspace?'og-native-draft:'+currentUser.id+':'+activeWorkspace.id+':'+(activeSession?.id||'new'):'';
+  const nativeDraftKey=()=>currentUser&&currentUser.role!=='guest'&&activeWorkspace?'og-native-draft:'+currentUser.id+':'+activeWorkspace.id+':'+(activeSession?.id||'new'):'';
   function saveNativeDraft(){if(!window.nativeSession?.active()||!nativeDraftContext)return;try{localStorage.setItem(nativeDraftContext,JSON.stringify({text:q('promptInput').value,attachments:attachments.filter(a=>a.path&&!a.error&&!a.cancelled&&!a.nativeInline).map(({name,path,size,type,temporary,id})=>({name,path,size,type,temporary,id}))}));}catch{}}
   function restoreNativeDraft(){if(!window.nativeSession?.active())return;const key=nativeDraftKey();if(key===nativeDraftContext)return;nativeDraftContext=key;let value=null;try{value=JSON.parse(localStorage.getItem(key)||'null');}catch{}q('promptInput').value=value?.text||'';clearAttachments();attachments=Array.isArray(value?.attachments)?value.attachments.map(item=>({...item,owner:currentUser?.id,workspaceId:activeWorkspace?.id,state:'ready'})):[];composerDraftRevision++;window.resizeWorkspaceComposer?.();renderAttachments();
 
