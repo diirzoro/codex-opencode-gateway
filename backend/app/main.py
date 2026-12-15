@@ -210,6 +210,9 @@ for url, (name, media_type) in {
     "/sitemap.xml": ("public/sitemap.xml", "application/xml"),
     "/ar/project-preview": ("public/guides/project-preview-ar.html", "text/html"),
     "/en/project-preview": ("public/guides/project-preview-en.html", "text/html"),
+    "/ar/demo": ("public/demo/work-tracker-ar.html", "text/html"),
+    "/en/demo": ("public/demo/work-tracker-en.html", "text/html"),
+    "/demo.css": ("public/demo/demo.css", "text/css"),
     "/guides.css": ("public/guides/guides.css", "text/css"),
 }.items():
     app.add_api_route(url, public_file(name, media_type), methods=["GET", "HEAD"], include_in_schema=False)

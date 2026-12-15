@@ -2545,3 +2545,34 @@ body:has(#workspacePage.active) .app-header{display:none!important}
   #adminPage .admin-responsive-table .grid-btn{width:42px;height:42px;min-width:42px}
   #adminPage .admin-responsive-table td:has(.grid-actions,.homepage-admin-row-actions){grid-template-columns:minmax(0,1fr)}
 }
+
+.public-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .65rem;
+  margin-block: 1.25rem 1.5rem;
+}
+
+.public-hero-actions a,
+.public-hero-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 44px;
+  padding: .65rem 1rem;
+  border-radius: .65rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.public-hero-actions .public-trial {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.public-hero-actions :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
