@@ -1953,6 +1953,12 @@ class PreviewPackageApprovalIn(BaseModel):
     confirm: Literal[True]
 
 
+@router.get("/preview-library")
+def preview_library_inventory(_: User = Depends(require_admin)):
+    from ..services import preview_shared_library
+    return preview_shared_library.inventory()
+
+
 @router.get("/preview-package-requests")
 def preview_package_requests(_: User = Depends(require_admin)):
     from ..services import preview_package_approval
