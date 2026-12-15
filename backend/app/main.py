@@ -179,7 +179,7 @@ def asset_version(name):
     stat = (frontend / name).stat()
     return _asset_digest(name, stat.st_mtime_ns, stat.st_size)
 
-def public_file(name):
+def public_file(name, media_type=None):
     def serve(request: Request):
         if name == "index.html":
             html = (frontend / name).read_text(encoding="utf-8")
@@ -193,7 +193,7 @@ def public_file(name):
             response = HTMLResponse(html, headers={"ETag": etag})
         else:
             path = frontend / name
-            response = FileResponse(path, stat_result=path.stat())
+            response = FileResponse(path, stat_result=path.stat(), media_type=media_type)
             etag = response.headers["etag"]
         if any(tag.strip().removeprefix("W/") in {etag, "*"}
                for tag in request.headers.get("if-none-match", "").split(",")):
@@ -203,6 +203,16 @@ def public_file(name):
 
 for url, name in {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/enhancements.js": "enhancements.js", "/management.js": "management.js", "/dashboards.js": "dashboards.js", "/runtime-client.js": "runtime-client.js", "/native-session-client.js": "native-session-client.js", "/notifications.js": "notifications.js", "/styles.css": "styles.css"}.items():
     app.add_api_route(url, public_file(name), methods=["GET"], include_in_schema=False)
+
+# Public discovery files and localized guides, independent of project preview routes.
+for url, (name, media_type) in {
+    "/robots.txt": ("public/robots.txt", "text/plain"),
+    "/sitemap.xml": ("public/sitemap.xml", "application/xml"),
+    "/ar/project-preview": ("public/guides/project-preview-ar.html", "text/html"),
+    "/en/project-preview": ("public/guides/project-preview-en.html", "text/html"),
+    "/guides.css": ("public/guides/guides.css", "text/css"),
+}.items():
+    app.add_api_route(url, public_file(name, media_type), methods=["GET", "HEAD"], include_in_schema=False)
 
 # Explicit, fixed public brand files; never expose the source directory.
 for brand in ("anthropic", "cloudflare", "deepseek", "google", "groq", "mistral", "nvidia", "openai", "openrouter", "xai", "qwen", "opencode"):
