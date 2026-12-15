@@ -8,6 +8,7 @@ from app.main import app
 
 SITE = "https://opencode-gateway.codes"
 GUIDES = {"ar": "/ar/project-preview", "en": "/en/project-preview"}
+DEMOS = {"ar": "/ar/demo", "en": "/en/demo"}
 
 
 class PageMetadata(HTMLParser):
@@ -37,6 +38,9 @@ class PageMetadata(HTMLParser):
     (GUIDES["ar"], "text/html"),
     (GUIDES["en"], "text/html"),
     ("/guides.css", "text/css"),
+    (DEMOS["ar"], "text/html"),
+    (DEMOS["en"], "text/html"),
+    ("/demo.css", "text/css"),
 ])
 def test_public_seo_response(path, media_type):
     client = TestClient(app)
@@ -56,13 +60,14 @@ def test_crawl_metadata_matches_the_public_routes():
     assert PageMetadata(client.get("/").text).canonical == SITE + "/"
     urls = [element.text for element in ET.fromstring(client.get("/sitemap.xml").content)
             .findall("{*}url/{*}loc")]
-    assert urls == [SITE + "/", *(SITE + path for path in GUIDES.values())]
+    assert urls == [SITE + "/", *(SITE + path for path in (*GUIDES.values(), *DEMOS.values()))]
     assert f"Sitemap: {SITE}/sitemap.xml" in client.get("/robots.txt").text.splitlines()
-    for language, direction in (("ar", "rtl"), ("en", "ltr")):
-        page = PageMetadata(client.get(GUIDES[language]).text)
-        assert (page.lang, page.direction) == (language, direction)
-        assert page.canonical == SITE + GUIDES[language]
-        assert page.alternates == {lang: SITE + path for lang, path in GUIDES.items()}
+    for localized_routes in (GUIDES, DEMOS):
+        for language, direction in (("ar", "rtl"), ("en", "ltr")):
+            page = PageMetadata(client.get(localized_routes[language]).text)
+            assert (page.lang, page.direction) == (language, direction)
+            assert page.canonical == SITE + localized_routes[language]
+            assert page.alternates == {lang: SITE + path for lang, path in localized_routes.items()}
 
 
 def test_seo_routes_respect_explicit_public_boundary(monkeypatch):
@@ -70,8 +75,9 @@ def test_seo_routes_respect_explicit_public_boundary(monkeypatch):
     preview = "https://preview.example"
     monkeypatch.setenv("PREVIEW_PUBLIC_ORIGIN", preview)
     preview_client = TestClient(app, base_url=preview)
-    for path in ("/robots.txt", "/sitemap.xml", "/guides.css", *GUIDES.values()):
+    for path in ("/robots.txt", "/sitemap.xml", "/guides.css", "/demo.css", *GUIDES.values(), *DEMOS.values()):
         assert preview_client.get(path).status_code == 404
     client = TestClient(app, base_url=gateway)
     assert client.get("/public/guides/project-preview-en.html").status_code == 404
+    assert client.get("/public/demo/work-tracker-en.html").status_code == 404
     assert client.get("/docs/PI_CENTRAL_MIGRATION_AR.md").status_code == 404
