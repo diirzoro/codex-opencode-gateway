@@ -2682,6 +2682,47 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     }
   }
+  async function createLocalWorkspace(payload,owner){
+    const create=()=>api('/api/projects',{method:'POST',body:JSON.stringify(payload)});
+    const pending=error=>error.status===503&&
+      error.detail==='Project storage is being provisioned or updated. Please retry shortly.';
+    try{return await create();}
+    catch(error){if(currentUser?.id!==owner||currentUser?.role!=='guest'||!pending(error))throw error;}
+
+    const dialog=document.createElement('dialog');
+    dialog.className='workspace-project-chooser project-upload-dialog';
+    const title=textElement('h2',tr('Preparing project storage','جارٍ تهيئة مساحة المشروع'));
+    title.id='guest-project-storage-title';
+    dialog.setAttribute('aria-labelledby',title.id);
+    const status=textElement('p',tr('Your project will open when storage is ready.',
+      'سنفتح مشروعك تلقائيًا بمجرد أن تصبح المساحة جاهزة.'));
+    status.setAttribute('role','status');
+    const cancel=textElement('button',tr('Cancel','إلغاء'),'button');
+    cancel.type='button';
+    cancel.onclick=()=>dialog.close();
+    dialog.addEventListener('cancel',event=>{if(cancel.disabled)event.preventDefault();});
+    dialog.append(title,status,cancel);
+    document.body.append(dialog);
+    dialog.showModal();
+
+    try{
+      const deadline=Date.now()+75000;
+      while(dialog.open&&currentUser?.id===owner&&Date.now()<deadline){
+        await new Promise(resolve=>setTimeout(resolve,5000));
+        if(!dialog.open||currentUser?.id!==owner)return null;
+        cancel.disabled=true;
+        try{return await create();}
+        catch(error){if(!pending(error))throw error;}
+        finally{cancel.disabled=false;}
+      }
+      if(!dialog.open||currentUser?.id!==owner)return null;
+      throw new Error(tr('Project storage is still being prepared. Try creating the project again shortly.',
+        'لم تكتمل تهيئة المساحة بعد. حاول إنشاء المشروع مرة أخرى بعد قليل.'));
+    }finally{
+      dialog.close();
+      dialog.remove();
+    }
+  }
   chooseWorkspaceProject=async(preferredSource='blank')=>{
     if(linkLocal.disabled)return;
     const owner=currentUser?.id;
@@ -2710,9 +2751,9 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     try{
       const created=choice.source==='zip'
         ?await importZipProject(name,result.file)
-        :await api('/api/projects',{method:'POST',body:JSON.stringify(choice.source==='demo'
+        :await createLocalWorkspace(choice.source==='demo'
           ?{source_type:'template',template:'aden-cafe-demo',project_name:name}
-          :{source_type:'blank',project_name:name})});
+          :{source_type:'blank',project_name:name},owner);
       if(created&&currentUser?.id===owner){
         if(window.nativeSession?.active())await window.nativeDirectTest.ensureSession({force:true});
         if(currentUser?.id===owner){
