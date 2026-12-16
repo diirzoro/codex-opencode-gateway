@@ -824,7 +824,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
   var ADMIN_LOADERS = { overview: loadAdminOverview, projects: loadAdminProjects, workspaces: loadAdminWorkspaces, users: loadAdminUsersData, plans: gridPlans, billing: loadAdminBilling, reports: loadAdminReports, audit: async function () {}, health: loadAdminHealth, policy: loadAdminPolicy, github: loadAdminGithubAdmin, email: async function(){ if(window.gatewayLoadServiceCenter) await window.gatewayLoadServiceCenter(); }, trial: loadAdminTrial, settings: async function () {}, security: async function () {}, account: loadAdminAccount };
 
   function setAdminView(name) {
-    if (!['overview','projects','workspaces','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account','homepage'].includes(name)) name='overview';
+    if (!['overview','projects','workspaces','users','plans','billing','reports','audit','health','policy','github','email','trial','settings','security','account','homepage','libraries'].includes(name)) name='overview';
     adminView = name;
     if(currentUser?.id)try{sessionStorage.setItem('og-current-admin-panel:'+currentUser.id,name);}catch{}
     document.querySelectorAll('#adminNav [data-admin-view]').forEach(function (b) { b.classList.toggle('active', b.dataset.adminView === name); });
