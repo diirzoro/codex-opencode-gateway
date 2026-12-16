@@ -339,7 +339,7 @@ class Agent {
 
 // Official Pi extension pattern (inline, replaceable): never a second service.
 // A separately installed todo tool takes precedence over this fallback.
-function piTodoExtension(Type){
+function piTodoExtension(Type,showTaskDetails=false){
   return {name:"todo",replaceable:true,factory:pi=>{
     let todos=[],nextId=1;
     const snapshot=()=>todos.map(item=>({...item}));
@@ -385,8 +385,17 @@ function piTodoExtension(Type){
           case "clear":todos=[];nextId=1;output="Cleared tasks";break;
           case "list":output=todos.length+" project tasks";break;
         }
+        const items=snapshot();
+        // Pi models consume text content; details alone are UI metadata.
+        // Include stable IDs and actual states, never infer completion.
+        if(showTaskDetails){
+          const pending=items.filter(item=>!item.done).length;
+          output+="\n"+pending+" pending / "+items.length+" total.";
+          for(const item of items)output+="\n#"+item.id+" ["+(item.done?"completed":"pending")+"] "+JSON.stringify(item.text);
+          if(pending)output+="\nUse action complete with the exact id after verifying the task is done.";
+        }
         return {content:[{type:"text",text:output}],
-          details:{action:args.action,todos:snapshot(),nextId}};
+          details:{action:args.action,todos:items,nextId}};
       }
     });
   }};
@@ -960,7 +969,7 @@ class SdkAgent {
     try{
       const {Type}=await import("typebox");
       if(Type?.Object&&Type?.Literal)
-        todoFallback=[piTodoExtension(Type)];
+        todoFallback=[piTodoExtension(Type,scope.origin===LIVE_GATEWAY_ORIGIN)];
       if(Type?.Object&&Type?.Literal)
         deleteParameters=Type.Object({path:Type.String({minLength:1,maxLength:160}),recursive:Type.Optional(Type.Boolean())});
       if(Type?.Object&&Type?.Literal)

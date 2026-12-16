@@ -1177,9 +1177,12 @@ async function refreshWorkspaceTodos(force=false){
   const data=await api('/api/sessions/'+encodeURIComponent(sessionId)+'/todos');
   if(todoSessionKey!==key||todoEpoch!==token.epoch||activeSession?.id!==sessionId||currentUser?.id!==ownerId)return;
   const rows=Array.isArray(data.items)?data.items:[];
+  const pending=rows.filter(x=>x.status==='pending'||x.status==='in_progress');
+  const live=location.hostname==='opencode-gateway.codes';
+  const visible=live?rows.filter(x=>!['completed','cancelled'].includes(x.status)):rows;
   const firstAppearance=panel.hidden;
-  panel.hidden=!data.supported||!rows.length;
-  if(panel.hidden)return;
+  panel.hidden=!data.supported||!visible.length;
+  if(panel.hidden){panel.querySelector('ol')?.replaceChildren();return;}
   if(firstAppearance)panel.open=true;
   const finished=rows.filter(x=>x.status==='completed').length;
   const verified=data.source==='pi-tool';
@@ -1188,7 +1191,6 @@ async function refreshWorkspaceTodos(force=false){
    ' · '+finished+'/'+rows.length+' '+(verified?(lang==='ar'?'مكتمل':'completed'):(lang==='ar'?'مُعلّم كمكتمل':'marked complete'));
   const list=panel.querySelector('ol');list.replaceChildren();
   const note=panel.querySelector('#workspaceTodoNote'),resume=panel.querySelector('#workspaceTodoContinue');
-  const pending=rows.filter(x=>x.status==='pending'||x.status==='in_progress');
   const running=['submitted','waiting_approval','running','analyzing','reading_files','editing','running_command','running_tests'].includes(activeSession?.execution_status);
   if(note)note.textContent=pending.length?(running?(lang==='ar'?'المهام المفتوحة تُتابع أثناء التنفيذ؛ لا تعتبر مكتملة قبل تسجيل نتيجتها.':'Open tasks are tracked during execution; completion requires a recorded result.'):(lang==='ar'?'انتهى التشغيل وتوجد مهام لم يؤكد النموذج إكمالها. راجعها أو اطلب استكمالها.':'The run ended with tasks not confirmed complete. Review or request continuation.')):(lang==='ar'?'جميع المهام مسجلة كمكتملة أو ملغاة.':'All tasks are recorded as completed or cancelled.');
   if(resume){
@@ -1205,7 +1207,7 @@ async function refreshWorkspaceTodos(force=false){
     finally{resume.disabled=false;}
    };
   }
-  for(const item of rows){
+  for(const item of visible){
    const li=document.createElement('li');li.textContent=item.content;li.className='todo-'+item.status;const state=document.createElement('small');state.textContent=' · '+({pending:lang==='ar'?'بانتظار التنفيذ':'Pending',in_progress:lang==='ar'?'قيد التنفيذ':'In progress',completed:lang==='ar'?'مكتمل':'Completed',cancelled:lang==='ar'?'أُلغي':'Cancelled'}[item.status]||'');li.append(state);
    list.append(li);
   }
