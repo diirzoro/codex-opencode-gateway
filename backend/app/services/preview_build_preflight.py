@@ -24,6 +24,13 @@ def validate_source(snapshot):
                 raise ValueError("Invalid package.json")
             if len(set(names) & LOCKS) > 1:
                 raise ValueError("Ambiguous dependency lockfiles")
+            for member in manifests:
+                if not member.isfile() or member.size > 8 * 1024 * 1024:
+                    raise ValueError("Invalid dependency manifest file")
+            if "package-lock.json" in names:
+                lock = json.load(archive.extractfile(next(m for m in manifests if m.name == "package-lock.json")))
+                if not isinstance(lock, dict) or lock.get("lockfileVersion") not in (1, 2, 3):
+                    raise ValueError("Invalid npm lockfile")
             for key in ("dependencies", "devDependencies", "optionalDependencies"):
                 deps = data.get(key, {})
                 if not isinstance(deps, dict) or any(not isinstance(v, str) for v in deps.values()):

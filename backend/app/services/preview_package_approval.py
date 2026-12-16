@@ -156,7 +156,8 @@ def request(workspace, snapshot, info):
         row = {"workspace_id": workspace_id, "user_id": owner_id,
                "source_digest": digest, "framework": info["framework"],
                "source_subdir": info.get("source_subdir"), "requested_at": time.time(),
-               "state": "pending", "packages": items}
+               "state": "pending", "packages": items,
+               "request_reason": "Missing locked public runtime dependencies"}
         _write(path, row)
         return row
 

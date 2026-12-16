@@ -934,7 +934,12 @@
     if(!opened)throw Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.'));
     const bytes=new Uint8Array(14);crypto.getRandomValues(bytes);const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const messageID='msg_'+((BigInt(Date.now())*4096n)&0xffffffffffffn).toString(16).padStart(12,'0')+Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');
-    const parts=[{type:'text',text},...files.map(f=>({
+    // LIVE browser guidance only; actual execution restrictions remain server-side.
+    // Never alter a budget-approved prompt or a guest/TEST session.
+    const guidance=location.origin==='https://opencode-gateway.codes'&&!budget&&currentUser?.role!=='guest'
+      ? 'Gateway preview policy: use HTML for simple static projects, or Vite-compatible React for built frontends; approved Node/PostgreSQL profile for dynamic apps. Declare dependencies in package.json with one matching lockfile. All non-HTML builds run in GitHub Actions, never install or build on VPS. Prefer bundled local assets, relative URLs and local /api endpoints. External runtime network and privileged commands are unavailable. Do not bypass sandbox or approval. A missing runtime package requires administrator approval.\n\n'
+      : '';
+    const parts=[{type:'text',text:guidance+text},...files.map(f=>({
       type:'file',
       mime:f.mime||({'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp','pdf':'application/pdf','txt':'text/plain','json':'application/json'}[String(f.path||'').split('.').at(-1)?.toLowerCase()]||'application/octet-stream'),
       url:f.url||row.file_base+String(f.path).split('/').map(encodeURIComponent).join('/'),
