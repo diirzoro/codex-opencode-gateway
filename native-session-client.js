@@ -745,7 +745,8 @@
           activeSession.execution_status=finalState;
           const submission=document.getElementById("submissionStatus");
           if(submission&&!submission.dataset.piProviderError)submission.textContent=p.aborted?
-            label("Request stopped.","تم إيقاف الطلب."):"";
+            label("Request stopped.","تم إيقاف الطلب."):
+            label("Run ended. Check the reply, pending tasks and queued messages for their individual outcomes.","انتهى التشغيل. راجع الرد والمهام المعلقة والرسائل المنتظرة لمعرفة نتيجة كل منها.");
         }
         window.dispatchEvent(new CustomEvent("workspace-native-execution-changed",{detail:{sessionId:id,state:finalState}}));
         void history(id,true).then(async()=>{

@@ -1163,6 +1163,8 @@ async function refreshWorkspaceTodos(force=false){
   panel=document.createElement('details');panel.id='workspaceTodoPanel';panel.className='workspace-todo-panel';panel.hidden=true;
   const summary=document.createElement('summary');summary.id='workspaceTodoSummary';panel.append(summary);
   const items=document.createElement('ol');items.id='workspaceTodoItems';panel.append(items);
+  const note=document.createElement('p');note.id='workspaceTodoNote';note.className='activity-stage';panel.append(note);
+  const resume=document.createElement('button');resume.id='workspaceTodoContinue';resume.type='button';resume.className='button ghost small';panel.append(resume);
   const form=document.getElementById('promptForm');form?.parentElement?.insertBefore(panel,form);
  }
  const key=String(ownerId||'')+':'+String(sessionId||'');
@@ -1185,6 +1187,21 @@ async function refreshWorkspaceTodos(force=false){
    (verified?(lang==='ar'?'مهام Pi الفعلية':'Pi tasks'):(lang==='ar'?'خطة Pi المكتوبة':'Pi plan checklist'))+
    ' · '+finished+'/'+rows.length+' '+(verified?(lang==='ar'?'مكتمل':'completed'):(lang==='ar'?'مُعلّم كمكتمل':'marked complete'));
   const list=panel.querySelector('ol');list.replaceChildren();
+  const note=panel.querySelector('#workspaceTodoNote'),resume=panel.querySelector('#workspaceTodoContinue');
+  const pending=rows.filter(x=>x.status==='pending'||x.status==='in_progress');
+  const running=['submitted','waiting_approval','running','analyzing','reading_files','editing','running_command','running_tests'].includes(activeSession?.execution_status);
+  if(note)note.textContent=pending.length?(running?(lang==='ar'?'المهام المفتوحة تُتابع أثناء التنفيذ؛ لا تعتبر مكتملة قبل تسجيل نتيجتها.':'Open tasks are tracked during execution; completion requires a recorded result.'):(lang==='ar'?'انتهى التشغيل وتوجد مهام لم يؤكد النموذج إكمالها. راجعها أو اطلب استكمالها.':'The run ended with tasks not confirmed complete. Review or request continuation.')):(lang==='ar'?'جميع المهام مسجلة كمكتملة أو ملغاة.':'All tasks are recorded as completed or cancelled.');
+  if(resume){
+   resume.hidden=!verified||!pending.length||running;
+   resume.textContent=lang==='ar'?'استكمال المهام المعلقة':'Continue pending tasks';
+   resume.onclick=()=>{
+    if(activeSession?.id!==sessionId||currentUser?.id!==ownerId||window.workspaceSubmissionBlocked?.())return;
+    const input=document.getElementById('promptInput');if(!input)return;
+    if(input.value.trim()){toast(lang==='ar'?'احفظ أو أرسل المسودة الحالية أولاً.':'Save or send the current draft first.');return;}
+    input.value=lang==='ar'?'راجع قائمة مهام Pi الحالية باستخدام todo. استكمل المهام المعلقة فقط بعد التحقق من نتائجها السابقة، وحدّث حالة كل مهمة بناءً على التنفيذ الفعلي، واذكر أي عائق دون تكرار عمل منجز أو تجاوز الموافقات.':'Review the current Pi todo list. Continue only pending tasks after checking previous results; update their actual status and report blockers without repeating completed work or bypassing approvals.';
+    input.focus();window.resizeWorkspaceComposer?.();
+   };
+  }
   for(const item of rows){
    const li=document.createElement('li');li.textContent=item.content;li.className='todo-'+item.status;const state=document.createElement('small');state.textContent=' · '+({pending:lang==='ar'?'بانتظار التنفيذ':'Pending',in_progress:lang==='ar'?'قيد التنفيذ':'In progress',completed:lang==='ar'?'مكتمل':'Completed',cancelled:lang==='ar'?'أُلغي':'Cancelled'}[item.status]||'');li.append(state);
    list.append(li);

@@ -3887,9 +3887,12 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         queueView.hidden=!queueCount;
         if(queueCount){
           queueView.append(textElement('summary',tr('Pi queue · ','طابور Pi · ')+queueCount));
-          queueView.append(textElement('small',
-            tr('Runs in order within this project. Stop cancels the current run only; waiting Pi messages continue.',
-              'يُنفّذ بالترتيب داخل هذا المشروع. الإيقاف يوقف المهمة الحالية فقط وتتابع الرسائل المنتظرة.')));
+          queueView.open=true;
+          queueView.append(textElement('small',data.running?
+            tr('Native Pi is running. Queued messages are not complete until their own replies arrive.',
+              'Pi يعمل الآن. لا تعتبر الرسائل المنتظرة مكتملة حتى يصل رد كل رسالة.'):
+            tr('Messages remain queued but no run is active. Review or recover this conversation; do not resend duplicate prompts.',
+              'توجد رسائل في الطابور دون تشغيل نشط. راجع المحادثة أو استعدها، ولا تكرر إرسال الطلبات.')));
           for(const item of entries.slice(0,10)){
             const line=textElement('div','','queued-message');
             line.append(textElement('p',String(item.text).slice(0,360)),
