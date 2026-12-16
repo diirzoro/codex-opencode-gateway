@@ -27,7 +27,7 @@ def test_inventory_reports_package_metadata(tmp_path):
     result = library._inventory_cached(tmp_path, 0, 0)
     assert result["archive_count"] == 2
     assert result["unidentified"] == 1
-    assert result["packages"] == [{"name": "example", "version": "1.2.3", "bytes": len(raw)}]
+    assert result["packages"] == [{"name": "example", "version": "1.2.3", "bytes": len(raw), "archive_id": "a" * 64}]
 
 
 def test_github_build_does_not_require_local_packages():

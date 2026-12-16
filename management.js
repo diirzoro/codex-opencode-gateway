@@ -287,7 +287,10 @@
     }
     function details(p){
       const summary=[p.name,p.pkg||'',p.version||'',p.bytes!=null?kib(p.bytes):'',p.kind==='suggested'?tr('Build in GitHub Actions; local runtime preparation requires approval.','البناء في GitHub Actions؛ تجهيز التشغيل المحلي يحتاج موافقة.'):tr('Read-only installed inventory.','جرد مثبت للقراءة فقط.')].filter(Boolean).join('\n');
-      if(window.requestInput)return window.requestInput(tr('Library details','تفاصيل المكتبة')+'\n'+summary,'',p.pkg||p.name,'text').then(()=>{});
+      const dialog=node('dialog','','library-details-dialog'), content=node('div','','library-package-content');
+      content.append(node('h2',tr('Library details','تفاصيل المكتبة')),node('p',summary));
+      const close=button(tr('Close','إغلاق'),()=>dialog.close());content.append(close);dialog.append(content);
+      document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
       toast(summary);
     }
     function show(){

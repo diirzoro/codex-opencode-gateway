@@ -1989,7 +1989,7 @@ def approve_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageAppro
 
 @router.post("/preview-package-requests/{workspace_id}/reject")
 def reject_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
-                            actor: User = Depends(require_admin)):
+                            actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import preview_package_approval
     result = preview_package_approval.reject(actor, workspace_id, data.source_digest, data.comment.strip())
     _record_library_decision(db, result)

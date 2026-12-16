@@ -136,7 +136,7 @@ def _inventory_cached(root, revision, interval):
                             raise ValueError("Invalid package name")
                         if not isinstance(version, str) or not re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,79}", version):
                             raise ValueError("Invalid version")
-                        record = {"name": name, "version": version, "bytes": opened.st_size}
+                        record = {"name": name, "version": version, "bytes": opened.st_size, "archive_id": path.name}
                         break
                     if record is None:
                         raise ValueError("Missing package metadata")
