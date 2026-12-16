@@ -1556,6 +1556,7 @@ async function refreshMessages(){
      const first=shownText.match(/\p{L}/u)?.[0]||'';
      const rtl=first?/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(first):lang==='ar';
      node.dir=rtl?'rtl':'ltr';node.dataset.promptDirection=node.dir;
+     node.dataset.promptText=shownText;
    }
    const content=textElement('div',shownText,'message-content');content.dir=row.role==='user'?node.dir:'auto';if(row.role==='assistant'&&hasText)renderAgentText(content,shownText,row.id);node.append(content);
    // Never promote a model's textual claim into a verified file operation.

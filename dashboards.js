@@ -3887,7 +3887,16 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   function keepSendingPreview(){
     if(!sendingPreview)return;
     if(currentUser?.id!==sendingPreview.owner||activeWorkspace?.id!==sendingPreview.workspaceId||(sendingPreview.sessionId&&activeSession?.id!==sendingPreview.sessionId)){clearSendingPreview();return;}
-    const delivered=Boolean(sendingPreview.messageID)&&[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>node.dataset.messageId===sendingPreview.messageID&&node.querySelector('.message-content')?.textContent.trim());
+    // Pi's persisted message IDs are derived from its native history index,
+    // not necessarily the client-supplied submission ID. Match only newly
+    // rendered user records in this same session; never an older equal prompt.
+    const normalize=value=>String(value||'').replace(/\r\n/g,'\n').trim();
+    const delivered=[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>{
+      const id=node.dataset.messageId;
+      if(sendingPreview.existingIds.has(id))return false;
+      return id===sendingPreview.messageID||
+        normalize(node.dataset.promptText)===normalize(sendingPreview.text);
+    });
     if(delivered){clearSendingPreview();return;}
     if(!sendingPreview.node.isConnected)q('agentFeed').append(sendingPreview.node);
   }

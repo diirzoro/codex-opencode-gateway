@@ -501,15 +501,19 @@
     }
     view.text=final?fragment:view.text+fragment;
     if(!view.node.isConnected)feed.append(view.node);
-    if(!view.frame)view.frame=requestAnimationFrame(()=>{
+    if(!view.frame)view.frame=setTimeout(()=>{
       view.frame=0;if(piLive.get(id)!==view)return;
-      view.content.textContent=visiblePiStreamText(view.text);
+      // Use the same safe DOM-based Markdown renderer as persisted replies.
+      // Limit full re-render frequency so token bursts do not thrash tables.
+      const value=visiblePiStreamText(view.text);
+      if(typeof renderAgentText==='function')renderAgentText(view.content,value,'pi-stream-'+id);
+      else view.content.textContent=value;
       if(feed.workspaceFollow?.following)feed.scrollTop=feed.scrollHeight;
-    });
+    },100);
   }
   function clearPiReply(id){
     const view=piLive.get(id);if(!view)return;piLive.delete(id);
-    if(view.frame)cancelAnimationFrame(view.frame);view.node.remove();
+    if(view.frame)clearTimeout(view.frame);view.node.remove();
   }
   async function start({force=false}={}){
     stop();const id=activeSession?.id,user=owner(),generation=epoch;if(!id)return;
