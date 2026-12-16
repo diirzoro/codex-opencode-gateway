@@ -289,7 +289,7 @@ def guest_availability():
 
 @router.post("/guest", response_model=UserOut)
 def start_guest(data: StartGuest, request: Request, response: Response, db: Session = Depends(get_db)):
-    from ..services.guest_workspace import TOKEN_PREFIX, enabled, issue
+    from ..services.guest_workspace import enabled, issue
     from .management import _ai_guest_default
     if not enabled():
         raise HTTPException(404, "Guest sessions are unavailable")
@@ -297,12 +297,10 @@ def start_guest(data: StartGuest, request: Request, response: Response, db: Sess
         raise HTTPException(503, "The platform default model is temporarily unavailable")
     current = request.cookies.get(settings.session_cookie_name)
     marker = settings.session_cookie_name + "_guest_used"
-    if request.cookies.get(marker) and not (current or "").startswith(TOKEN_PREFIX):
-        raise HTTPException(410, "Guest session ended. Create an account to continue.")
-    user, raw, expiry = issue(db, current, language=data.language)
+    user, raw, expiry = issue(db, current, previous=request.cookies.get(marker), language=data.language)
     response.set_cookie(settings.session_cookie_name, raw, httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
-    response.set_cookie(marker, "1", httponly=True, secure=settings.cookie_secure,
+    response.set_cookie(marker, raw, httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
     response.headers["X-Session-Idle-Expires-At"] = expiry.isoformat()
     return user_payload(user)

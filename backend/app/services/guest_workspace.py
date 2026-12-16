@@ -53,18 +53,28 @@ def route_allowed(method, path):
     return False
 
 
-def issue(db, raw=None, *, now=None, language="ar"):
+def active_session(db, raw, now):
+    if not raw:
+        return None
+    session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
+    if session and not session.revoked_at and idle_expires_at(session) > now and normal_access_ready(session.user):
+        return session
+    return None
+
+
+def issue(db, raw=None, *, previous=None, now=None, language="ar"):
     now = now or datetime.now(timezone.utc)
-    if raw:
-        session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
-        active = bool(session and not session.revoked_at and idle_expires_at(session) > now
-                      and normal_access_ready(session.user))
-        if raw.startswith(TOKEN_PREFIX):
-            if active and session.user.role == ROLE:
-                return session.user, raw, aware(session.expires_at)
-            raise HTTPException(410, "Guest session ended. Create an account to continue.")
-        if active:
-            raise HTTPException(409, "Sign out before starting a guest session")
+    session = active_session(db, raw, now)
+    if session and not raw.startswith(TOKEN_PREFIX):
+        raise HTTPException(409, "Sign out before starting a guest session")
+    # The previous boolean marker never identified a particular guest session.
+    # A real guest token can resume its own session but cannot create a second one.
+    guest_token = raw if (raw or "").startswith(TOKEN_PREFIX) else previous
+    if (guest_token or "").startswith(TOKEN_PREFIX):
+        resumed = session if guest_token == raw else active_session(db, guest_token, now)
+        if resumed and resumed.user.role == ROLE:
+            return resumed.user, guest_token, aware(resumed.expires_at)
+        raise HTTPException(410, "Guest session ended. Create an account to continue.")
     identifier = uuid4()
     expiry = now + LIFETIME
     user = User(id=identifier, username=f"guest_{identifier.hex}",
