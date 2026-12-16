@@ -226,10 +226,22 @@
     else signal?.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(cancel,timeout);
     try{
-      return await window.nativeDirectTest.direct(path,{
+      const generation=epoch,user=owner(),directory=nativeRoot(workspace);
+      const read=()=>window.nativeDirectTest.direct(path,{
         method:body===undefined?'GET':'POST',value:body,
-        directory:nativeRoot(workspace),signal:controller.signal
+        directory,signal:controller.signal
       });
+      try{return await read();}
+      catch(error){
+        // Refresh only authenticated, read-only calls. Never replay a prompt,
+        // approval, cancellation or other mutation after an ambiguous failure.
+        if(body!==undefined||error.status!==401||controller.signal.aborted||
+           epoch!==generation||owner()!==user)throw error;
+        await window.nativeDirectTest.ensureSession({force:true});
+        if(controller.signal.aborted||epoch!==generation||owner()!==user||
+           nativeRoot(workspace)!==directory)throw error;
+        return await read();
+      }
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   }
   async function sessionRequest(id,suffix,body){const row=await context(id);return native(row.workspace_id,'session/'+encodeURIComponent(row.runtime_id)+(suffix?'/'+suffix:''),body);}
@@ -282,7 +294,7 @@
     return parts.join('/');
   }
   function toolError(state){
-    const raw=(typeof state.error==='string'?state.error:state.error?.code||'').slice(0,2000).toLowerCase();
+    const raw=(typeof state.error==='string'?state.error:[state.error?.code,state.error?.name,state.error?.message].filter(v=>typeof v==='string').join(' ')).slice(0,2000).toLowerCase();
     for(const [kind,pattern] of [['approval_rejected',/user rejected|permissionrejected/],['permission_denied',/eacces|eperm|access denied|permission denied|prevents you/],['file_not_found',/enoent|file not found|does not exist|no such file/],['command_not_found',/enoexec|command not found/],['interrupted',/abort|cancel|interrupt/],['timeout',/timed out|timeout/],['invalid_arguments',/invalid.*(?:input|arguments)|validationerror|zoderror/],['tool_unavailable',/unavailable tool|tool not found|tool is disabled/],['network_unavailable',/econnrefused|enotfound|network is unreachable/]])if(pattern.test(raw))return kind;
     return 'tool_failed';
   }
@@ -1066,6 +1078,24 @@
     return {messageID,queued:receipt?.queued===true,handled:receipt?.handled===true,
       pending:receipt?.pending||0,unavailableImages:receipt?.unavailableImages||0,settled:['idle','failed'].includes(statuses.get(id))};
   }
+  async function synchronizeReceipt(id,messageID){
+    const user=owner(),generation=epoch;
+    // Bounded authoritative reads bridge missed SSE events. They never POST.
+    for(const delay of [0,350,1000,2000]){
+      if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+      if(!current(id,user)||epoch!==generation)return false;
+      try{
+        const messages=await freshHistory(id);
+        if(!current(id,user)||epoch!==generation)return false;
+        await refreshMessages();
+        const m=messages.find(item=>item.info?.id===messageID&&item.info?.role==='user');
+        if(m?.parts?.length)return true;
+      }catch(error){
+        if(!current(id,user)||epoch!==generation)return false;
+      }
+    }
+    return false;
+  }
   // Native owns both cancellation and subsequent execution. Never touch another session.
   async function replaceRunningModel(id,providerID,modelID){
     const row=await context(id),messages=await history(id,true);
@@ -1210,7 +1240,7 @@
     const row=await context(id);
     return native(row.workspace_id,'session/'+encodeURIComponent(row.runtime_id)+'/budget_state');
   }
-  window.nativeSession={budgetState,ready,active,route,start,stop,send,recover,forceStop,resetContext,archives,readArchive,projectArchives,projectArchiveMessages,deleteProjectArchive,pendingAttachment,cancelPendingAttachment,replaceRunningModel,permissions,requests,discovery,select,selection,blocked,invalidate:id=>id?snapshots.delete(id):snapshots.clear(),peek:id=>snapshots.get(id),clear};
+  window.nativeSession={budgetState,ready,active,route,start,stop,send,synchronizeReceipt,recover,forceStop,resetContext,archives,readArchive,projectArchives,projectArchiveMessages,deleteProjectArchive,pendingAttachment,cancelPendingAttachment,replaceRunningModel,permissions,requests,discovery,select,selection,blocked,invalidate:id=>id?snapshots.delete(id):snapshots.clear(),peek:id=>snapshots.get(id),clear};
   window.addEventListener('authentication-cleared',clear);
   window.addEventListener('account-provider-changed',()=>{snapshots.clear();discoveryReads.clear();});
   window.addEventListener('native-agent-inventory-updated',event=>{

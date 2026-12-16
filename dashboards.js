@@ -3887,14 +3887,17 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   function keepSendingPreview(){
     if(!sendingPreview)return;
     if(currentUser?.id!==sendingPreview.owner||activeWorkspace?.id!==sendingPreview.workspaceId||(sendingPreview.sessionId&&activeSession?.id!==sendingPreview.sessionId)){clearSendingPreview();return;}
-    const delivered=Boolean(sendingPreview.messageID)&&[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>node.dataset.messageId===sendingPreview.messageID);
+    const delivered=Boolean(sendingPreview.messageID)&&[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>node.dataset.messageId===sendingPreview.messageID&&node.querySelector('.message-content')?.textContent.trim());
     if(delivered){clearSendingPreview();return;}
     if(!sendingPreview.node.isConnected)q('agentFeed').append(sendingPreview.node);
   }
   function showSendingPreview(prompt){
     clearSendingPreview();
     const feed=q('agentFeed');workspaceLatestControl(feed);feed.workspaceFollow.following=true;
-    const node=textElement('article','','user-bubble sending-preview');node.dir='auto';
+    const node=textElement('article','','user-bubble sending-preview');
+    const first=prompt.match(/\p{L}/u)?.[0]||'';
+    node.dir=first?(/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(first)?'rtl':'ltr'):(lang==='ar'?'rtl':'ltr');
+    node.dataset.promptDirection=node.dir;
     node.append(textElement('div',prompt,'message-content'));
     const status=textElement('small',tr('Sending…','جارٍ الإرسال…'),'sending-preview-status');status.setAttribute('role','status');node.append(status);
     sendingPreview={node,text:prompt,owner:currentUser.id,workspaceId:activeWorkspace.id,existingIds:new Set([...q('agentFeed').querySelectorAll('[data-message-id]')].map(row=>row.dataset.messageId))};keepSendingPreview();workspaceFollowLatest(feed);
@@ -4052,8 +4055,10 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           await refreshMessageQueue();
           return {accepted:true,queued:true};
         }
-        clearSendingPreview();
-        await refreshMessages();
+        if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
+        // Retain the optimistic prompt until its real message ID is rendered.
+        // Do not block further chat or replay the accepted submission.
+        if(receipt?.messageID)void window.nativeSession.synchronizeReceipt(sessionId,receipt.messageID);
         if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&
            submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…')){
           submissionStatus.textContent=piLiveActivity.hidden?
