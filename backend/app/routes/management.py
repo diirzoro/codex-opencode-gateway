@@ -1181,11 +1181,13 @@ def _ai_guest_providers(db):
     rows = _ai_provider_rows(db, None, include_connected_models=True, connected_only=True)
     providers = []
     for provider in rows:
-        if not (provider.get("platform") and provider.get("allowed")):
+        if (provider["id"] in _AI_PLAN_CATALOG_DOCS
+                or not (provider.get("platform") and provider.get("allowed"))):
             continue
         models = {
             model_id: model for model_id, model in provider["models"].items()
             if model.get("enabled") is True and model.get("platform_locked") is True
+            and model.get("official_plan") is not True
             and _ai_has_zero_rates(model.get("cost"))
             and (provider["id"] != "openrouter" or model_id.endswith(":free"))
         }

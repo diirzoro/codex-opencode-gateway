@@ -640,12 +640,15 @@ def shared_catalog(monkeypatch):
          "models": {nvidia: model(), paid: model(output_rate=1),
                     "unknown": model(input_rate=None),
                     "paid-cache": model(cacheWrite=1), "invalid-cache": model(cacheRead="0"),
-                    "disabled": model(enabled=False), "personal": model(shared=False)},
+                    "disabled": model(enabled=False), "personal": model(shared=False),
+                    "subscription": {**model(), "official_plan": True}},
          "platform_models": [nvidia, paid], "platform_model_names": {paid: "Paid model"}},
         {"id": "opencode", "platform": True, "allowed": True, "connected": True,
          "models": {opencode: model(), "other-free": model()}},
         {"id": "blocked", "platform": True, "allowed": False, "connected": True,
          "models": {"free": model()}},
+        {"id": "qwen-token-plan-individual", "platform": True, "allowed": True, "connected": True,
+         "models": {"included-in-subscription": model()}},
     ]
     preference = {"provider_id": "nvidia", "model_id": nvidia}
     rules = {"preferred_customer_model": preference,
