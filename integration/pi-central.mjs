@@ -934,8 +934,8 @@ class SdkAgent {
     const toolAllowed=name=>projectModelToolAllowed(scope.origin,name)&&
       (scope.account?.role!=="guest"||["read","write","edit","project_preview"].includes(name));
     const budgetGuard=pi=>pi.on("tool_call",(event)=>{
-      if(!toolAllowed(scope.origin,event.toolName))
-        return {block:true,reason:"Use project_preview for preview builds through GitHub Actions."};
+      if(!toolAllowed(event.toolName))
+        return {block:true,reason:"Tool unavailable for this account or project policy. For preview builds use project_preview through GitHub Actions."};
       if(agent?.budgetStage==="analysis"&&event.toolName!=="read")
         return {block:true,reason:"Analysis can only read indexed files in this project."};
       if(agent?.budgetWritePaths&&!["read","write","edit","project_preview"].includes(event.toolName))
