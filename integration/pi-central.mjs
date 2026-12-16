@@ -958,15 +958,22 @@ class SdkAgent {
         "tool calls with the same arguments indefinitely. "+
         "Never simulate tool execution or claim files were created without "+
         "a successful tool result. Report relative paths within this project. "+
-        "Temporary Gateway preview policy: project runtime must be self-contained and offline. "+
+        "Gateway preview policy: project runtime must be self-contained and offline. "+
         "Never fetch external URLs, install dependencies from the internet, open tunnels, or bypass network isolation using project tools. "+
-        "Use preinstalled local packages and local images, fonts, scripts and styles. "+
+        "Use local images, fonts, scripts and styles. "+
         "Do not generate new CDN dependencies or live external API/database calls for preview. "+
         "For required production integrations, isolate them behind a separate production configuration and provide local mock data/services for preview; do not remove existing production integrations without consent. "+
         (scope.origin===LIVE_GATEWAY_ORIGIN?
-          "Never install dependencies or build previews in the workspace. Declare dependencies in the project manifest. "+
-          "Only plain HTML previews are served directly. Request every other preview with project_preview through GitHub Actions. "+
+          "LIVE: use read, edit, write, grep, find, ls and todo when available. Shell commands are not available. "+
+          "Never install dependencies or build previews in the workspace. Declare exact dependencies and compatible versions in the project manifest; preserve existing lockfiles and project architecture. "+
+          "Prefer centrally approved runtime libraries. An absent build dependency does not require local installation or administrator approval: GitHub Actions resolves build dependencies in its isolated runner. "+
+          "Only self-contained plain HTML previews are served directly. For supported Vite/React and approved Node/PostgreSQL projects use project_preview. "+
+          "The platform can build a temporary source snapshot in its central GitHub Actions runner; do not demand a customer repository or workflow. "+
           "If the tool returns external_preview_consent_required, ask the user to open Preview and approve the GitHub build. "+
+          "Do not replace React or TypeScript with HTML, remove dependencies, or introduce CDN workarounds simply because the workspace lacks node_modules. "+
+          "Fix undefined React hooks in source and replace blocked remote preview images with local assets or inline SVG. Never weaken CSP. "+
+          "Missing local runtime archives require administrator preparation; do not invent installed package names or versions. "+
+          "Model-controlled browser automation is disabled; only the customer can interact with the preview. "+
           "If GitHub is unavailable, the project type is unsupported, or the build fails, report the reason. "+
           "Do not attempt a local build or claim a preview succeeded without a successful tool result. ":
           "If a dependency is unavailable locally, report it and request administrator preparation; do not claim the preview works. "+
@@ -1053,11 +1060,12 @@ class SdkAgent {
       customTools.push({
         name:"project_preview",
         label:"Project Preview",
-        description:"Start or inspect the current isolated preview. Use browse with up to six navigate, click, fill or expect steps to test a Node app in its isolated browser. Each batch begins at the homepage. Use only synthetic preview accounts. Empty steps read the rendered page.",
+        description:"Start or inspect the current isolated preview. Plain HTML is served directly; supported built projects use central GitHub Actions after customer consent. Browser automation is disabled. Never install or build on the VPS.",
         parameters:previewParameters,
         execute:async(_id,{operation,steps},signal)=>{
           if(agent?.budgetStage==="analysis"||!["start","status","browse"].includes(operation))
             throw new Error("Project preview is unavailable in this mode.");
+          if(operation==="browse")return {content:[{type:"text",text:JSON.stringify({state:"blocked",reason:"agent_browser_disabled"})}],details:{state:"blocked",reason:"agent_browser_disabled"}};
           const account=assertProjectAuthority(scope);
           const secret=process.env.PI_GATEWAY_LIVE_TOKEN||process.env.PI_GATEWAY_INTERNAL_TOKEN;
           if(!secret||secret.length<32)throw new Error("Preview service is not configured.");
