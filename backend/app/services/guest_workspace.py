@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select
 
 from ..config import settings
 from ..database import SessionLocal
@@ -22,6 +22,7 @@ from .entitlements import aware
 
 ROLE = "guest"
 TOKEN_PREFIX = "guest."
+RESUME_PREFIX = "guest.resume."
 LIFETIME = timedelta(hours=1)
 logger = logging.getLogger(__name__)
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -62,19 +63,55 @@ def active_session(db, raw, now):
     return None
 
 
+def pause(session, now):
+    """Revoke login and rotate its token into a resume-only browser credential."""
+    if session.revoked_at or idle_expires_at(session) <= now:
+        return None
+    raw = RESUME_PREFIX + new_session_token()[0]
+    session.token_hash = hash_session_token(raw)
+    session.revoked_at = now
+    return raw
+
+
+def resume(db, raw, now):
+    previous = db.scalar(select(AuthSession).where(
+        AuthSession.token_hash == hash_session_token(raw),
+        AuthSession.revoked_at.is_not(None)).with_for_update())
+    if (not previous or previous.user.role != ROLE or
+            not normal_access_ready(previous.user) or
+            min(aware(previous.expires_at), aware(previous.user.trial_ends_at)) <= now):
+        raise HTTPException(410, "Guest session ended. Create an account to continue.")
+    user = previous.user
+    expiry = min(aware(previous.expires_at), aware(user.trial_ends_at))
+    # Consume the resume credential and give Pi a fresh authentication session ID.
+    previous.token_hash = new_session_token()[1]
+    token = TOKEN_PREFIX + new_session_token()[0]
+    db.add(AuthSession(user_id=user.id, token_hash=hash_session_token(token),
+                       last_seen_at=now, expires_at=expiry))
+    db.commit()
+    return user, token, expiry
+
+
 def issue(db, raw=None, *, previous=None, now=None, language="ar"):
     now = now or datetime.now(timezone.utc)
     session = active_session(db, raw, now)
-    if session and not raw.startswith(TOKEN_PREFIX):
-        raise HTTPException(409, "Sign out before starting a guest session")
+    if session:
+        if session.user.role != ROLE or not raw.startswith(TOKEN_PREFIX):
+            raise HTTPException(409, "Sign out before starting a guest session")
+        return session.user, raw, aware(session.expires_at)
     # The previous boolean marker never identified a particular guest session.
     # A real guest token can resume its own session but cannot create a second one.
     guest_token = raw if (raw or "").startswith(TOKEN_PREFIX) else previous
+    if (previous or "").startswith(RESUME_PREFIX):
+        return resume(db, previous, now)
     if (guest_token or "").startswith(TOKEN_PREFIX):
-        resumed = session if guest_token == raw else active_session(db, guest_token, now)
+        resumed = active_session(db, guest_token, now) if guest_token != raw else None
         if resumed and resumed.user.role == ROLE:
             return resumed.user, guest_token, aware(resumed.expires_at)
         raise HTTPException(410, "Guest session ended. Create an account to continue.")
+    from ..routes.management import _ai_guest_default
+    if not _ai_guest_default(db):
+        raise HTTPException(503, "The platform default model is temporarily unavailable")
     identifier = uuid4()
     expiry = now + LIFETIME
     user = User(id=identifier, username=f"guest_{identifier.hex}",
@@ -132,14 +169,6 @@ def purge(db, user_id, *, now=None):
     remove_directory(settings.runtime_root, user_id)
     db.commit()
     return True
-
-
-def end(db, user_id):
-    now = datetime.now(timezone.utc)
-    db.execute(update(User).where(User.id == user_id, User.role == ROLE).values(trial_ends_at=now))
-    db.execute(update(AuthSession).where(AuthSession.user_id == user_id).values(revoked_at=now))
-    db.commit()
-    return purge(db, user_id, now=now)
 
 
 def sweep():

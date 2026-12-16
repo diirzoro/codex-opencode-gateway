@@ -3,7 +3,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, EmailStr
 import secrets, uuid
-import httpx
 from ..services import social_login
 from sqlalchemy import or_, select, func
 from sqlalchemy.exc import IntegrityError
@@ -290,11 +289,8 @@ def guest_availability():
 @router.post("/guest", response_model=UserOut)
 def start_guest(data: StartGuest, request: Request, response: Response, db: Session = Depends(get_db)):
     from ..services.guest_workspace import enabled, issue
-    from .management import _ai_guest_default
     if not enabled():
         raise HTTPException(404, "Guest sessions are unavailable")
-    if not _ai_guest_default(db):
-        raise HTTPException(503, "The platform default model is temporarily unavailable")
     current = request.cookies.get(settings.session_cookie_name)
     marker = settings.session_cookie_name + "_guest_used"
     user, raw, expiry = issue(db, current, previous=request.cookies.get(marker), language=data.language)
@@ -308,27 +304,31 @@ def start_guest(data: StartGuest, request: Request, response: Response, db: Sess
 
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    from .management import _ai_pi_invalidate
+    from ..services.guest_workspace import pause
+
     pi_sessions = []
     for name in (settings.session_cookie_name, reactivation_cookie_name()):
         raw = request.cookies.get(name)
         if raw:
-            session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
-            if session:
-                if session.user.role == "guest":
-                    from ..services.guest_workspace import end
-                    try:
-                        end(db, session.user_id)
-                    except (OSError, HTTPException, httpx.HTTPError):
-                        # Revocation was committed; maintenance retries file cleanup.
-                        db.rollback()
-                    continue
-                session.revoked_at = datetime.now(timezone.utc)
-                pi_sessions.append((session.user_id, session.id))
+            session = db.scalar(select(AuthSession).where(
+                AuthSession.token_hash == hash_session_token(raw)).with_for_update())
+            if not session:
+                continue
+            stamp = datetime.now(timezone.utc)
+            if session.user.role == "guest":
+                resume_token = pause(session, stamp)
+                if resume_token:
+                    _ai_pi_invalidate(session.user_id, session_id=session.id, revoke_login=True)
+                    response.set_cookie(settings.session_cookie_name + "_guest_used", resume_token,
+                                        httponly=True, secure=settings.cookie_secure,
+                                        samesite="strict", path="/")
+                continue
+            session.revoked_at = stamp
+            pi_sessions.append((session.user_id, session.id))
     db.commit()
-    if pi_sessions:
-        from .management import _ai_pi_invalidate
-        for user_id, session_id in set(pi_sessions):
-            _ai_pi_invalidate(user_id, session_id=session_id)
+    for user_id, session_id in set(pi_sessions):
+        _ai_pi_invalidate(user_id, session_id=session_id)
     response.delete_cookie(settings.session_cookie_name, path="/", secure=settings.cookie_secure, httponly=True, samesite="strict")
     response.delete_cookie(reactivation_cookie_name(), path="/api", secure=settings.cookie_secure, httponly=True, samesite="strict")
 
