@@ -18,7 +18,7 @@ from ..services.accounts import user_payload
 from ..services.location_validation import validate_locations
 from ..services.disposable_email import require_permanent_email
 from ..services import email_verification, registration_drafts
-from ..services.entitlements import CORE_TRIAL_DAYS
+from ..services.entitlements import CORE_TRIAL_DAYS, aware
 from .dependencies import require_user
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -286,6 +286,15 @@ def guest_availability():
     return {"enabled": enabled()}
 
 
+def set_guest_resume_cookie(response: Response, user: User, token: str):
+    # Persist through browser shutdown. The server still checks the original
+    # one-hour deadline; retain the marker to recognize a completed trial.
+    retention = aware(user.trial_started_at) + timedelta(days=settings.session_days)
+    response.set_cookie(settings.session_cookie_name + "_guest_used", token,
+                        expires=retention, httponly=True, secure=settings.cookie_secure,
+                        samesite="strict", path="/")
+
+
 @router.post("/guest", response_model=UserOut)
 def start_guest(data: StartGuest, request: Request, response: Response, db: Session = Depends(get_db)):
     from ..services.guest_workspace import enabled, issue
@@ -296,8 +305,7 @@ def start_guest(data: StartGuest, request: Request, response: Response, db: Sess
     user, raw, expiry = issue(db, current, previous=request.cookies.get(marker), language=data.language)
     response.set_cookie(settings.session_cookie_name, raw, httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
-    response.set_cookie(marker, raw, httponly=True, secure=settings.cookie_secure,
-                        samesite="strict", path="/")
+    set_guest_resume_cookie(response, user, raw)
     response.headers["X-Session-Idle-Expires-At"] = expiry.isoformat()
     return user_payload(user)
 
@@ -320,9 +328,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
                 resume_token = pause(session, stamp)
                 if resume_token:
                     _ai_pi_invalidate(session.user_id, session_id=session.id, revoke_login=True)
-                    response.set_cookie(settings.session_cookie_name + "_guest_used", resume_token,
-                                        httponly=True, secure=settings.cookie_secure,
-                                        samesite="strict", path="/")
+                    set_guest_resume_cookie(response, session.user, resume_token)
                 continue
             session.revoked_at = stamp
             pi_sessions.append((session.user_id, session.id))
