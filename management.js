@@ -252,6 +252,7 @@
       const list=node('div');
       for(const p of matches.slice(0,200))row(list,p.name+' @ '+p.version,(p.bytes/1024).toFixed(1)+' KiB');
       entries.append(list);
+      if(!matches.length)entries.append(node('p',tr('No matching packages','لا توجد مكتبات مطابقة')));
       if(matches.length>200)entries.append(node('p',tr('Showing first 200; narrow your search','عرض أول 200؛ حدد البحث')));
     }
     search.oninput=show;
@@ -264,10 +265,10 @@
     }
     box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries);
     try{await refresh()}catch(error){status.textContent=error.message}
-    if(currentUser?.id===owner&&body.contains(box))await previewPackageApprovals(body);
+    if(currentUser?.id===owner&&body.contains(box))await previewPackageApprovals(body,refresh);
   }
 
-  async function previewPackageApprovals(body){
+  async function previewPackageApprovals(body,onApproved=async()=>{}){
     const box=section(body,tr('Shared preview library approvals','موافقات مكتبة المعاينة المشتركة'));
     box.id='previewPackageApprovals';
     const states={approved:['Approved','معتمد'],pending:['Pending','بانتظار الموافقة'],rejected:['Declined','مرفوض']};
@@ -297,6 +298,7 @@
               const result=await api(endpoint+'/'+encodeURIComponent(request.workspace_id)+'/approve',{method:'POST',body:JSON.stringify({source_digest:request.source_digest,confirm:true,comment:comment.value.trim()})});
               status.textContent=tr('Verified packages: ','عدد المكتبات المتحقق منها: ')+result.verified_packages;
               await refresh();
+              await onApproved();
             }catch(error){status.textContent=error.message;throw error;}
           }),button(tr('Decline request','رفض الطلب'),async()=>{
             if(!await window.confirmAction(tr('Decline the package request for this project revision?','رفض طلب المكتبات لهذا الإصدار من المشروع؟')))return;
