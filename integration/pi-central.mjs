@@ -360,9 +360,9 @@ function piTodoExtension(Type){
     pi.on("session_tree",async(_,ctx)=>recover(ctx));
     pi.registerTool({
       name:"todo",label:"Project Todos",
-      description:"Track project implementation tasks in Pi session history. Actions: add, list, toggle, clear. Add planned steps and toggle only after real progress.",
+      description:"Track project implementation tasks in Pi session history. Actions: add, list, toggle, complete, clear. Complete a task by id only after verified completion. List tasks before the final answer and explain pending items. Complete is idempotent.",
       parameters:Type.Object({
-        action:Type.Union(["add","list","toggle","clear"].map(value=>Type.Literal(value))),
+        action:Type.Union(["add","list","toggle","complete","clear"].map(value=>Type.Literal(value))),
         text:Type.Optional(Type.String({maxLength:220})),
         id:Type.Optional(Type.Number())
       }),
@@ -375,10 +375,11 @@ function piTodoExtension(Type){
             const item={id:nextId++,text,done:false};todos.push(item);
             output="Added task #"+item.id;break;
           }
-          case "toggle":{
+          case "toggle":
+          case "complete":{
             const item=todos.find(x=>x.id===args.id);
             if(!item){output="Task not found";break;}
-            item.done=!item.done;output="Task #"+item.id+(item.done?" completed":" reopened");
+            item.done=args.action==="complete"?true:!item.done;output="Task #"+item.id+(item.done?" completed":" reopened");
             break;
           }
           case "clear":todos=[];nextId=1;output="Cleared tasks";break;
@@ -1018,6 +1019,8 @@ class SdkAgent {
         "Start it once, then check status if it is building. Report the actual state and HTTP check. "+
         "Never present a frontend-only result as a working API or database. "+
         "For multi-step work, use the installed Pi todo tool when available. "+
+        (scope.origin===LIVE_GATEWAY_ORIGIN?
+          "Before the final response, list actual todos and update each finished item using the supported completion action. Do not leave completed tasks pending. Never mark failed, blocked, cancelled or untested tasks complete. Report outstanding tasks and their blockers. A queued user message is a separate request; address it when Pi delivers it and report its own outcome. Never equate queue admission with completion. ":"")+
         "Write professionally and concisely in the user's language. For "+
         "routine findings, provide outcomes and paths instead of printing "+
         "large code scripts, configuration dumps or JSON. Include code only "+
@@ -1590,6 +1593,28 @@ class SdkAgent {
         this.running=null;this.active=false;
         return;
       }
+      // Ordinary LIVE runs may return idle while the SDK still owns follow-ups.
+      // Keep the same authorized runtime and continue the native queue only
+      // after a successful run. Never re-POST or retry a failed provider call.
+      if(this.scope.origin===LIVE_GATEWAY_ORIGIN&&startedDisposition==="started"&&
+         !this.closed&&!this.lastProviderFailure&&!this.keepQueueOnStop&&
+         !this.queueContinuationActive&&this.session.isIdle===true&&
+         Number(this.session.pendingMessageCount)>0){
+        this.queueContinuationActive=true;
+        this.emitUI("queue_updated",{pending:Number(this.session.pendingMessageCount),continuing:true});
+        try{
+          for(let step=0;step<PI_QUEUE_LIMIT&&Number(this.session.pendingMessageCount)>0;step++){
+            assertProjectAuthority(this.scope);
+            if(this.closed||this.lastProviderFailure||this.session.isIdle!==true)break;
+            const before=Number(this.session.pendingMessageCount);
+            await this.session.agent.continue();
+            if(Number(this.session.pendingMessageCount)>=before)break;
+          }
+        }catch(e){this.lastProviderFailure=piProviderFailure(e);this.emitUI("provider_error",{kind:this.lastProviderFailure});}
+        finally{this.queueContinuationActive=false;}
+      }
+      if(this.scope.origin===LIVE_GATEWAY_ORIGIN)
+        this.emitUI("queue_updated",{pending:Number(this.session.pendingMessageCount)||0,continuing:false});
       // Otherwise remove the customer's runtime API override after settling.
       if(Number(this.session.pendingMessageCount)===0&&!this.queueContinuationActive)
         this.releaseCompletedAttachments();
