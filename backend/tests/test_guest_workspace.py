@@ -1,7 +1,10 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
+from fastapi import Response
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, event, select, update
@@ -12,7 +15,7 @@ from app.config import settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import AuthSession, User
-from app.routes import management
+from app.routes import auth, management
 from app.security.sessions import hash_session_token, idle_expires_at
 from app.services import guest_workspace, workspaces
 from app.services.entitlements import aware
@@ -228,3 +231,13 @@ def test_guest_resume_cookie_survives_browser_close_before_and_after_signout(gue
         assert resumed["id"] == guest["id"]
         assert resumed["trial_ends_at"] == guest["trial_ends_at"]
         assert reopened.get(workspace + "/preview").status_code == 200
+
+
+
+def test_guest_resume_cookie_uses_http_date_with_postgres_timezone():
+    user = SimpleNamespace(trial_started_at=datetime.now(ZoneInfo("Etc/UTC")))
+    response = Response()
+    auth.set_guest_resume_cookie(response, user, "fixture-resume-value")
+    cookie = response.headers["set-cookie"]
+    assert "expires=" in cookie and " GMT" in cookie
+    assert "HttpOnly" in cookie

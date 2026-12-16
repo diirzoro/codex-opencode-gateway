@@ -291,7 +291,7 @@ def set_guest_resume_cookie(response: Response, user: User, token: str):
     # one-hour deadline; retain the marker to recognize a completed trial.
     retention = aware(user.trial_started_at) + timedelta(days=settings.session_days)
     response.set_cookie(settings.session_cookie_name + "_guest_used", token,
-                        expires=retention, httponly=True, secure=settings.cookie_secure,
+                        expires=retention.astimezone(timezone.utc), httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
 
 
