@@ -147,3 +147,18 @@ def test_stale_login_cookie_does_not_block_guest_start(guest_site):
     unknown = guest_client()
     unknown.cookies.set(settings.session_cookie_name, "nonexistent-old-cookie")
     assert start(unknown)["role"] == "guest"
+
+
+def test_guest_can_resume_without_main_cookie_and_cannot_restart_after_logout(guest_site):
+    client = guest_client()
+    marker = settings.session_cookie_name + "_guest_used"
+    client.cookies.set(marker, "1", domain="gateway.example", path="/")
+    guest = start(client)
+
+    client.cookies.delete(settings.session_cookie_name, domain="gateway.example", path="/")
+    resumed = start(client)
+    assert resumed["id"] == guest["id"]
+    assert resumed["trial_ends_at"] == guest["trial_ends_at"]
+
+    assert client.post("/api/auth/logout").status_code == 204
+    assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410

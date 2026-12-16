@@ -886,7 +886,7 @@ $('#registerForm').onsubmit=async event=>{
 };
 // Successful sign-in should land in the customer's existing workspace, not Account.
 // Never create a project automatically or reuse an unverified cross-account ID.
-async function openWorkspaceAfterLogin(){
+async function openWorkspaceAfterLogin(fallbackPage='workspaceHomePage'){
  const id=currentUser?.id;if(!id)return;
  if(openWorkspaceAfterLogin.pending?.owner===id)return openWorkspaceAfterLogin.pending.promise;
  const job={owner:id,promise:null};openWorkspaceAfterLogin.pending=job;
@@ -907,7 +907,7 @@ async function openWorkspaceAfterLogin(){
    return;
   }
  }catch(error){if(currentUser?.id===owner)toast(error.message);}
- if(currentUser?.id===owner)await page('workspaceHomePage');
+ if(currentUser?.id===owner)await page(fallbackPage);
 })();
  try{return await job.promise;}finally{if(openWorkspaceAfterLogin.pending===job)openWorkspaceAfterLogin.pending=null;}
 }
@@ -1667,11 +1667,15 @@ void Promise.all([authReady, interfaceReady]).then(async()=>{
       const user=await api('/api/auth/guest',{method:'POST',body:JSON.stringify({language:lang}),allowAnonymous:true});
       renderProfile(user);
       refresh();
-      await page('onboarding');
+      await openWorkspaceAfterLogin('onboarding');
     }catch(error){
       if(error.status===410){
         $('[data-auth-tab="register"]')?.click();
         await page('authPage');
+        apiMessage('registerMessage',lang==='ar'
+          ?'انتهت جلستك التجريبية كضيف. أنشئ حسابًا أو سجّل الدخول للمتابعة.'
+          :'Your guest session has ended. Create an account or sign in to continue.',true);
+        return;
       }
       toast(error.message);
     }finally{
