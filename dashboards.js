@@ -4067,7 +4067,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
         // Retain the optimistic prompt until its real message ID is rendered.
         // Do not block further chat or replay the accepted submission.
-        if(receipt?.messageID)void window.nativeSession.synchronizeReceipt(sessionId,receipt.messageID);
+        if(receipt?.messageID)void window.nativeSession.synchronizeReceipt(sessionId,receipt.messageID,sendingPreview?.text,[...(sendingPreview?.existingIds||[])]);
         if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&
            submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…')){
           submissionStatus.textContent=piLiveActivity.hidden?

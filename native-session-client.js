@@ -612,6 +612,14 @@
         if(typeof p.text==="string"&&p.text)toast(p.text.slice(0,300));
         return;
       }
+      if(e.type==="pi.message_start"&&p.message?.role==="user"){
+        // Native SDK history uses its own stable IDs. Pull a snapshot at
+        // user-message start, not only after the assistant finishes.
+        void freshHistory(id).then(()=>{
+          if(stream===source&&current(id,user))return refreshMessages();
+        }).catch(()=>{});
+        return;
+      }
       if(e.type==="pi.message_update"){
         const part=p.assistantMessageEvent;
         const fragment=part?.type==="text_delta"?part.delta:part?.type==="text_end"?part.content:null;
@@ -1079,8 +1087,9 @@
     return {messageID,queued:receipt?.queued===true,handled:receipt?.handled===true,
       pending:receipt?.pending||0,unavailableImages:receipt?.unavailableImages||0,settled:['idle','failed'].includes(statuses.get(id))};
   }
-  async function synchronizeReceipt(id,messageID){
-    const user=owner(),generation=epoch;
+  async function synchronizeReceipt(id,messageID,expectedText,existingIds=[]){
+    const user=owner(),generation=epoch,known=new Set(existingIds);
+    const normalize=value=>String(value||'').replace(/\r\n/g,'\n').trim();
     // Bounded authoritative reads bridge missed SSE events. They never POST.
     for(const delay of [0,350,1000,2000]){
       if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
@@ -1089,8 +1098,13 @@
         const messages=await freshHistory(id);
         if(!current(id,user)||epoch!==generation)return false;
         await refreshMessages();
-        const m=messages.find(item=>item.info?.id===messageID&&item.info?.role==='user');
-        if(m?.parts?.length)return true;
+        const m=messages.find(item=>{
+          if(item.info?.role!=='user'||known.has(item.info.id))return false;
+          const value=visibleUserPrompt((item.parts||[]).filter(part=>part.type==='text'&&!part.synthetic&&!part.ignored).map(part=>part.text||'').join(''));
+          return Boolean(value.trim())&&(item.info.id===messageID||
+            (expectedText&&normalize(value)===normalize(expectedText)));
+        });
+        if(m)return true;
       }catch(error){
         if(!current(id,user)||epoch!==generation)return false;
       }

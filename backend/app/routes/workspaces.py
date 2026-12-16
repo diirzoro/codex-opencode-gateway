@@ -668,9 +668,15 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
             state = github_preview_jobs.start(db, login.user, workspace, limits=limits)
         except HTTPException as error:
             code = error.detail.get("code") if isinstance(error.detail, dict) else None
-            if code in {"external_preview_consent_required", "github_preview_profile_unsupported",
-                        "github_preview_unavailable"}:
-                return {"state": "blocked", "reason": code, "frontend_only": frontend_only}
+            actions = {
+                "external_preview_consent_required": "Open Preview and approve the central GitHub Actions build. A customer repository or workflow is not required.",
+                "github_preview_profile_unsupported": "Inspect the supported project profile and retain the user's project architecture.",
+                "github_preview_unavailable": "Ask the platform administrator to check the central build runner configuration. Do not install or build on the VPS.",
+                "preview_dependency_manifest_invalid": "Correct the dependency manifest or conflicting lockfiles. Do not delete required dependencies.",
+            }
+            if code in actions:
+                return {"state": "blocked", "reason": code, "next_action": actions[code],
+                        "frontend_only": frontend_only}
             reason = {402: "subscription_required_for_preview_size", 413: "source_or_dependency_limit", 422: "source_or_dependencies_invalid",
                       429: "preview_preparation_busy"}.get(error.status_code, "preview_unavailable")
             return {"state": "blocked", "reason": reason, "frontend_only": frontend_only}
