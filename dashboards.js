@@ -4070,6 +4070,21 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
         reason:cause?.message||tr('Pi submission failed.','تعذّر إرسال الاختيار إلى Pi.')};
     }
   };
+  // Explicit Todo continuation goes through normal submission and budget
+  // consent. Never overwrite unrelated drafts, include attachments or retry.
+  window.submitPendingPiTodos=async({owner,sessionId,text}={})=>{
+    const valid=()=>currentUser?.id===owner&&activeSession?.id===sessionId;
+    if(!valid()||!window.nativeSession?.active()||!workAccess||sending||queuing||pendingSubmission||anotherProjectRunning||window.nativeSession.blocked(sessionId))
+      throw Error(tr('Pi is not ready; check the previous request first.','Pi غير جاهز؛ تحقق من الطلب السابق أولاً.'));
+    if(attachments.some(item=>!item.cancelled))throw Error(tr('Send or remove the existing attachments first.','أرسل المرفقات الحالية أو أزلها أولاً.'));
+    const input=q('promptInput'),form=q('promptForm');
+    if(input.value.trim()&&input.value.trim()!==text.trim())throw Error(tr('Send or clear your existing draft first.','أرسل مسودتك الحالية أو امسحها أولاً.'));
+    if(!text.trim()||typeof form?.onsubmit!=='function'||!runtimeReady||!modelsReady||!q('providerSelect').value||!q('modelSelect').value)
+      throw Error(tr('Select an available model before continuing.','اختر نموذجاً متاحاً قبل الاستكمال.'));
+    input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));window.resizeWorkspaceComposer?.();
+    if(!valid())return;
+    return await form.onsubmit({preventDefault(){}});
+  };
   q('promptForm').onsubmit=async event=>{
     event.preventDefault();if(sending||queuing||pendingSubmission)return;
     if(anotherProjectRunning){

@@ -1194,12 +1194,15 @@ async function refreshWorkspaceTodos(force=false){
   if(resume){
    resume.hidden=!verified||!pending.length||running;
    resume.textContent=lang==='ar'?'استكمال المهام المعلقة':'Continue pending tasks';
-   resume.onclick=()=>{
-    if(activeSession?.id!==sessionId||currentUser?.id!==ownerId||window.workspaceSubmissionBlocked?.())return;
-    const input=document.getElementById('promptInput');if(!input)return;
-    if(input.value.trim()){toast(lang==='ar'?'احفظ أو أرسل المسودة الحالية أولاً.':'Save or send the current draft first.');return;}
-    input.value=lang==='ar'?'راجع قائمة مهام Pi الحالية باستخدام todo. استكمل المهام المعلقة فقط بعد التحقق من نتائجها السابقة، وحدّث حالة كل مهمة بناءً على التنفيذ الفعلي، واذكر أي عائق دون تكرار عمل منجز أو تجاوز الموافقات.':'Review the current Pi todo list. Continue only pending tasks after checking previous results; update their actual status and report blockers without repeating completed work or bypassing approvals.';
-    input.focus();window.resizeWorkspaceComposer?.();
+   resume.onclick=async()=>{
+    if(resume.disabled||activeSession?.id!==sessionId||currentUser?.id!==ownerId||window.workspaceSubmissionBlocked?.())return;
+    const text=lang==='ar'?'راجع قائمة مهام Pi الحالية باستخدام todo. استكمل المهام المعلقة فقط بعد التحقق من نتائجها السابقة، وحدّث حالة كل مهمة بناءً على التنفيذ الفعلي، واذكر أي عائق دون تكرار عمل منجز أو تجاوز الموافقات.':'Review the current Pi todo list. Continue only pending tasks after checking previous results; update their actual status and report blockers without repeating completed work or bypassing approvals.';
+    resume.disabled=true;
+    try{
+      if(typeof window.submitPendingPiTodos!=='function')throw Error(lang==='ar'?'مسار الإرسال غير متاح.':'Submission route unavailable.');
+      await window.submitPendingPiTodos({owner:ownerId,sessionId,text});
+    }catch(error){if(activeSession?.id===sessionId&&currentUser?.id===ownerId)toast(error.message);}
+    finally{resume.disabled=false;}
    };
   }
   for(const item of rows){
