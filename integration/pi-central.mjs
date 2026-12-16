@@ -401,7 +401,7 @@ if(PROJECT_SANDBOX_ENABLED&&process.env.PI_PROJECT_SANDBOX_ORIGIN&&
    !["https://opencode-gateway.codes","https://test.opencode-gateway.codes"].includes(process.env.PI_PROJECT_SANDBOX_ORIGIN))
   throw Error("Invalid project isolation origin; refusing unsafe startup");
 const LIVE_GATEWAY_ORIGIN="https://opencode-gateway.codes";
-const LIVE_PROJECT_MODEL_TOOLS=new Set(["read","edit","write","grep","find","ls","todo","project_preview"]);
+const LIVE_PROJECT_MODEL_TOOLS=new Set(["read","edit","write","delete","grep","find","ls","todo","project_preview"]);
 function projectModelToolAllowed(origin,name){
   return origin!==LIVE_GATEWAY_ORIGIN||LIVE_PROJECT_MODEL_TOOLS.has(name);
 }
@@ -502,13 +502,46 @@ async function projectToolWorkerMain() {
             })).catch(()=>{controllers.delete(msg.id);emit({id:msg.id,error:'Project Git metadata unavailable'});});
             continue;
           }
-          if(!["read","bash","edit","write","grep","find","ls","powershell"].includes(msg.name)){
+          if(!["read","bash","edit","write","grep","find","ls","powershell","__delete_owned"].includes(msg.name)){
             emit({id:msg.id,error:"Unsupported project tool"});continue;
           }
           const controller=new AbortController();controllers.set(msg.id,controller);
           chain=chain.then(async()=>{
             try{
               if(controller.signal.aborted)throw Error("Tool cancelled");
+              if(msg.name==="__delete_owned"){
+                const relative=msg.args?.path;
+                const allowed=part=>part&&part!=="."&&part!==".."&&!/[\\\x00-\x1f\x7f]/.test(part)&&
+                  ![".git",".ssh",".pi",".pi-uploads",".opencode","auth.json","credentials.json"].includes(part.toLowerCase())&&
+                  !part.toLowerCase().startsWith(".env");
+                if(typeof relative!=="string"||relative.length>160||!relative.split("/").every(allowed))
+                  throw Error("Invalid or protected project deletion path");
+                const parts=relative.split("/"),name=parts.pop();
+                let parent=cwd;
+                for(const part of parts){
+                  parent+="/"+part;
+                  const info=fs.lstatSync(parent);
+                  if(info.isSymbolicLink()||!info.isDirectory())throw Error("Unsafe deletion parent");
+                }
+                const target=parent+"/"+name,info=fs.lstatSync(target);
+                let count=0;
+                function inspect(file,depth){
+                  if(controller.signal.aborted||++count>8192||depth>32)throw Error("Deletion exceeds safe inspection limit");
+                  const entry=fs.lstatSync(file);
+                  if(entry.isDirectory()&&!entry.isSymbolicLink()){
+                    for(const child of fs.readdirSync(file)){
+                      if(!allowed(child))throw Error("Directory contains protected project data");
+                      inspect(file+"/"+child,depth+1);
+                    }
+                  }else if(!entry.isFile()&&!entry.isSymbolicLink())throw Error("Unsupported deletion target");
+                }
+                if(info.isDirectory()&&msg.args.recursive!==true)throw Error("Explicit recursive deletion is required");
+                inspect(target,0);
+                if(controller.signal.aborted)throw Error("Tool cancelled");
+                fs.rmSync(target,{recursive:info.isDirectory(),force:false});
+                emit({id:msg.id,result:{content:[{type:"text",text:"Deleted project path: "+relative}],details:{deleted:true,path:relative,entries:count}}});
+                return;
+              }
               const result=await tools[msg.name].execute(msg.id,msg.args,controller.signal,
                 update=>emit({id:msg.id,update}),{cwd,model:msg.model});
               emit({id:msg.id,result});
@@ -725,7 +758,7 @@ class ProjectToolSandbox {
     return this.ready;
   }
   async execute(name,id,args,signal,update,context){
-    if(!PROJECT_TOOL_NAMES.includes(name)&&name!=="__git_read")throw Error("Unsupported project tool");
+    if(!PROJECT_TOOL_NAMES.includes(name)&&!["__git_read","__delete_owned"].includes(name))throw Error("Unsupported project tool");
     if(signal?.aborted)throw Error("Project tool cancelled");
     if(this.closed&&this.restartAllowed){
       this.closed=false;this.restartAllowed=false;this.child=null;this.ready=null;
@@ -922,11 +955,13 @@ class SdkAgent {
     settingsManager.setProjectTrusted(false);
     // Reuse installed todo extensions where present. Otherwise load the
     // replacement-friendly Pi extension with native session tool results.
-    let todoFallback=[],previewParameters;
+    let todoFallback=[],previewParameters,deleteParameters;
     try{
       const {Type}=await import("typebox");
       if(Type?.Object&&Type?.Literal)
         todoFallback=[piTodoExtension(Type)];
+      if(Type?.Object&&Type?.Literal)
+        deleteParameters=Type.Object({path:Type.String({minLength:1,maxLength:160}),recursive:Type.Optional(Type.Boolean())});
       if(Type?.Object&&Type?.Literal)
         previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status"),Type.Literal("browse"),Type.Literal("library")]),steps:Type.Optional(Type.Array(Type.Object({action:Type.Union(["navigate","click","fill","expect"].map(v=>Type.Literal(v))),target:Type.String({maxLength:300}),role:Type.Optional(Type.String()),value:Type.Optional(Type.String({maxLength:512}))}),{maxItems:6}))});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
@@ -971,6 +1006,7 @@ class SdkAgent {
           "Only self-contained plain HTML previews are served directly. For supported Vite/React and approved Node/PostgreSQL projects use project_preview. "+
           "The platform can build a temporary source snapshot in its central GitHub Actions runner; do not demand a customer repository or workflow. "+
           "If the tool returns external_preview_consent_required, ask the user to open Preview and approve the GitHub build. "+
+          "Use edit or write to implement requested code changes; read the current file first and verify the result. When explicitly requested, remove project dependencies coherently from manifest and matching lockfile, preserving unrelated functionality; use the delete tool for files or directories after the user's confirmation. Never remove shared central archives. "+
           "Do not replace React or TypeScript with HTML, remove dependencies, or introduce CDN workarounds simply because the workspace lacks node_modules. "+
           "Fix undefined React hooks in source and replace blocked remote preview images with local assets or inline SVG. Never weaken CSP. "+
           "Missing local runtime archives require administrator preparation; do not invent installed package names or versions. "+
@@ -1057,6 +1093,24 @@ class SdkAgent {
       sdk.createReadToolDefinition(scope.directory),sdk.createWriteToolDefinition(scope.directory),
       sdk.createEditToolDefinition(scope.directory)
     ];
+    if(deleteParameters&&scope.origin===LIVE_GATEWAY_ORIGIN&&projectSandbox){
+      customTools.push({
+        name:"delete",label:"Delete project file or directory",
+        description:"Permanently remove a specified project-relative file or directory only when the user explicitly requests deletion. Directory removal requires recursive:true. The customer must confirm the exact path. Never delete shared libraries, protected metadata or the workspace root. To remove a dependency, edit package.json and matching lockfile coherently instead of deleting shared archives.",
+        parameters:deleteParameters,
+        execute:async(id,args,signal,update,context)=>{
+          const account=assertProjectAuthority(scope);
+          if(account.role==="guest"||agent?.budgetStage||agent?.budgetWritePaths)
+            throw Error("Deletion requires ordinary authorized project mode");
+          const relative=args?.path;
+          if(!budgetPathValid(relative)||relative.length>160)throw Error("Invalid or protected project deletion path");
+          const yes=await agent.askUI("confirm","Permanently delete "+relative+"?",["Yes","No"],{signal});
+          if(!yes||signal?.aborted)throw Error("User rejected deletion");
+          assertProjectAuthority(scope);
+          return projectSandbox.execute("__delete_owned",id,{path:relative,recursive:args.recursive===true},signal,update,context);
+        }
+      });
+    }
     if(previewParameters&&scope.origin===LIVE_GATEWAY_ORIGIN){
       customTools.push({
         name:"project_preview",
@@ -2678,6 +2732,26 @@ const server=http.createServer(async(req,res)=>{
     // running Pi conversation for RPC worker slots.
     if(req.method==="GET"&&["/file","/file/content","/file/status","/vcs"].includes(pathname))
       return json(res,200,await projectFileRequest(s,pathname,query));
+    if(req.method==="POST"&&pathname==="/file/content"&&s.origin===LIVE_GATEWAY_ORIGIN){
+      const account=assertProjectAuthority(s);
+      if(account.role==="guest")return error(res,403,"Manual file editing is not available for guest accounts");
+      const request=await body(req,4*1024*1024),relative=query.get("path")||"";
+      if(!budgetPathValid(relative)||typeof request.content!=="string"||
+         typeof request.original!=="string"||Buffer.byteLength(request.content)>1024*1024||
+         Buffer.byteLength(request.original)>1024*1024||request.content.includes("\0"))
+        return error(res,422,"Invalid project file edit");
+      assertProjectAuthority(s);
+      const id=projectIdFor(s),worker=pool.get(id);
+      if(worker&&(worker.scope.origin!==s.origin||worker.scope.directory!==s.directory))
+        return error(res,403,"Project session scope mismatch");
+      if(creating.has(id)||worker?.active||worker?.running||worker?.busy||executing.has(worker))
+        return error(res,409,"Stop or finish the active model request before saving");
+      const existing=projectFileRequest(s,"/file/content",new URLSearchParams({path:relative}));
+      if(existing.content!==request.original)
+        return error(res,409,"File changed since it was opened; reopen it before saving");
+      writeBudgetFile(s,new Set([relative]),path.join(s.directory,relative),request.content);
+      return json(res,200,{saved:true,path:relative,content:request.content});
+    }
     const a=await agent(s);
     if(pathname==="/question"&&req.method==="GET")
       return json(res,200,a.pendingUI());

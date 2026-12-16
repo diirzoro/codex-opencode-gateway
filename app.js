@@ -489,7 +489,8 @@ const api=async(path,options={})=>{
    }
    const match=target.pathname.match(/^\/api\/workspaces\/([0-9a-f-]{36})\/files(\/content)?$/i);
    if(match){
-     if((options.method||'GET').toUpperCase()!=='GET')throw Error('Native file reads require GET');
+     const method=(options.method||'GET').toUpperCase();
+     if(method!=='GET'&&!(method==='POST'&&match[2]&&location.hostname==='opencode-gateway.codes'))throw Error('Unsupported native file operation');
      const requested=target.searchParams.get('path')||'';
      if(target.searchParams.size>1||requested.length>1000||
         requested.startsWith('/')||requested.includes('\\')||
@@ -501,6 +502,10 @@ const api=async(path,options={})=>{
      const selectedPath=requested;
      const resource=(match[2]?'file/content':'file')+
        '?path='+encodeURIComponent(selectedPath);
+     if(method==='POST'){
+       const value=JSON.parse(options.body||'{}');
+       return window.nativeDirectTest.direct(resource,{method:'POST',directory,value,signal:options.signal});
+     }
      const result=await window.nativeDirectTest.direct(resource,{directory,signal:options.signal});
      if(match[2]){
        const content=typeof result==='string'?result:result?.content;

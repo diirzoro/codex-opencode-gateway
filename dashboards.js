@@ -1652,7 +1652,7 @@
     finally{capabilityPending=false;}
   });
   const stages={submitted:['Request accepted','تم قبول الطلب'],analyzing:['Analyzing project','تحليل المشروع'],tool_activity:['Tool activity','نشاط أداة'],reading_files:['Reading files','قراءة الملفات'],editing:['Editing file','تعديل ملف'],running_command:['Running command','تشغيل أمر'],running_tests:['Running validation','تشغيل الفحص'],waiting_approval:['Waiting for approval','بانتظار الموافقة'],completed:['Completed','اكتمل'],failed:['Failed','فشل'],cancelled:['Cancelled','أُلغي التنفيذ']};
-  const toolNames={find:['Find files','البحث عن الملفات'],ls:['List files','عرض الملفات'],todo:['Update task list','تحديث المهام'],project_preview:['Check preview','فحص المعاينة'],read:['Read files','قراءة الملفات'],list:['List files','عرض الملفات'],glob:['Search files','البحث عن الملفات'],grep:['Search content','البحث في المحتوى'],write:['Write files','كتابة الملفات'],edit:['Edit files','تعديل الملفات'],apply_patch:['Apply changes','تطبيق التغييرات'],bash:['Run command','تشغيل أمر'],question:['Ask a question','طلب توضيح'],todowrite:['Update task list','تحديث قائمة المهام'],todoread:['Read task list','قراءة قائمة المهام'],webfetch:['Read web page','قراءة صفحة ويب'],websearch:['Search the web','البحث في الويب']};
+  const toolNames={delete:['Delete project path','حذف ملف أو مجلد من المشروع'],find:['Find files','البحث عن الملفات'],ls:['List files','عرض الملفات'],todo:['Update task list','تحديث المهام'],project_preview:['Check preview','فحص المعاينة'],read:['Read files','قراءة الملفات'],list:['List files','عرض الملفات'],glob:['Search files','البحث عن الملفات'],grep:['Search content','البحث في المحتوى'],write:['Write files','كتابة الملفات'],edit:['Edit files','تعديل الملفات'],apply_patch:['Apply changes','تطبيق التغييرات'],bash:['Run command','تشغيل أمر'],question:['Ask a question','طلب توضيح'],todowrite:['Update task list','تحديث قائمة المهام'],todoread:['Read task list','قراءة قائمة المهام'],webfetch:['Read web page','قراءة صفحة ويب'],websearch:['Search the web','البحث في الويب']};
   const toolName=tool=>tr(...(toolNames[tool]||['Run tool','تشغيل أداة']));
   const statuses={pending:['Waiting','بانتظار التنفيذ'],running:['Running','قيد التشغيل'],completed:['Completed','اكتمل'],error:['Failed','فشل']};
   const operations={inspected:['Inspected','تم فحصه'],changed:['Changed','تم تغييره'],created:['Created','تم إنشاؤه'],deleted:['Deleted','تم حذفه'],moved:['Moved','تم نقله']};
@@ -2059,7 +2059,30 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       const dialog=document.createElement('dialog');dialog.className='action-form-dialog native-file-dialog';fileView=dialog;
       const heading=textElement('h2',path);heading.id='nativeFileHeading';dialog.setAttribute('aria-labelledby',heading.id);
       const close=textElement('button',tr('Close','إغلاق'),'button ghost small');close.type='button';close.onclick=()=>window.closeNativeFile();
-      const content=textElement('pre',value.content);content.dir='auto';content.tabIndex=0;dialog.append(heading,close,content);q('workspacePage').append(dialog);
+      const content=textElement('pre',value.content);content.dir='auto';content.tabIndex=0;
+      dialog.append(heading,close,content);
+      if(location.hostname==='opencode-gateway.codes'){
+        let original=value.content,saving=false;
+        const edit=textElement('button',tr('Edit file','تعديل الملف'),'button ghost small'),save=textElement('button',tr('Save changes','حفظ التغييرات'),'button small'),cancel=textElement('button',tr('Cancel edit','إلغاء التعديل'),'button ghost small');
+        const editor=document.createElement('textarea');editor.value=original;editor.dir='ltr';editor.spellcheck=false;editor.setAttribute('aria-label',tr('File source code','الكود المصدري للملف'));editor.style.cssText='width:100%;min-height:50vh;font-family:monospace;white-space:pre;overflow:auto;resize:vertical;';
+        const status=textElement('p','','activity-stage');status.setAttribute('role','status');
+        const valid=()=>fileView===dialog&&revision===fileViewRevision&&currentUser?.id===expected.owner&&activeWorkspace?.id===expected.workspaceId;
+        function editing(on){content.hidden=on;editor.hidden=!on;save.hidden=!on;cancel.hidden=!on;edit.hidden=on;}
+        edit.type=save.type=cancel.type='button';
+        edit.onclick=()=>{if(!valid())return;editor.value=original;status.textContent='';editing(true);editor.focus();};
+        cancel.onclick=()=>{if(!saving){editor.value=original;editing(false);status.textContent='';}};
+        save.onclick=async()=>{if(!valid()||saving)return;saving=true;save.disabled=cancel.disabled=close.disabled=true;
+          try{
+            const updated=await api('/api/workspaces/'+encodeURIComponent(expected.workspaceId)+'/files/content?path='+encodeURIComponent(path),{method:'POST',body:JSON.stringify({original,content:editor.value})});
+            if(!valid())return;
+            if(updated?.saved!==true||updated.path!==path)throw Error(tr('Save was not confirmed','لم يتأكد الحفظ'));
+            original=updated.content;content.textContent=original;editor.value=original;editing(false);status.textContent=tr('File saved','تم حفظ الملف');void loadFiles();
+          }catch(error){if(valid())status.textContent=error.message;}
+          finally{saving=false;save.disabled=cancel.disabled=close.disabled=false;}
+        };
+        dialog.append(edit,save,cancel,editor,status);editing(false);
+      }
+      q('workspacePage').append(dialog);
       dialog.addEventListener('close',()=>{dialog.remove();if(fileView===dialog)fileView=null;});dialog.showModal();
     }catch(error){if(revision===fileViewRevision&&currentUser?.id===expected.owner&&activeWorkspace?.id===expected.workspaceId)toast(error.message);}
   };

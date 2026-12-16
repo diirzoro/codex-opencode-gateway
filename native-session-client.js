@@ -301,7 +301,7 @@
   function toolActivity(part,row){
     const state=part.state||{},input=state.input||{},metadata=state.metadata||{},files=[];
     const add=(value,operation)=>{const path=relativeFile(value,row);if(path&&!files.some(f=>f.path===path&&f.operation===operation))files.push({path,operation});};
-    if(['read','edit','write','multiedit'].includes(part.tool))add(input.filePath||input.path,part.tool==='read'?'inspected':'changed');
+    if(['read','edit','write','delete','multiedit'].includes(part.tool))add(input.filePath||input.path,part.tool==='read'?'inspected':part.tool==='delete'?'deleted':'changed');
     if(part.tool==='apply_patch'&&Array.isArray(metadata.files))for(const file of metadata.files.slice(0,50)){const operation={add:'created',update:'changed',delete:'deleted',move:'moved'}[file?.type];if(operation){add(file.relativePath||file.filePath,operation);if(file.movePath)add(file.movePath,'moved');}}
     const status=['pending','running','completed','error'].includes(state.status)?state.status:'pending';
     const result={native:true,workspace_id:row?.workspace_id,id:part.callID,tool:part.tool,status,stage:'tool_activity',files};
@@ -676,7 +676,7 @@
           const file=relativeFile(args.path||args.filePath||"",row)||liveTools.get(callId)?.file||"";
           const previous=liveTools.get(callId),started=previous?.started??performance.now();
           if(!finished){liveTools.set(callId,{file,started});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
-          const names={read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),grep:label("Searching file contents","جارٍ البحث في محتويات الملفات"),find:label("Finding project files","جارٍ البحث عن ملفات المشروع"),ls:label("Listing files","جارٍ عرض الملفات"),todo:label("Updating task list","جارٍ تحديث قائمة المهام"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
+          const names={delete:label("Deleting project path","جارٍ حذف ملف أو مجلد"),read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),grep:label("Searching file contents","جارٍ البحث في محتويات الملفات"),find:label("Finding project files","جارٍ البحث عن ملفات المشروع"),ls:label("Listing files","جارٍ عرض الملفات"),todo:label("Updating task list","جارٍ تحديث قائمة المهام"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
           markActivity((finished?(p.isError?label("Tool failed","تعذرت الأداة"):label("Tool completed","اكتملت الأداة")):(names[tool]||label("Running tool","جارٍ تشغيل أداة")))+ " · "+(file||tool));
           if(tool==="project_preview"&&args.operation==="browse"&&!finished)
             markActivity(label("Testing in the preview browser","جارٍ الاختبار في متصفح المعاينة"));
@@ -685,7 +685,7 @@
             if(Number.isInteger(result.completed)&&Number.isInteger(result.requested))
               markActivity(label("Preview browser steps completed","الخطوات المنفذة في متصفح المعاينة")+" · "+result.completed+"/"+result.requested);
           }
-          const operation=["read","grep","find","ls"].includes(tool)?"inspected":"changed";
+          const operation=["read","grep","find","ls"].includes(tool)?"inspected":tool==="delete"?"deleted":"changed";
           window.renderWorkspaceEventLine?.("activity",{
             native:true,workspace_id:row.workspace_id,
             id:callId,tool,status:finished?(p.isError?"error":"completed"):"running",
@@ -700,7 +700,7 @@
           void window.openAgentProjectPreview?.(row.workspace_id,id,preview.reason==="external_preview_consent_required");
         if(finished&&tool==="todo")
           void window.refreshWorkspaceTodos?.(true);
-        if(finished&&!p.isError&&["write","edit","bash","apply_patch"].includes(tool))
+        if(finished&&!p.isError&&["write","edit","delete","bash","apply_patch"].includes(tool))
           filesChanged();
         return;
       }

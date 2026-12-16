@@ -20,7 +20,7 @@ function policy(origin,role,agent={}){
 const live="https://opencode-gateway.codes";
 test("LIVE regular accounts can call every approved project tool",()=>{
   const check=policy(live,"user");
-  for(const name of ["read","write","edit","grep","find","ls","todo","project_preview"])
+  for(const name of ["read","write","edit","delete","grep","find","ls","todo","project_preview"])
     assert.equal(check(name),undefined,name);
 });
 test("LIVE cannot use shell or unknown tools",()=>{
@@ -31,17 +31,17 @@ test("LIVE cannot use shell or unknown tools",()=>{
 test("guest scope remains restricted",()=>{
   const check=policy(live,"guest");
   for(const name of ["read","write","edit","project_preview"])assert.equal(check(name),undefined,name);
-  for(const name of ["grep","find","ls","todo","bash"])assert.equal(check(name)?.block,true,name);
+  for(const name of ["delete","grep","find","ls","todo","bash"])assert.equal(check(name)?.block,true,name);
 });
 test("budget analysis remains read-only",()=>{
   const check=policy(live,"user",{budgetStage:"analysis"});
   assert.equal(check("read"),undefined);
-  for(const name of ["write","edit","grep","project_preview"])assert.equal(check(name)?.block,true,name);
+  for(const name of ["write","edit","delete","grep","project_preview"])assert.equal(check(name)?.block,true,name);
 });
 test("approved budget execution retains its scoped tool policy",()=>{
   const check=policy(live,"user",{budgetWritePaths:new Set(["src/main.tsx"])});
   for(const name of ["read","write","edit","project_preview"])assert.equal(check(name),undefined,name);
-  for(const name of ["grep","bash","todo"])assert.equal(check(name)?.block,true,name);
+  for(const name of ["delete","grep","bash","todo"])assert.equal(check(name)?.block,true,name);
 });
 test("TEST ordinary tool policy remains unchanged",()=>{
   const check=policy("https://test.opencode-gateway.codes","user");
