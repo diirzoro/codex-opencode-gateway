@@ -161,8 +161,9 @@ def test_guest_can_resume_without_main_cookie_and_after_logout(guest_site, monke
     monkeypatch.setattr(management, "_ai_pi_invalidate",
                         lambda user_id, **kwargs: invalidations.append((user_id, kwargs)))
     client = guest_client()
-    marker = settings.session_cookie_name + "_guest_used"
-    client.cookies.set(marker, "1", domain="gateway.example", path="/")
+    marker = settings.session_cookie_name + "_guest_resume"
+    client.cookies.set(settings.session_cookie_name + "_guest_used", "1",
+                       domain="gateway.example", path="/")
     guest = start(client)
 
     client.cookies.delete(settings.session_cookie_name, domain="gateway.example", path="/")
@@ -203,7 +204,7 @@ def test_guest_can_resume_without_main_cookie_and_after_logout(guest_site, monke
 
 
 def test_guest_resume_cookie_survives_browser_close_before_and_after_signout(guest_site):
-    marker = settings.session_cookie_name + "_guest_used"
+    marker = settings.session_cookie_name + "_guest_resume"
     with guest_client() as browser:
         guest = start(browser)
         request = {"source_type": "template", "template": "aden-cafe-demo", "project_name": "Aden Café"}
@@ -241,3 +242,34 @@ def test_guest_resume_cookie_uses_http_date_with_postgres_timezone():
     cookie = response.headers["set-cookie"]
     assert "expires=" in cookie and " GMT" in cookie
     assert "HttpOnly" in cookie
+
+
+
+def test_guest_migrates_live_legacy_cookie_and_replaces_only_expired_legacy_cookie(guest_site):
+    engine, _, _ = guest_site
+    legacy = settings.session_cookie_name + "_guest_used"
+    marker = settings.session_cookie_name + "_guest_resume"
+    client = guest_client()
+    guest = start(client)
+    token = client.cookies.get(marker)
+
+    migrating = guest_client()
+    migrating.cookies.set(legacy, token, domain="gateway.example", path="/")
+    assert start(migrating)["id"] == guest["id"]
+    assert migrating.cookies.get(legacy) is None
+    assert migrating.cookies.get(marker) == token
+
+    with Session(engine) as db:
+        expired = datetime.now(timezone.utc) - timedelta(seconds=1)
+        old = db.scalar(select(User).where(User.username == guest["username"]))
+        old.trial_ends_at = expired
+        db.execute(update(AuthSession).where(AuthSession.user_id == old.id).values(expires_at=expired))
+        db.commit()
+    assert migrating.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+
+    older_browser = guest_client()
+    older_browser.cookies.set(legacy, token, domain="gateway.example", path="/")
+    replacement = start(older_browser)
+    assert replacement["id"] != guest["id"]
+    assert older_browser.cookies.get(legacy) is None
+    assert start(older_browser)["id"] == replacement["id"]

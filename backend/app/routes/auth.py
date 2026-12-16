@@ -290,9 +290,11 @@ def set_guest_resume_cookie(response: Response, user: User, token: str):
     # Persist through browser shutdown. The server still checks the original
     # one-hour deadline; retain the marker to recognize a completed trial.
     retention = aware(user.trial_started_at) + timedelta(days=settings.session_days)
-    response.set_cookie(settings.session_cookie_name + "_guest_used", token,
+    response.set_cookie(settings.session_cookie_name + "_guest_resume", token,
                         expires=retention.astimezone(timezone.utc), httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
+    response.delete_cookie(settings.session_cookie_name + "_guest_used", path="/",
+                           secure=settings.cookie_secure, httponly=True, samesite="strict")
 
 
 @router.post("/guest", response_model=UserOut)
@@ -301,8 +303,10 @@ def start_guest(data: StartGuest, request: Request, response: Response, db: Sess
     if not enabled():
         raise HTTPException(404, "Guest sessions are unavailable")
     current = request.cookies.get(settings.session_cookie_name)
-    marker = settings.session_cookie_name + "_guest_used"
-    user, raw, expiry = issue(db, current, previous=request.cookies.get(marker), language=data.language)
+    user, raw, expiry = issue(
+        db, current, previous=request.cookies.get(settings.session_cookie_name + "_guest_resume"),
+        legacy=request.cookies.get(settings.session_cookie_name + "_guest_used"), language=data.language,
+    )
     response.set_cookie(settings.session_cookie_name, raw, httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
     set_guest_resume_cookie(response, user, raw)
