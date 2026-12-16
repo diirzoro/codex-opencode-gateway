@@ -22,7 +22,6 @@ from .entitlements import aware
 
 ROLE = "guest"
 TOKEN_PREFIX = "guest."
-RESUME_PREFIX = "guest.resume."
 LIFETIME = timedelta(hours=1)
 logger = logging.getLogger(__name__)
 _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -54,67 +53,36 @@ def route_allowed(method, path):
     return False
 
 
-def active_session(db, raw, now):
-    if not raw:
-        return None
-    session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw)))
-    if session and not session.revoked_at and idle_expires_at(session) > now and normal_access_ready(session.user):
-        return session
-    return None
-
-
-def pause(session, now):
-    """Revoke login and rotate its token into a resume-only browser credential."""
-    if session.revoked_at or idle_expires_at(session) <= now:
-        return None
-    raw = RESUME_PREFIX + new_session_token()[0]
-    session.token_hash = hash_session_token(raw)
+def retire(session, now):
+    """Close access immediately and make the temporary workspace eligible for cleanup."""
+    if session.revoked_at is not None:
+        return
+    from ..routes.management import _ai_pi_invalidate
+    if idle_expires_at(session) > now:
+        _ai_pi_invalidate(session.user_id, session_id=session.id, revoke_login=True)
     session.revoked_at = now
-    return raw
+    session.user.trial_ends_at = min(aware(session.user.trial_ends_at), now)
 
 
-def resume(db, raw, now):
-    previous = db.scalar(select(AuthSession).where(
-        AuthSession.token_hash == hash_session_token(raw),
-        AuthSession.revoked_at.is_not(None)).with_for_update())
-    if (not previous or previous.user.role != ROLE or
-            not normal_access_ready(previous.user) or
-            min(aware(previous.expires_at), aware(previous.user.trial_ends_at)) <= now):
-        return None
-    user = previous.user
-    expiry = min(aware(previous.expires_at), aware(user.trial_ends_at))
-    # Consume the resume credential and give Pi a fresh authentication session ID.
-    previous.token_hash = new_session_token()[1]
-    token = TOKEN_PREFIX + new_session_token()[0]
-    db.add(AuthSession(user_id=user.id, token_hash=hash_session_token(token),
-                       last_seen_at=now, expires_at=expiry))
-    db.commit()
-    return user, token, expiry
-
-
-def issue(db, raw=None, *, previous=None, legacy=None, now=None, language="ar"):
-    now = now or datetime.now(timezone.utc)
-    session = active_session(db, raw, now)
-    if session:
-        if session.user.role != ROLE or not raw.startswith(TOKEN_PREFIX):
-            raise HTTPException(409, "Sign out before starting a guest session")
-        return session.user, raw, aware(session.expires_at)
-    guest_token = previous or legacy
-    if (guest_token or "").startswith(RESUME_PREFIX):
-        resumed = resume(db, guest_token, now)
-        if resumed:
-            return resumed
-    elif (guest_token or "").startswith(TOKEN_PREFIX):
-        resumed = active_session(db, guest_token, now) if guest_token != raw else None
-        if resumed and resumed.user.role == ROLE:
-            return resumed.user, guest_token, aware(resumed.expires_at)
-    # A browser with only an obsolete cookie can start once on the repaired
-    # flow. A current marker always enforces the original trial deadline.
-    if previous is not None or (not legacy and (raw or "").startswith(TOKEN_PREFIX)):
-        raise HTTPException(410, "Guest session ended. Create an account to continue.")
+def issue(db, raw=None, *, fresh=False, now=None, language="ar"):
     from ..routes.management import _ai_guest_default
+
+    now = now or datetime.now(timezone.utc)
+    previous = None
+    if raw:
+        session = db.scalar(select(AuthSession).where(
+            AuthSession.token_hash == hash_session_token(raw)).with_for_update())
+        if (session and not session.revoked_at and idle_expires_at(session) > now
+                and normal_access_ready(session.user)):
+            if session.user.role != ROLE or not raw.startswith(TOKEN_PREFIX):
+                raise HTTPException(409, "Sign out before starting a guest session")
+            if not fresh:
+                return session.user, raw, aware(session.expires_at)
+            previous = session
     if not _ai_guest_default(db):
         raise HTTPException(503, "The platform default model is temporarily unavailable")
+    if previous:
+        retire(previous, now)
     identifier = uuid4()
     expiry = now + LIFETIME
     user = User(id=identifier, username=f"guest_{identifier.hex}",

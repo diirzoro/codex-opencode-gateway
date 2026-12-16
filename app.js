@@ -578,15 +578,15 @@ function clearAuthenticatedState(destination='authPage',options={}){
  for(const row of $$('.signout-row'))row.remove();
  for(const select of $$('#agentSelect,#providerSelect,#modelSelect')){select.replaceChildren(new Option(select.id==='agentSelect'?(lang==='ar'?'افتراضي Pi':'Pi default'):'',''));select.disabled=true;}
  pendingIdea='';window.dispatchEvent(new Event('authentication-cleared'));updateNavigation();showPage(destination);
- if(leavingGuest&&options.resumeGuest){
+ if(leavingGuest&&options.newGuestTrial){
    $('[data-auth-tab="login"]')?.click();
-   toast(lang==='ar'?'اضغط «جرّب كضيف» لاستعادة تجربتك قبل انتهاء الوقت.':'Choose “Try as guest” to resume before your trial expires.');
+   toast(lang==='ar'?'اضغط «جرّب كضيف» لبدء تجربة جديدة.':'Choose “Try as guest” to start a new trial.');
  }else if(leavingGuest){
    $('[data-auth-tab="register"]')?.click();
    apiMessage('registerMessage', lang==='ar'?'انتهت جلسة الضيف. أنشئ حسابًا لمواصلة العمل.':'Your guest session ended. Create an account to continue.');
  }
 }
-window.logoutSession=async()=>{
+window.logoutSession=async({expired=false}={})=>{
   const guest=currentUser?.role==='guest';
   try{
     await fetch('/native-direct/api/logout',{method:'POST',credentials:'same-origin',signal:AbortSignal.timeout(3000)}).catch(()=>{});
@@ -599,7 +599,7 @@ window.logoutSession=async()=>{
     clearAuthenticatedState();
     throw error;
   }
-  clearAuthenticatedState('authPage',{resumeGuest:guest});
+  clearAuthenticatedState('authPage',{newGuestTrial:guest&&!expired});
 };
 window.workspaceRetentionNotice=cache=>{
  if(!cache)return '';
@@ -632,7 +632,7 @@ window.authSession=(()=>{
   try{
    // Another tab may have extended this same server session. The server wins.
    await api('/api/auth/me',{signal:AbortSignal.timeout(5000)});
-   if(revision===authenticationRevision&&deadline<=Date.now())await window.logoutSession();
+   if(revision===authenticationRevision&&deadline<=Date.now())await window.logoutSession({expired:true});
   }catch(error){if(revision===authenticationRevision)clearAuthenticatedState();}
   finally{expiring=false;}
  }
@@ -1650,8 +1650,17 @@ const promptInput=$('#promptInput');if(promptInput){const growPrompt=()=>{prompt
 function overlay(open){$('#backdrop').classList.toggle('open',open)}$('#openSessions').onclick=()=>{$('#sessionSidebar').classList.add('open');overlay(true)};$('#closeSessions').onclick=()=>{$('#sessionSidebar').classList.remove('open');overlay(false)};$('#backdrop').onclick=()=>{overlay(false);$('#sessionSidebar').classList.remove('open')};
 async function loadAdminUsers(){try{const overview=await api('/api/admin/overview');$$('[data-overview]').forEach(el=>el.textContent=overview.users[el.dataset.overview]??'—')}catch(error){toast(error.message)}const body=$('#adminUsersBody');body.replaceChildren();try{for(const user of await api('/api/admin/users')){const row=document.createElement('tr');for(const text of [user.username+' · '+user.email,user.phone,[user.country,user.region,user.city].filter(Boolean).join(' · '),user.trial_remaining_days+' days','Not available yet','Not available yet',user.trial_remaining_days+' days','Not available yet','—',user.last_login_at||'Never',user.status])row.append(textElement('td',text));body.append(row)}}catch(error){const row=document.createElement('tr');const cell=textElement('td',error.message);cell.colSpan=11;row.append(cell);body.append(row)}}
 applyPrefs();updateNavigation();
+const guestTabKey='og-guest-tab';
 const authReady=(async()=>{
- try{renderProfile(await api('/api/auth/me',{allowAnonymous:true}));}
+ try{
+  const user=await api('/api/auth/me',{allowAnonymous:true});
+  if(user.role==='guest'){
+   let guestInTab=null;
+   try{guestInTab=sessionStorage.getItem(guestTabKey);}catch(error){}
+   if(guestInTab!==user.id)return;
+  }
+  renderProfile(user);
+ }
  catch(error){
   if(error.status===401){
    let hadWorkspace=false;try{hadWorkspace=Boolean(localStorage.getItem('og-workspace'));}catch(ignored){}
@@ -1677,7 +1686,8 @@ void Promise.all([authReady, interfaceReady]).then(async()=>{
     if(currentUser||button.disabled)return;
     entries.forEach(entry=>{entry.disabled=true;});
     try{
-      const user=await api('/api/auth/guest',{method:'POST',body:JSON.stringify({language:lang}),allowAnonymous:true});
+      const user=await api('/api/auth/guest',{method:'POST',body:JSON.stringify({language:lang,fresh:true}),allowAnonymous:true});
+      try{sessionStorage.setItem(guestTabKey,user.id);}catch(error){}
       renderProfile(user);
       refresh();
       await openWorkspaceAfterLogin('onboarding');

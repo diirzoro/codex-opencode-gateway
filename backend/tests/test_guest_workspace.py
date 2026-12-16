@@ -1,10 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
-from fastapi import Response
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, event, select, update
@@ -15,7 +12,7 @@ from app.config import settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import AuthSession, User
-from app.routes import auth, management
+from app.routes import management
 from app.security.sessions import hash_session_token, idle_expires_at
 from app.services import guest_workspace, workspaces
 from app.services.entitlements import aware
@@ -111,12 +108,16 @@ def test_guest_workspaces_are_private_and_expire_in_one_hour(guest_site):
     assert not first_root.exists() and second_root.is_dir()
     assert str(native[0][0]) == person[0]["id"]
     assert second.get(second_path + "/preview").status_code == 200
-    assert first.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+    assert start(first)["id"] != person[0]["id"]
     assert second.post("/api/auth/logout").status_code == 204
     assert second_root.is_dir()
     assert second.get(second_path).status_code == 401
-    assert start(second)["id"] == person[1]["id"]
-    assert second.get(second_path + "/preview").status_code == 200
+    assert start(second)["id"] != person[1]["id"]
+    assert second.get(second_path + "/preview").status_code == 404
+    with Session(engine) as db:
+        second_user = db.scalar(select(User).where(User.username == person[1]["username"]))
+        assert guest_workspace.purge(db, second_user.id)
+    assert not second_root.exists()
 
 
 def test_guest_availability_defaults_closed(monkeypatch):
@@ -148,128 +149,68 @@ def test_stale_login_cookie_does_not_block_guest_start(guest_site):
     guest = start(client)
     assert guest["role"] == "guest"
     assert client.post("/api/auth/logout").status_code == 204
-    assert start(client)["id"] == guest["id"]
+    assert start(client)["id"] != guest["id"]
 
     unknown = guest_client()
     unknown.cookies.set(settings.session_cookie_name, "nonexistent-old-cookie")
     assert start(unknown)["role"] == "guest"
 
 
-def test_guest_can_resume_without_main_cookie_and_after_logout(guest_site, monkeypatch):
+def test_guest_can_start_fresh_on_the_same_browser_after_each_logout(guest_site, monkeypatch):
     engine, _, _ = guest_site
     invalidations = []
     monkeypatch.setattr(management, "_ai_pi_invalidate",
                         lambda user_id, **kwargs: invalidations.append((user_id, kwargs)))
     client = guest_client()
-    marker = settings.session_cookie_name + "_guest_resume"
-    client.cookies.set(settings.session_cookie_name + "_guest_used", "1",
-                       domain="gateway.example", path="/")
     guest = start(client)
-
-    client.cookies.delete(settings.session_cookie_name, domain="gateway.example", path="/")
-    resumed = start(client)
-    assert resumed["id"] == guest["id"]
-    assert resumed["trial_ends_at"] == guest["trial_ends_at"]
-
     old_token = client.cookies.get(settings.session_cookie_name)
+    assert client.get("/api/auth/me").json()["id"] == guest["id"]
+    assert start(client)["id"] == guest["id"]
+
     assert client.post("/api/auth/logout").status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
     assert str(invalidations[0][0]) == guest["id"]
     assert invalidations[0][1]["revoke_login"] is True
-    assert client.get("/api/auth/me").status_code == 401
+    with Session(engine) as db:
+        session = db.scalar(select(AuthSession).where(AuthSession.token_hash == hash_session_token(old_token)))
+        assert session.revoked_at is not None
+        assert aware(session.user.trial_ends_at) <= datetime.now(timezone.utc)
 
-    resume_token = client.cookies.get(marker)
-    old_client = guest_client()
-    old_client.cookies.set(settings.session_cookie_name, old_token)
-    old_client.cookies.set(marker, old_token)
-    assert old_client.get("/api/auth/me").status_code == 401
-    assert old_client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
-
-    monkeypatch.setattr(management, "_ai_guest_default", lambda db: None)
-    assert guest_client().post("/api/auth/guest", json={"language": "ar"}).status_code == 503
-    resumed = start(client)
-    assert resumed["id"] == guest["id"]
-    assert resumed["trial_ends_at"] == guest["trial_ends_at"]
-    assert client.cookies.get(settings.session_cookie_name) != old_token
-    reused = guest_client()
-    reused.cookies.set(marker, resume_token)
-    assert reused.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
-
+    second = start(client)
+    assert second["id"] != guest["id"]
+    assert client.get("/api/projects").json() == []
     assert client.post("/api/auth/logout").status_code == 204
+    assert start(client)["id"] not in {guest["id"], second["id"]}
     assert invalidations[0][1]["session_id"] != invalidations[1][1]["session_id"]
-    with Session(engine) as db:
-        user = db.scalar(select(User).where(User.username == guest["username"]))
-        user.trial_ends_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-        db.commit()
-    assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
 
 
-def test_guest_resume_cookie_survives_browser_close_before_and_after_signout(guest_site):
-    marker = settings.session_cookie_name + "_guest_resume"
-    with guest_client() as browser:
-        guest = start(browser)
-        request = {"source_type": "template", "template": "aden-cafe-demo", "project_name": "Aden Café"}
-        response = browser.post("/api/projects", json=request)
-        assert response.status_code == 201
-        workspace = f'/api/workspaces/{response.json()["workspace"]["id"]}'
-        persistent = {cookie.name: cookie for cookie in browser.cookies.jar if not cookie.discard}
-        assert set(persistent) == {marker}
-
-    with guest_client() as reopened:
-        reopened.cookies.jar.set_cookie(persistent[marker])
-        assert reopened.get("/api/auth/me").status_code == 401
-        assert start(reopened)["id"] == guest["id"]
-        assert reopened.get(workspace).status_code == 200
-        assert reopened.post("/api/auth/logout").status_code == 204
-        signed_out = {cookie.name: cookie for cookie in reopened.cookies.jar if not cookie.discard}
-        assert set(signed_out) == {marker}
-        assert signed_out[marker].expires == persistent[marker].expires
-        assert signed_out[marker].value != persistent[marker].value
-
-    with guest_client() as reopened:
-        reopened.cookies.jar.set_cookie(signed_out[marker])
-        assert reopened.get(workspace).status_code == 401
-        resumed = start(reopened)
-        assert resumed["id"] == guest["id"]
-        assert resumed["trial_ends_at"] == guest["trial_ends_at"]
-        assert reopened.get(workspace + "/preview").status_code == 200
-
-
-
-def test_guest_resume_cookie_uses_http_date_with_postgres_timezone():
-    user = SimpleNamespace(trial_started_at=datetime.now(ZoneInfo("Etc/UTC")))
-    response = Response()
-    auth.set_guest_resume_cookie(response, user, "fixture-resume-value")
-    cookie = response.headers["set-cookie"]
-    assert "expires=" in cookie and " GMT" in cookie
-    assert "HttpOnly" in cookie
-
-
-
-def test_guest_migrates_live_legacy_cookie_and_replaces_only_expired_legacy_cookie(guest_site):
-    engine, _, _ = guest_site
-    legacy = settings.session_cookie_name + "_guest_used"
-    marker = settings.session_cookie_name + "_guest_resume"
+def test_obsolete_guest_cookies_do_not_block_a_new_trial(guest_site):
     client = guest_client()
-    guest = start(client)
-    token = client.cookies.get(marker)
+    cookie = settings.session_cookie_name
+    client.cookies.set(cookie, "guest.expired", domain="gateway.example", path="/")
+    client.cookies.set(cookie + "_guest_used", "guest.legacy", domain="gateway.example", path="/")
+    client.cookies.set(cookie + "_guest_resume", "guest.resume.legacy", domain="gateway.example", path="/")
+    assert start(client)["role"] == "guest"
+    assert client.cookies.get(cookie + "_guest_used") is None
+    assert client.cookies.get(cookie + "_guest_resume") is None
 
-    migrating = guest_client()
-    migrating.cookies.set(legacy, token, domain="gateway.example", path="/")
-    assert start(migrating)["id"] == guest["id"]
-    assert migrating.cookies.get(legacy) is None
-    assert migrating.cookies.get(marker) == token
 
-    with Session(engine) as db:
-        expired = datetime.now(timezone.utc) - timedelta(seconds=1)
-        old = db.scalar(select(User).where(User.username == guest["username"]))
-        old.trial_ends_at = expired
-        db.execute(update(AuthSession).where(AuthSession.user_id == old.id).values(expires_at=expired))
-        db.commit()
-    assert migrating.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
 
-    older_browser = guest_client()
-    older_browser.cookies.set(legacy, token, domain="gateway.example", path="/")
-    replacement = start(older_browser)
-    assert replacement["id"] != guest["id"]
-    assert older_browser.cookies.get(legacy) is None
-    assert start(older_browser)["id"] == replacement["id"]
+def test_fresh_guest_entry_replaces_a_browser_restored_session(guest_site):
+    client = guest_client()
+    previous = start(client)
+    old_token = client.cookies.get(settings.session_cookie_name)
+    request = {"source_type": "template", "template": "aden-cafe-demo", "project_name": "Aden Café"}
+    response = client.post("/api/projects", json=request)
+    assert response.status_code == 201
+    workspace = f'/api/workspaces/{response.json()["workspace"]["id"]}'
+
+    restarted = client.post("/api/auth/guest", json={"language": "ar", "fresh": True})
+    assert restarted.status_code == 200
+    assert restarted.json()["id"] != previous["id"]
+    assert client.get("/api/projects").json() == []
+    assert client.get(workspace).status_code == 404
+
+    old_browser = guest_client()
+    old_browser.cookies.set(settings.session_cookie_name, old_token)
+    assert old_browser.get("/api/auth/me").status_code == 401

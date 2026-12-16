@@ -18,7 +18,7 @@ from ..services.accounts import user_payload
 from ..services.location_validation import validate_locations
 from ..services.disposable_email import require_permanent_email
 from ..services import email_verification, registration_drafts
-from ..services.entitlements import CORE_TRIAL_DAYS, aware
+from ..services.entitlements import CORE_TRIAL_DAYS
 from .dependencies import require_user
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -278,6 +278,7 @@ def login(data: LoginRequest, response: Response, db: Session = Depends(get_db))
 
 class StartGuest(BaseModel):
     language: str = Field(default="ar", pattern="^(ar|en)$")
+    fresh: bool = False
 
 
 @router.get("/guest/availability")
@@ -286,30 +287,18 @@ def guest_availability():
     return {"enabled": enabled()}
 
 
-def set_guest_resume_cookie(response: Response, user: User, token: str):
-    # Persist through browser shutdown. The server still checks the original
-    # one-hour deadline; retain the marker to recognize a completed trial.
-    retention = aware(user.trial_started_at) + timedelta(days=settings.session_days)
-    response.set_cookie(settings.session_cookie_name + "_guest_resume", token,
-                        expires=retention.astimezone(timezone.utc), httponly=True, secure=settings.cookie_secure,
-                        samesite="strict", path="/")
-    response.delete_cookie(settings.session_cookie_name + "_guest_used", path="/",
-                           secure=settings.cookie_secure, httponly=True, samesite="strict")
-
-
 @router.post("/guest", response_model=UserOut)
 def start_guest(data: StartGuest, request: Request, response: Response, db: Session = Depends(get_db)):
     from ..services.guest_workspace import enabled, issue
     if not enabled():
         raise HTTPException(404, "Guest sessions are unavailable")
     current = request.cookies.get(settings.session_cookie_name)
-    user, raw, expiry = issue(
-        db, current, previous=request.cookies.get(settings.session_cookie_name + "_guest_resume"),
-        legacy=request.cookies.get(settings.session_cookie_name + "_guest_used"), language=data.language,
-    )
+    user, raw, expiry = issue(db, current, fresh=data.fresh, language=data.language)
     response.set_cookie(settings.session_cookie_name, raw, httponly=True, secure=settings.cookie_secure,
                         samesite="strict", path="/")
-    set_guest_resume_cookie(response, user, raw)
+    for obsolete in ("_guest_used", "_guest_resume"):
+        response.delete_cookie(settings.session_cookie_name + obsolete, path="/",
+                               secure=settings.cookie_secure, httponly=True, samesite="strict")
     response.headers["X-Session-Idle-Expires-At"] = expiry.isoformat()
     return user_payload(user)
 
@@ -317,7 +306,7 @@ def start_guest(data: StartGuest, request: Request, response: Response, db: Sess
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     from .management import _ai_pi_invalidate
-    from ..services.guest_workspace import pause
+    from ..services.guest_workspace import retire
 
     pi_sessions = []
     for name in (settings.session_cookie_name, reactivation_cookie_name()):
@@ -329,10 +318,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
                 continue
             stamp = datetime.now(timezone.utc)
             if session.user.role == "guest":
-                resume_token = pause(session, stamp)
-                if resume_token:
-                    _ai_pi_invalidate(session.user_id, session_id=session.id, revoke_login=True)
-                    set_guest_resume_cookie(response, session.user, resume_token)
+                retire(session, stamp)
                 continue
             session.revoked_at = stamp
             pi_sessions.append((session.user_id, session.id))
