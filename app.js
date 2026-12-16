@@ -1510,6 +1510,8 @@ async function refreshMessages(){
   const nativeIncremental=window.nativeSession?.active(),renderKey=JSON.stringify([owner,sessionId,lang]);
   if(!nativeIncremental||feed.nativeRenderKey!==renderKey){feed.replaceChildren();feed.nativeNodes=new Map();feed.nativeRenderKey=renderKey;}
   const nextNodes=[],seen=new Set();let previousPrompt='',previousAttachments=[];
+  let hiddenIds=new Set();
+  if(nativeIncremental){try{hiddenIds=new Set(JSON.parse(localStorage.getItem('og-hidden-messages:'+owner+':'+sessionId)||'[]'));}catch{}}
   const displayRows=nativeIncremental?compactNativeToolMessages(rows):rows;
   const latestAssistant=displayRows.filter(row=>row.role==='assistant').at(-1);
   // Native Pi may add a tool-only/empty assistant record after a real answer.
@@ -1531,7 +1533,7 @@ async function refreshMessages(){
    const latest=row===latestAssistant,presentation=workspaceMessagePresentation(row,latest,latest?activeSession.execution_status:null);
    if(latest&&currentTurnHasText&&presentation.state==='completed'&&!presentation.activity.length&&!presentation.hasText)
      continue; // Do not append an empty final bubble after a real answer.
-   if(presentation.omit)continue;
+   if(presentation.omit||hiddenIds.has(row.id))continue;
    const nodeSignature=JSON.stringify([row,presentation,previousPrompt,previousAttachments,window.workspaceSubmissionBlocked?.()||false]);
    const cached=nativeIncremental&&feed.nativeNodes.get(row.id);
    if(cached?.signature===nodeSignature){nextNodes.push(cached.node);continue;}
@@ -1593,13 +1595,19 @@ async function refreshMessages(){
    if(nativeIncremental){feed.nativeNodes.set(row.id,{signature:nodeSignature,node});nextNodes.push(node);}
    if(row.role==='assistant'&&!hasText){if(!nativeIncremental)feed.append(node);continue;}
    const bar=document.createElement('div');bar.className='feed-actions';bar.setAttribute('role','group');bar.setAttribute('aria-label',lang==='ar'?'إجراءات الرسالة':'Message actions');
-   if(row.role==='user')bar.append(feedAction('repeat',shownText,row.attachments),feedAction('edit',shownText,row.attachments));
+   if(row.role==='user'){const repeat=feedAction('repeat',shownText,row.attachments);repeat.disabled=Boolean(window.workspaceSubmissionBlocked?.());bar.append(repeat,feedAction('edit',shownText,row.attachments));}
    else if(previousPrompt){const regenerate=feedAction('regenerate',previousPrompt,previousAttachments);regenerate.disabled=window.workspaceSubmissionBlocked?.()||false;bar.append(regenerate);}
    bar.append(feedAction('copy',row.role==='user'?shownText:row.text));
-   if(row.id&&!nativeIncremental){
+   if(row.id){
     const hide=feedAction('hide',row.text);hide.disabled=['submitted','waiting_approval'].includes(activeSession.execution_status);
     hide.onclick=async()=>{
      if(!await window.confirmAction(lang==='ar'?'إخفاء من واجهتك فقط؟ يبقى سياق Pi والإجراءات والملفات كما هي.':'Hide from your view only? Pi context, completed actions and files are preserved.'))return;
+     if(nativeIncremental){
+      if(activeSession?.id!==sessionId||currentUser?.id!==owner)return;
+      const key='og-hidden-messages:'+owner+':'+sessionId;
+      try{const hidden=new Set(JSON.parse(localStorage.getItem(key)||'[]'));hidden.add(row.id);localStorage.setItem(key,JSON.stringify([...hidden]));feed.messageSnapshot=null;await refreshMessages();}
+      catch(error){toast(error.message);}return;
+     }
      try{await api(`/api/sessions/${sessionId}/messages/${encodeURIComponent(row.id)}`,{method:'DELETE'});if(activeSession?.id===sessionId)await refreshMessages();}catch(error){if(currentUser?.id===owner)toast(error.message);}
     };bar.append(hide);
    }
