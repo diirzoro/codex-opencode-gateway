@@ -598,7 +598,7 @@ agent_preview_router = APIRouter(prefix="/api/pi", tags=["preview"])
 class AgentPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     login_id: uuid.UUID
-    operation: Literal["start", "status", "browse"]
+    operation: Literal["start", "status", "browse", "library"]
     expires: int
     browser_steps: str = Field(default="", max_length=7000)
 
@@ -631,6 +631,19 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     access = access_payload(db, login.user)
     if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
+
+    if body.operation == "library":
+        from ..services import preview_shared_library, preview_fonts
+        inventory = preview_shared_library.inventory()
+        # Read-only public package metadata, never archive IDs or host paths.
+        packages = [{"name": item["name"], "version": item["version"]}
+                    for item in inventory.get("packages", [])]
+        return {"state": "available" if inventory.get("available") else "unavailable",
+                "complete": bool(inventory.get("complete")),
+                "packages": packages[:8192],
+                "fonts": [item["name"] for item in preview_fonts.inventory()],
+                "build_policy": "github_actions_only_except_html",
+                "local_runtime_download_requires_admin": True}
 
     # Model-controlled browsers are disabled for every role. Customer preview
     # remains available through the existing isolated preview routes.

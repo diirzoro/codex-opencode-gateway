@@ -928,7 +928,7 @@ class SdkAgent {
       if(Type?.Object&&Type?.Literal)
         todoFallback=[piTodoExtension(Type)];
       if(Type?.Object&&Type?.Literal)
-        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status"),Type.Literal("browse")]),steps:Type.Optional(Type.Array(Type.Object({action:Type.Union(["navigate","click","fill","expect"].map(v=>Type.Literal(v))),target:Type.String({maxLength:300}),role:Type.Optional(Type.String()),value:Type.Optional(Type.String({maxLength:512}))}),{maxItems:6}))});
+        previewParameters=Type.Object({operation:Type.Union([Type.Literal("start"),Type.Literal("status"),Type.Literal("browse"),Type.Literal("library")]),steps:Type.Optional(Type.Array(Type.Object({action:Type.Union(["navigate","click","fill","expect"].map(v=>Type.Literal(v))),target:Type.String({maxLength:300}),role:Type.Optional(Type.String()),value:Type.Optional(Type.String({maxLength:512}))}),{maxItems:6}))});
     }catch{/* Keep existing Pi SDK tools if typebox is unavailable. */}
     let agent;
     const toolAllowed=name=>projectModelToolAllowed(scope.origin,name)&&
@@ -966,6 +966,7 @@ class SdkAgent {
         (scope.origin===LIVE_GATEWAY_ORIGIN?
           "LIVE: use read, edit, write, grep, find, ls and todo when available. Shell commands are not available. "+
           "Never install dependencies or build previews in the workspace. Declare exact dependencies and compatible versions in the project manifest; preserve existing lockfiles and project architecture. "+
+          "Before selecting runtime libraries, call project_preview with operation library to inspect actual package names and versions; respect incomplete inventory and never infer missing entries are unavailable. "+
           "Prefer centrally approved runtime libraries. An absent build dependency does not require local installation or administrator approval: GitHub Actions resolves build dependencies in its isolated runner. "+
           "Only self-contained plain HTML previews are served directly. For supported Vite/React and approved Node/PostgreSQL projects use project_preview. "+
           "The platform can build a temporary source snapshot in its central GitHub Actions runner; do not demand a customer repository or workflow. "+
@@ -1060,10 +1061,10 @@ class SdkAgent {
       customTools.push({
         name:"project_preview",
         label:"Project Preview",
-        description:"Start or inspect the current isolated preview. Plain HTML is served directly; supported built projects use central GitHub Actions after customer consent. Browser automation is disabled. Never install or build on the VPS.",
+        description:"Start or inspect the current isolated preview, or use operation library to read the approved central package and font inventory. Plain HTML is served directly; supported built projects use central GitHub Actions after customer consent. Browser automation is disabled. Never install or build on the VPS.",
         parameters:previewParameters,
         execute:async(_id,{operation,steps},signal)=>{
-          if(agent?.budgetStage==="analysis"||!["start","status","browse"].includes(operation))
+          if(agent?.budgetStage==="analysis"||!["start","status","browse","library"].includes(operation))
             throw new Error("Project preview is unavailable in this mode.");
           if(operation==="browse")return {content:[{type:"text",text:JSON.stringify({state:"blocked",reason:"agent_browser_disabled"})}],details:{state:"blocked",reason:"agent_browser_disabled"}};
           const account=assertProjectAuthority(scope);
