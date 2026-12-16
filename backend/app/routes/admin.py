@@ -1982,11 +1982,60 @@ def preview_package_requests(_: User = Depends(require_admin), db: Session = Dep
 def approve_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
                              actor: User = Depends(require_admin), db: Session = Depends(get_db)):
     from ..services import preview_package_approval
-    return preview_package_approval.approve(db, actor, workspace_id, data.source_digest, data.comment.strip())
+    result = preview_package_approval.approve(db, actor, workspace_id, data.source_digest, data.comment.strip())
+    _record_library_decision(db, result)
+    return result
 
 
 @router.post("/preview-package-requests/{workspace_id}/reject")
 def reject_preview_packages(workspace_id: _uuid.UUID, data: PreviewPackageApprovalIn,
                             actor: User = Depends(require_admin)):
     from ..services import preview_package_approval
-    return preview_package_approval.reject(actor, workspace_id, data.source_digest, data.comment.strip())
+    result = preview_package_approval.reject(actor, workspace_id, data.source_digest, data.comment.strip())
+    _record_library_decision(db, result)
+    return result
+
+
+def _record_library_decision(db, result):
+    """Keep completed decisions in the existing account audit, beyond queue TTL."""
+    from ..models import AccountAudit
+    state = result["state"]
+    if state not in {"approved", "rejected"} or not result.get(state + "_by"):
+        return
+    actor_id = _uuid.UUID(result[state + "_by"])
+    subject_id = _uuid.UUID(result["user_id"])
+    stamp = str(result[state + "_at"])
+    action = "library." + state
+    # Serialize repeat submissions for the same customer using the existing row.
+    customer = db.scalar(select(User).where(User.id == subject_id).with_for_update())
+    if customer is None:
+        return
+    existing = db.scalar(select(AccountAudit.id).where(
+        AccountAudit.subject_id == subject_id,
+        AccountAudit.action == action,
+        AccountAudit.notification_details["workspace_id"].as_string() == result["workspace_id"],
+        AccountAudit.notification_details["source_digest"].as_string() == result["source_digest"],
+        AccountAudit.notification_details["decision_stamp"].as_string() == stamp,
+    ).limit(1))
+    if existing is None:
+        db.add(AccountAudit(actor_id=actor_id, subject_id=subject_id, action=action,
+            notification_details={
+                "workspace_id": result["workspace_id"],
+                "source_digest": result["source_digest"],
+                "decision_stamp": stamp,
+                "decision_comment": result.get("decision_comment", ""),
+                "verified_packages": result.get("verified_packages", 0),
+                "package_count": len(result.get("packages", [])),
+            }))
+    db.commit()
+
+
+@router.get("/preview-library/history")
+def preview_library_history(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..models import AccountAudit
+    records = db.scalars(select(AccountAudit).where(
+        AccountAudit.action.in_(["library.approved", "library.rejected"])
+    ).order_by(AccountAudit.id.desc()).limit(100))
+    return [{"state": item.action.split(".")[-1], "actor_id": str(item.actor_id),
+             "user_id": str(item.subject_id), "created_at": item.created_at,
+             **(item.notification_details or {})} for item in records]

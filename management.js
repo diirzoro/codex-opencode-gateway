@@ -317,6 +317,19 @@
       }
     }
     box.append(button(tr('Refresh requests','تحديث الطلبات'),refresh),status,list);
+    const history=section(body,tr('Library decision history','سجل قرارات المكتبات'));
+    const historyRows=node('div'), historyStatus=node('p');
+    async function refreshHistory(){
+      const records=await api('/api/admin/preview-library/history');
+      historyRows.replaceChildren();
+      const table=node('div');
+      for(const item of records)row(table,tr(...(states[item.state]||states.pending))+' · '+new Date(item.created_at).toLocaleString(),item.user_id+' · '+item.workspace_id+' · '+(item.decision_comment||''));
+      historyRows.append(table);
+      historyStatus.textContent=records.length?'':tr('No recorded decisions','لا توجد قرارات مسجلة');
+    }
+    history.append(button(tr('Refresh history','تحديث السجل'),refreshHistory),historyStatus,historyRows);
+    try{await refreshHistory()}catch(error){historyStatus.textContent=error.message;}
+
     try{await refresh();}catch(error){status.textContent=error.message;}
   }
 
