@@ -244,7 +244,10 @@
     const head=node('div','','library-heading'), heading=node('div');
     heading.append(node('h1',tr('Library management','إدارة المكتبات')),node('p',tr('Manage approved runtime packages, installed fonts and library requests.','إدارة حزم التشغيل المعتمدة والخطوط المثبتة وطلبات المكتبات.')));
     const refreshAll=button(tr('Refresh inventory','تحديث الجرد'),()=>refresh());
-    refreshAll.prepend(node('span','↻','library-refresh-symbol'));head.append(heading,refreshAll);
+    refreshAll.prepend(node('span','↻','library-refresh-symbol'));
+    const exportActions=node('div','','manage-actions');
+    exportActions.append(refreshAll,button('CSV',()=>exportInventory('csv')),button('MD',()=>exportInventory('md')));
+    head.append(heading,exportActions);
     const metrics=node('div','','library-metrics'), status=node('p','','library-status');
     status.setAttribute('role','status');
     const tabs=node('div','','library-tabs'), panel=node('div'), requests=node('div');
@@ -272,6 +275,29 @@
     const mode=button(tr('Switch view','تغيير العرض'),()=>{layout=layout==='cards'?'table':'cards';show()});mode.prepend(gridIcon('icon-eye'));
     toolbar.append(search,filter,mode);panel.append(toolbar,items,pager);
     search.oninput=()=>{query=search.value;pageIndex=0;show()};filter.onchange=()=>{category=filter.value;pageIndex=0;show()};
+    async function exportInventory(format){
+      try{
+        const report=await api('/api/admin/preview-library');
+        if(!alive())return;
+        const packages=(report.packages||[]).map(p=>['npm',p.name,p.version,p.bytes,'',p.archive_id||'']);
+        const fonts=(report.fonts||[]).map(p=>['font',p.name,'',p.bytes,p.files,'']);
+        const rows=[...packages,...fonts];
+        const headings=['Type','Name','Version','Bytes','Font files','Archive ID'];
+        const state=!report.available?'unavailable':report.complete===false?'partial':'complete';
+        const metadata=[['Inventory status',state],['Reported archive count',report.archive_count??''],['Identified npm archives',packages.length],['Unidentified archives',report.unidentified??''],['Font families',fonts.length],['Scanned bytes',report.bytes??''],['Limit bytes',report.limit_bytes??'']];
+        const csv=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
+        const md=v=>String(v??'').replace(/[|\\]/g,'\\$&').replace(/[\r\n]+/g,' ').replace(/[<>]/g,c=>c==='<'?'&lt;':'&gt;');
+        let text, mime;
+        if(format==='csv'){
+          text='\ufeff'+[...metadata.map(x=>['Summary',...x,'','','']),headings,...rows].map(x=>x.map(csv).join(',')).join('\r\n');mime='text/csv;charset=utf-8';
+        }else{
+          text='# Library inventory\n\n'+metadata.map(x=>'- '+md(x[0])+': '+md(x[1])).join('\n')+'\n\n| '+headings.join(' | ')+' |\n| '+headings.map(()=> '---').join(' | ')+' |\n'+rows.map(x=>'| '+x.map(md).join(' | ')+' |').join('\n')+'\n';mime='text/markdown;charset=utf-8';
+        }
+        const url=URL.createObjectURL(new Blob([text],{type:mime})), a=node('a');
+        a.href=url;a.download='library-inventory-'+new Date().toISOString().slice(0,10)+'.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        if(state!=='complete')status.textContent=tr('Exported identified records; inventory is not complete.','تم تصدير السجلات المعروفة؛ الجرد غير مكتمل.');
+      }catch(error){if(alive())status.textContent=error.message}
+    }
     const mib=n=>(Number(n||0)/1048576).toFixed(2)+' MiB';
     const kib=n=>(Number(n||0)/1024).toFixed(1)+' KiB';
     function stats(){
