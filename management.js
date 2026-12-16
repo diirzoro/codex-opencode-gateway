@@ -239,40 +239,100 @@
 
   async function libraries(body,platform=false){
     if(!platform||!admin())return;
-    const box=section(body,tr('Central package inventory','جرد المكتبة المركزية'));
-    const status=node('p'), entries=node('div'), search=node('input'), fontList=node('div');
-    status.setAttribute('role','status');search.type='search';
-    search.placeholder=tr('Search name or version','البحث بالاسم أو الإصدار');
-    search.setAttribute('aria-label',search.placeholder);
-    const owner=currentUser.id;
-    let records=[];
+    const owner=currentUser.id, root=node('div','','library-console');
+    body.append(root);
+    const head=node('div','','library-heading'), heading=node('div');
+    heading.append(node('h1',tr('Library management','إدارة المكتبات')),node('p',tr('Manage approved runtime packages, installed fonts and library requests.','إدارة حزم التشغيل المعتمدة والخطوط المثبتة وطلبات المكتبات.')));
+    const refreshAll=button(tr('Refresh inventory','تحديث الجرد'),()=>refresh());
+    refreshAll.prepend(node('span','↻','library-refresh-symbol'));head.append(heading,refreshAll);
+    const metrics=node('div','','library-metrics'), status=node('p','','library-status');
+    status.setAttribute('role','status');
+    const tabs=node('div','','library-tabs'), panel=node('div'), requests=node('div');
+    root.append(head,metrics,status,tabs,panel,requests);
+    const catalog=[
+      ['React','react','Frontend'],['Vue','vue','Frontend'],['Svelte','svelte','Frontend'],
+      ['Tailwind CSS','tailwindcss','CSS'],['Bootstrap','bootstrap','CSS'],
+      ['Radix UI','@radix-ui/react-dialog','UI'],['Lucide','lucide-react','Icons'],
+      ['Material UI','@mui/material','UI'],['Recharts','recharts','Charts'],
+      ['Chart.js','chart.js','Charts'],['Axios','axios','HTTP'],['Zod','zod','Validation'],
+      ['React Router','react-router-dom','Routing'],['Zustand','zustand','State'],
+      ['TanStack Query','@tanstack/react-query','Data'],['React Hook Form','react-hook-form','Forms'],
+      ['Express','express','Server'],['PostgreSQL driver','pg','Server'],
+      ['Day.js','dayjs','Dates'],['ExcelJS','exceljs','Export'],['jsPDF','jspdf','Export']
+    ];
+    let data={packages:[],fonts:[]}, active='npm', pageIndex=0, query='', category='all', layout='cards';
+    const alive=()=>currentUser?.id===owner&&body.contains(root);
+    const iconButton=(icon,title,action)=>{const b=button('',action);b.title=title;b.setAttribute('aria-label',title);b.append(gridIcon(icon,title));return b};
+    const choices=[['npm',tr('Packages','المكتبات'),'icon-file'],['fonts',tr('Fonts','الخطوط'),'icon-edit'],['suggested',tr('Suggested','المقترحة'),'icon-star'],['requests',tr('Requests & history','الطلبات والسجل'),'icon-clock']];
+    const tabButtons=[];
+    for(const [id,label,icon] of choices){const b=node('button',label,'button ghost');b.type='button';b.prepend(gridIcon(icon,label));b.onclick=()=>{active=id;pageIndex=0;query='';category='all';render()};tabs.append(b);tabButtons.push([id,b])}
+    const search=node('input');search.type='search';search.placeholder=tr('Search name or version','البحث بالاسم أو الإصدار');search.setAttribute('aria-label',search.placeholder);
+    const filter=node('select');filter.setAttribute('aria-label',tr('Category','التصنيف'));
+    const toolbar=node('div','','library-toolbar'), items=node('div'), pager=node('div','','library-pager');
+    const mode=button(tr('Switch view','تغيير العرض'),()=>{layout=layout==='cards'?'table':'cards';show()});mode.prepend(gridIcon('icon-eye'));
+    toolbar.append(search,filter,mode);panel.append(toolbar,items,pager);
+    search.oninput=()=>{query=search.value;pageIndex=0;show()};filter.onchange=()=>{category=filter.value;pageIndex=0;show()};
+    const mib=n=>(Number(n||0)/1048576).toFixed(2)+' MiB';
+    const kib=n=>(Number(n||0)/1024).toFixed(1)+' KiB';
+    function stats(){
+      metrics.replaceChildren();
+      for(const [label,value,icon] of [[tr('Package archives','أرشيفات المكتبات'),data.archive_count??'—','icon-file'],[tr('Storage used / limit','المساحة المستخدمة / الحد'),mib(data.bytes)+' / '+mib(data.limit_bytes),'icon-database'],[tr('Installed fonts','الخطوط المثبتة'),data.fonts?.length||0,'icon-edit'],[tr('Unidentified','غير معرّفة'),data.unidentified??'—','icon-shield']]){
+        const card=node('div','','provider-grid-card library-metric');card.append(gridIcon(icon,label),node('small',label),node('strong',String(value)));metrics.append(card);
+      }
+    }
+    function allRecords(){
+      if(active==='fonts')return (data.fonts||[]).map(p=>({...p,kind:'font',version:p.files+' WOFF2',category:'Fonts'}));
+      if(active==='suggested')return catalog.map(([name,pkg,cat])=>({name,pkg,category:cat,kind:'suggested',installed:(data.packages||[]).some(p=>p.name===pkg)}));
+      return (data.packages||[]).map(p=>({...p,kind:'npm',category:p.name.startsWith('@')?p.name.split('/')[0]:'npm'}));
+    }
+    function details(p){
+      const summary=[p.name,p.pkg||'',p.version||'',p.bytes!=null?kib(p.bytes):'',p.kind==='suggested'?tr('Build in GitHub Actions; local runtime preparation requires approval.','البناء في GitHub Actions؛ تجهيز التشغيل المحلي يحتاج موافقة.'):tr('Read-only installed inventory.','جرد مثبت للقراءة فقط.')].filter(Boolean).join('\n');
+      if(window.requestInput)return window.requestInput(tr('Library details','تفاصيل المكتبة')+'\n'+summary,'',p.pkg||p.name,'text').then(()=>{});
+      toast(summary);
+    }
     function show(){
-      entries.replaceChildren();
-      const filter=search.value.trim().toLowerCase(), matches=records.filter(p=>(p.name+' '+p.version).toLowerCase().includes(filter));
-      const list=node('div');
-      for(const p of matches.slice(0,200))row(list,p.name+' @ '+p.version,(p.bytes/1024).toFixed(1)+' KiB');
-      entries.append(list);
-      if(!matches.length)entries.append(node('p',tr('No matching packages','لا توجد مكتبات مطابقة')));
-      if(matches.length>200)entries.append(node('p',tr('Showing first 200; narrow your search','عرض أول 200؛ حدد البحث')));
+      if(!alive())return;
+      items.replaceChildren();pager.replaceChildren();
+      const q=query.trim().toLowerCase();
+      const matches=allRecords().filter(p=>(category==='all'||p.category===category)&&[p.name,p.pkg,p.version,p.category].join(' ').toLowerCase().includes(q));
+      const size=12,pages=Math.max(1,Math.ceil(matches.length/size));pageIndex=Math.min(pageIndex,pages-1);
+      const records=matches.slice(pageIndex*size,pageIndex*size+size);
+      const grid=node('div','',layout==='cards'?'provider-connected-grid library-grid':'library-table');
+      for(const p of records){
+        const name=p.name, meta=[p.pkg,p.version,p.bytes!=null?kib(p.bytes):''].filter(Boolean).join(' · ');
+        const label=p.kind==='suggested'?(p.installed?tr('Detected locally','موجود محلياً'):tr('Suggested','مقترحة')):tr('Installed','مثبتة');
+        const actions=[iconButton('icon-eye',tr('Details','التفاصيل'),()=>details(p)),iconButton('icon-clock',tr('Refresh inventory','تحديث الجرد'),()=>refresh())];
+        if(p.kind==='suggested')actions.push(iconButton('icon-link',tr('Copy package name','نسخ اسم الحزمة'),()=>navigator.clipboard.writeText(p.pkg)));
+        if(layout==='table'){row(grid,name,meta+' · '+label,actions);continue}
+        const card=node('article','','provider-grid-card library-package-card'), content=node('div','','library-package-content');
+        const mark=node('span','','provider-brand-mark library-brand');mark.append(gridIcon(p.kind==='font'?'icon-edit':'icon-file',name));
+        const brand=node('div','','library-brand-row');brand.append(mark,node('span',label,'provider-card-state'+(p.kind==='suggested'&&!p.installed?' provider-state-off':'')));
+        content.append(brand,node('strong',name,'library-package-name'),node('small',meta||p.category),node('small',p.category,'library-category'));
+        const quick=node('div','','provider-card-actions');quick.append(...actions);card.append(content,quick);grid.append(card);
+      }
+      items.append(grid);
+      if(!matches.length)items.append(node('p',tr('No matching records','لا توجد نتائج مطابقة'),'library-empty'));
+      const prev=button(tr('Previous','السابق'),()=>{pageIndex--;show()}),next=button(tr('Next','التالي'),()=>{pageIndex++;show()});
+      prev.disabled=pageIndex===0;next.disabled=pageIndex>=pages-1;
+      pager.append(prev,node('span',String(pageIndex+1)+' / '+pages+' · '+matches.length+' '+tr('records','سجل')),next);
     }
-    search.oninput=show;
+    function render(){
+      for(const [id,b] of tabButtons){b.classList.toggle('active',active===id);b.setAttribute('aria-pressed',String(active===id))}
+      panel.hidden=active==='requests';requests.hidden=active!=='requests';if(active==='requests')return;
+      search.value=query;filter.replaceChildren(new Option(tr('All categories','جميع التصنيفات'),'all'));
+      for(const name of [...new Set(allRecords().map(p=>p.category))].sort())filter.add(new Option(name,name));
+      filter.value=category;show();
+    }
     async function refresh(){
-      const data=await api('/api/admin/preview-library');
-      if(currentUser?.id!==owner||!body.contains(box))return;
-      records=data.packages||[];
-      fontList.replaceChildren();
-      fontList.append(node('h3',tr('Installed font families','الخطوط المثبتة')));
-      const fontRows=node('div');
-      for(const font of data.fonts||[])row(fontRows,font.name,font.files+' WOFF2 · '+(font.bytes/1024).toFixed(1)+' KiB');
-      fontList.append(fontRows);
-      if(!data.fonts?.length)fontList.append(node('p',tr('No installed font families detected','لم يتم العثور على خطوط مثبتة')));
-      status.textContent=data.available?tr('Archives: ','الأرشيفات: ')+data.archive_count+' · '+(data.bytes/1048576).toFixed(1)+' / '+(data.limit_bytes/1048576).toFixed(0)+' MiB · '+tr('Unidentified: ','غير معرّفة: ')+data.unidentified:tr('Library unavailable','المكتبة غير متاحة');
-      if(data.available&&data.complete===false)status.textContent+=' · '+tr('Partial inventory; some archives could not be identified within scan limits.','جرد جزئي؛ تعذر تعريف بعض الأرشيفات ضمن حدود الفحص.');
-      show();
+      status.textContent=tr('Loading library inventory…','جارٍ تحميل جرد المكتبات…');
+      try{
+        const result=await api('/api/admin/preview-library');
+        if(!alive())return;data=result;stats();render();
+        status.textContent=!data.available?tr('Central npm library unavailable','مكتبة npm المركزية غير متاحة'):data.complete===false?tr('Partial inventory; some archives could not be identified within scan limits.','جرد جزئي؛ تعذر تعريف بعض الأرشيفات ضمن حدود الفحص.'):tr('Inventory loaded','تم تحميل الجرد');
+      }catch(error){if(alive())status.textContent=error.message}
     }
-    box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries,fontList);
-    try{await refresh()}catch(error){status.textContent=error.message}
-    if(currentUser?.id===owner&&body.contains(box))await previewPackageApprovals(body,refresh);
+    stats();render();await refresh();
+    if(alive())await previewPackageApprovals(requests,refresh);
   }
 
   async function previewPackageApprovals(body,onApproved=async()=>{}){
