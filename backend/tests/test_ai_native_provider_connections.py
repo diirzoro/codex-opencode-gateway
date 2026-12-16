@@ -623,3 +623,86 @@ def test_official_plan_parser_uses_exact_text_model_table():
     assert result["future-model"]["modalities"]["input"] == ["text", "image"]
     assert result["future-model"]["official_plan"] is True
     assert "cost" not in result["future-model"]
+
+
+@pytest.fixture
+def shared_catalog(monkeypatch):
+    nvidia = "openai/gpt-oss-120b"
+    paid = "paid-model"
+    opencode = "deepseek-v4.1-flash-free"
+
+    def model(input_rate=0, output_rate=0, *, shared=True, enabled=True, **cost):
+        return {"cost": {"input": input_rate, "output": output_rate, **cost},
+                "platform_locked": shared, "enabled": enabled}
+
+    rows = [
+        {"id": "nvidia", "platform": True, "allowed": True, "connected": True,
+         "models": {nvidia: model(), paid: model(output_rate=1),
+                    "unknown": model(input_rate=None),
+                    "paid-cache": model(cacheWrite=1), "invalid-cache": model(cacheRead="0"),
+                    "disabled": model(enabled=False), "personal": model(shared=False)},
+         "platform_models": [nvidia, paid], "platform_model_names": {paid: "Paid model"}},
+        {"id": "opencode", "platform": True, "allowed": True, "connected": True,
+         "models": {opencode: model(), "other-free": model()}},
+        {"id": "blocked", "platform": True, "allowed": False, "connected": True,
+         "models": {"free": model()}},
+    ]
+    preference = {"provider_id": "nvidia", "model_id": nvidia}
+    rules = {"preferred_customer_model": preference,
+             "budget_modes": {"analysis": True, "execution": True}}
+    monkeypatch.setattr(management, "_ai_provider_rows", lambda *args, **kwargs: rows)
+    monkeypatch.setattr(management, "_ai_policy", lambda db: rules)
+    return nvidia, opencode, paid, preference
+
+
+def test_guest_catalog_preserves_every_shared_free_model_and_admin_preference(shared_catalog):
+    nvidia, opencode, paid, preference = shared_catalog
+    data = management.ai_catalog_list(user=SimpleNamespace(id="guest", role="guest"), db=None)
+    assert data["connected"] == ["nvidia", "opencode"]
+    assert data["preferred_customer_model"] == preference
+    assert data["default"] == {"nvidia": nvidia, "opencode": opencode}
+    assert set(data["all"][0]["models"]) == {nvidia}
+    assert data["all"][0]["platform_models"] == [nvidia]
+    assert set(data["all"][0]["platform_model_names"]) == {nvidia}
+    assert data["all"][0]["model_count"] == 1
+    assert set(data["all"][1]["models"]) == {opencode, "other-free"}
+
+    preference["model_id"] = paid
+    registered = management.ai_catalog_list(user=SimpleNamespace(id="member", role="customer"), db=None)
+    assert registered["preferred_customer_model"] == preference
+    assert paid in registered["all"][0]["models"]
+    assert management._ai_guest_default(None) == {"provider_id": "opencode", "model_id": opencode}
+
+
+def test_guest_pi_ticket_authorizes_only_the_shared_free_models(monkeypatch, shared_catalog):
+    from datetime import timedelta
+
+    nvidia, opencode, paid, _ = shared_catalog
+    user = SimpleNamespace(id="guest", role="guest")
+    issued = management.now()
+    session = SimpleNamespace(id="session", user=user, created_at=issued,
+                              last_seen_at=issued, expires_at=issued + timedelta(hours=1))
+    request = SimpleNamespace(state=SimpleNamespace(auth_session=session))
+    db = SimpleNamespace(scalars=lambda query: ())
+    monkeypatch.setattr(management, "_ai_schema", lambda db: None)
+    monkeypatch.setattr(management, "_ai_active_platform_defaults", lambda db: {
+        "nvidia": {"connection": "nvidia", "models": {nvidia, paid}},
+        "opencode": {"connection": "opencode", "models": {opencode, "other-free"}},
+        "blocked": {"connection": "blocked", "models": {"free"}},
+    })
+    monkeypatch.setattr(management, "_ai_connection_details",
+                        lambda provider: (f"fixture-{provider}", [], {}))
+    monkeypatch.setattr(management, "_ai_pi_control_headers", lambda: {})
+
+    class BootstrapClient(FakeClient):
+        def post(self, url, *, headers, json):
+            assert url == "http://pi/internal/bootstrap"
+            assert json["personal"] == {}
+            assert json["budget_modes"] == {"analysis": False, "execution": False}
+            assert {provider: value["models"] for provider, value in json["shared"].items()} == {
+                "nvidia": [nvidia], "opencode": [opencode, "other-free"]}
+            return self.response
+
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"ticket": "fixture"})
+    monkeypatch.setattr(management._ai_httpx, "Client", lambda **kwargs: BootstrapClient(response))
+    assert management.ai_pi_bootstrap(request, user, db)["ticket"] == "fixture"

@@ -1134,6 +1134,14 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
     return result
 
 
+def _ai_has_zero_rates(cost):
+    return (isinstance(cost, dict) and
+            all(type(cost.get(field)) in (int, float) and cost[field] == 0
+                for field in ("input", "output")) and
+            all(type(cost[field]) in (int, float) and cost[field] == 0
+                for field in ("cacheRead", "cacheWrite") if field in cost))
+
+
 def _ai_free_platform_defaults(rows):
     """Suggest only published, explicitly free model IDs with zero catalog prices."""
     defaults = {}
@@ -1146,14 +1154,8 @@ def _ai_free_platform_defaults(rows):
         for model_id, model in provider.get("models", {}).items():
             explicitly_free = (model_id.endswith(":free") if provider_id == "openrouter"
                                else model_id.endswith("-free") or model_id == "big-pickle")
-            cost = model.get("cost")
-            if not (explicitly_free and model.get("platform_locked") is True
-                    and model.get("enabled") is True and isinstance(cost, dict)):
-                continue
-            if all(type(cost.get(field)) in (int, float) and cost[field] == 0
-                   for field in ("input", "output")) and all(
-                       type(cost[field]) in (int, float) and cost[field] == 0
-                       for field in ("cacheRead", "cacheWrite") if field in cost):
+            if (explicitly_free and model.get("platform_locked") is True
+                    and model.get("enabled") is True and _ai_has_zero_rates(model.get("cost"))):
                 free_models.append(model_id)
         if free_models:
             preferred = "deepseek-v4.1-flash-free"
@@ -1161,12 +1163,63 @@ def _ai_free_platform_defaults(rows):
     return defaults
 
 
-def _ai_guest_default(db, rows=None):
-    if rows is None:
-        rows = _ai_provider_rows(db, None, include_connected_models=True, connected_only=True)
-    defaults = _ai_free_platform_defaults(rows)
-    provider = "opencode" if "opencode" in defaults else next(iter(defaults), None)
-    return {"provider_id": provider, "model_id": defaults[provider]} if provider else None
+def _ai_preferred_platform_model(rules, rows):
+    preferred = rules.get("preferred_customer_model")
+    if not isinstance(preferred, dict) or not isinstance(preferred.get("model_id"), str):
+        return None
+    for provider in rows:
+        if provider["id"] != preferred.get("provider_id"):
+            continue
+        model = provider.get("models", {}).get(preferred["model_id"], {})
+        if (provider.get("platform") and provider.get("allowed")
+                and model.get("enabled") is True and model.get("platform_locked") is True):
+            return preferred
+    return None
+
+
+def _ai_guest_providers(db):
+    rows = _ai_provider_rows(db, None, include_connected_models=True, connected_only=True)
+    providers = []
+    for provider in rows:
+        if not (provider.get("platform") and provider.get("allowed")):
+            continue
+        models = {
+            model_id: model for model_id, model in provider["models"].items()
+            if model.get("enabled") is True and model.get("platform_locked") is True
+            and _ai_has_zero_rates(model.get("cost"))
+            and (provider["id"] != "openrouter" or model_id.endswith(":free"))
+        }
+        if not models:
+            continue
+        external_count = sum(model.get("gateway_catalog_source") == "models.dev"
+                             for model in models.values())
+        providers.append({
+            **provider,
+            "models": models,
+            "platform_models": sorted(models),
+            "platform_model_names": {mid: model.get("name") or mid for mid, model in models.items()},
+            "model_count": len(models),
+            "external_model_count": external_count,
+            "pi_model_count": len(models) - external_count,
+        })
+    return providers
+
+
+def _ai_guest_defaults(db, rows):
+    fallback = _ai_free_platform_defaults(rows)
+    defaults = {provider["id"]: fallback.get(provider["id"]) or min(provider["models"])
+                for provider in rows}
+    preferred = _ai_preferred_platform_model(_ai_policy(db), rows) if rows else None
+    if preferred:
+        defaults[preferred["provider_id"]] = preferred["model_id"]
+        return defaults, preferred
+    provider_id = "opencode" if "opencode" in fallback else next(iter(fallback or defaults), None)
+    selection = {"provider_id": provider_id, "model_id": defaults[provider_id]} if provider_id else None
+    return defaults, selection
+
+
+def _ai_guest_default(db):
+    return _ai_guest_defaults(db, _ai_guest_providers(db))[1]
 
 
 @router.get("/opencode/catalog/providers")
@@ -1177,17 +1230,11 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
                     user: User = Depends(require_user), db: Session = Depends(get_db)):
     """Read saved catalog, or explicitly search Pi native providers on demand."""
     if user.role == "guest":
-        rows = _ai_provider_rows(db, user.id, include_connected_models=True, connected_only=True)
-        selection = _ai_guest_default(db, rows)
-        selected = []
-        if selection:
-            provider_id, model_id = selection["provider_id"], selection["model_id"]
-            for provider in rows:
-                if provider["id"] == provider_id:
-                    selected.append({**provider, "models": {model_id: provider["models"][model_id]},
-                                     "platform_models": [model_id], "default_model": model_id})
-        return {"all": selected, "connected": [p["id"] for p in selected],
-                "default": {provider_id: model_id} if selection else {},
+        rows = _ai_guest_providers(db)
+        defaults, selection = _ai_guest_defaults(db, rows)
+        for provider in rows:
+            provider["default_model"] = defaults[provider["id"]]
+        return {"all": rows, "connected": [p["id"] for p in rows], "default": defaults,
                 "free_default_provider": selection["provider_id"] if selection else None,
                 "preferred_customer_model": selection,
                 "source": "gateway", "budget_modes": {"analysis": False, "execution": False}}
@@ -1213,23 +1260,14 @@ def ai_catalog_list(provider_id: str | None = None, query: str = "",
     # Native suggestions are fetched only with explicit pi_supported=true.
     defaults = _ai_free_platform_defaults(rows)
     rules = _ai_policy(db)
-    preferred = rules.get("preferred_customer_model")
-    if (not isinstance(preferred, dict) or not isinstance(preferred.get("model_id"), str)
-            or not any(
-        provider.get("id") == preferred.get("provider_id")
-        and provider.get("platform") and provider.get("allowed")
-        and (model := provider.get("models", {}).get(preferred.get("model_id"), {})).get("enabled") is True
-        and model.get("platform_locked") is True
-        for provider in rows
-    )):
-        preferred = None
+    preferred = _ai_preferred_platform_model(rules, rows)
     return {"all": rows, "connected": [p["id"] for p in rows if p["connected"]],
             "default": defaults, "free_default_provider": "opencode" if "opencode" in defaults
             else next(iter(defaults), None),
             "preferred_customer_model": preferred,
             "source": "gateway", "refresh_days": _AI_REFRESH_DAYS,
             "stale_after_days": _AI_STALE_DAYS,
-            "budget_modes": _ai_policy(db)["budget_modes"]}
+            "budget_modes": rules["budget_modes"]}
 
 
 
@@ -1556,15 +1594,26 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
                             "directory": directory})
     rules = _ai_policy(db)
     personal = {}
-    for connection in db.scalars(select(AiUserConnection).where(
-            AiUserConnection.user_id == user.id,
-            AiUserConnection.auth_status == "verified")):
-        key, disabled, fields = _ai_connection_details(connection)
-        personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled, **fields}
+    guest_models = None
+    if user.role == "guest":
+        guest_models = {provider["id"]: set(provider["models"]) for provider in _ai_guest_providers(db)}
+        rules = {**rules, "budget_modes": {"analysis": False, "execution": False}}
+    else:
+        for connection in db.scalars(select(AiUserConnection).where(
+                AiUserConnection.user_id == user.id,
+                AiUserConnection.auth_status == "verified")):
+            key, disabled, fields = _ai_connection_details(connection)
+            personal[connection.provider_id] = {"key": key, "models": [], "_disabled": disabled, **fields}
     shared = {}
     for provider_id, value in _ai_active_platform_defaults(db).items():
-        key, _, fields = _ai_connection_details(value["connection"])
-        shared[provider_id] = {"key": key, "models": sorted(value["models"]), **fields}
+        models = value["models"]
+        if guest_models is not None:
+            models = models & guest_models.get(provider_id, set())
+        if models:
+            key, _, fields = _ai_connection_details(value["connection"])
+            shared[provider_id] = {"key": key, "models": sorted(models), **fields}
+    if guest_models is not None and not shared:
+        raise HTTPException(503, "The platform default model is temporarily unavailable")
     if personal:
         models = db.scalars(select(AiProviderModel).where(
             AiProviderModel.provider_id.in_(list(personal)),
@@ -1581,17 +1630,6 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
             AiProviderModel.provider_id.in_(list(shared)), AiProviderModel.active.is_(True))):
         if model.model_id in shared[model.provider_id]["models"] and _ai_is_external_candidate(model):
             shared[model.provider_id].setdefault("external_models", {})[model.model_id] = json.loads(model.details_json)
-    if user.role == "guest":
-        selection = _ai_guest_default(db)
-        if not selection:
-            raise HTTPException(503, "The platform default model is temporarily unavailable")
-        provider_id, model_id = selection["provider_id"], selection["model_id"]
-        credential = shared.get(provider_id)
-        if not credential or model_id not in credential["models"]:
-            raise HTTPException(503, "The platform default model is temporarily unavailable")
-        shared = {provider_id: {**credential, "models": [model_id]}}
-        personal = {}
-        rules = {**rules, "budget_modes": {"analysis": False, "execution": False}}
     for record in personal.values():
         record.pop("_disabled", None)
     grant = {"user_id": str(user.id), "role": user.role,
