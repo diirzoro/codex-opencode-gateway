@@ -80,7 +80,7 @@ def resume(db, raw, now):
     if (not previous or previous.user.role != ROLE or
             not normal_access_ready(previous.user) or
             min(aware(previous.expires_at), aware(previous.user.trial_ends_at)) <= now):
-        raise HTTPException(410, "Guest session ended. Create an account to continue.")
+        return None
     user = previous.user
     expiry = min(aware(previous.expires_at), aware(user.trial_ends_at))
     # Consume the resume credential and give Pi a fresh authentication session ID.
@@ -92,22 +92,25 @@ def resume(db, raw, now):
     return user, token, expiry
 
 
-def issue(db, raw=None, *, previous=None, now=None, language="ar"):
+def issue(db, raw=None, *, previous=None, legacy=None, now=None, language="ar"):
     now = now or datetime.now(timezone.utc)
     session = active_session(db, raw, now)
     if session:
         if session.user.role != ROLE or not raw.startswith(TOKEN_PREFIX):
             raise HTTPException(409, "Sign out before starting a guest session")
         return session.user, raw, aware(session.expires_at)
-    # The previous boolean marker never identified a particular guest session.
-    # A real guest token can resume its own session but cannot create a second one.
-    guest_token = raw if (raw or "").startswith(TOKEN_PREFIX) else previous
-    if (previous or "").startswith(RESUME_PREFIX):
-        return resume(db, previous, now)
-    if (guest_token or "").startswith(TOKEN_PREFIX):
+    guest_token = previous or legacy
+    if (guest_token or "").startswith(RESUME_PREFIX):
+        resumed = resume(db, guest_token, now)
+        if resumed:
+            return resumed
+    elif (guest_token or "").startswith(TOKEN_PREFIX):
         resumed = active_session(db, guest_token, now) if guest_token != raw else None
         if resumed and resumed.user.role == ROLE:
             return resumed.user, guest_token, aware(resumed.expires_at)
+    # A browser with only an obsolete cookie can start once on the repaired
+    # flow. A current marker always enforces the original trial deadline.
+    if previous is not None or (not legacy and (raw or "").startswith(TOKEN_PREFIX)):
         raise HTTPException(410, "Guest session ended. Create an account to continue.")
     from ..routes.management import _ai_guest_default
     if not _ai_guest_default(db):
