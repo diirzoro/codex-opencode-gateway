@@ -267,6 +267,7 @@
       fontList.append(fontRows);
       if(!data.fonts?.length)fontList.append(node('p',tr('No installed font families detected','لم يتم العثور على خطوط مثبتة')));
       status.textContent=data.available?tr('Archives: ','الأرشيفات: ')+data.archive_count+' · '+(data.bytes/1048576).toFixed(1)+' / '+(data.limit_bytes/1048576).toFixed(0)+' MiB · '+tr('Unidentified: ','غير معرّفة: ')+data.unidentified:tr('Library unavailable','المكتبة غير متاحة');
+      if(data.available&&data.complete===false)status.textContent+=' · '+tr('Partial inventory; some archives could not be identified within scan limits.','جرد جزئي؛ تعذر تعريف بعض الأرشيفات ضمن حدود الفحص.');
       show();
     }
     box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries,fontList);

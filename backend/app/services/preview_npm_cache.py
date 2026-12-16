@@ -229,9 +229,20 @@ def _store_archive(root, key, body):
                 if _cached(root,key,hashlib.sha512(body).digest()) is not None:
                     return
                 raise PackagePreparationError('Shared package archive requires administrator repair')
-            files=[p for p in root.iterdir() if re.fullmatch('[0-9a-f]{64}',p.name)]
-            if len(files)>=shared.MAX_LIBRARY_FILES or sum(p.stat().st_size for p in files)+len(body)>shared.MAX_LIBRARY_BYTES:
-                raise PackagePreparationError('Central package library capacity reached; administrator maintenance required')
+            count = used = 0
+            for path in root.iterdir():
+                if not re.fullmatch('[0-9a-f]{64}', path.name):
+                    continue
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise PackagePreparationError('Shared package archive requires administrator repair')
+                count += 1
+                used += info.st_size
+                if count >= shared.MAX_LIBRARY_FILES or used + len(body) > shared.MAX_LIBRARY_BYTES:
+                    raise PackagePreparationError('Central package library capacity reached; administrator maintenance required')
+            import shutil
+            if shutil.disk_usage(root).free < 5 * 1024**3 + len(body):
+                raise PackagePreparationError('Insufficient disk headroom for package preparation')
             _write_archive(root,key,body,public=True)
     else:
         _write_archive(root,key,body)

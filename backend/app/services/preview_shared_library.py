@@ -68,10 +68,14 @@ def inventory():
         return {"available": False, "packages": [], "archive_count": 0,
                 "bytes": 0, "unidentified": 0, "limit_bytes": MAX_LIBRARY_BYTES,
                 "limit_files": MAX_LIBRARY_FILES}
-    return _inventory_cached(NPM, NPM.stat().st_mtime_ns, int(time.monotonic() // 300))
+    with _inventory_lock:
+        return _inventory_cached(NPM, NPM.stat().st_mtime_ns, int(time.monotonic() // 300))
 
 
 from functools import lru_cache
+from threading import Lock
+
+_inventory_lock = Lock()
 
 
 @lru_cache(maxsize=1)
@@ -96,7 +100,11 @@ def _inventory_cached(root, revision, interval):
     packages = []
     count = total = unidentified = 0
     deadline = time.monotonic() + 8
-    for path in root.iterdir():
+    complete = True
+    for index, path in enumerate(root.iterdir()):
+        if index >= MAX_LIBRARY_FILES * 2 or time.monotonic() >= deadline:
+            complete = False
+            break
         if not re.fullmatch(r"[0-9a-f]{64}", path.name):
             continue
         try:
@@ -136,5 +144,5 @@ def _inventory_cached(root, revision, interval):
         except (OSError, ValueError, TypeError, AttributeError, tarfile.TarError, EOFError):
             unidentified += 1
     return {"available": True, "packages": sorted(packages, key=lambda x: (x["name"], x["version"])),
-            "archive_count": count, "bytes": total, "unidentified": unidentified,
+            "archive_count": count, "bytes": total, "unidentified": unidentified, "complete": complete and unidentified == 0,
             "limit_bytes": MAX_LIBRARY_BYTES, "limit_files": MAX_LIBRARY_FILES}
