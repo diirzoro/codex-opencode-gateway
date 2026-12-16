@@ -2061,26 +2061,51 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       const close=textElement('button',tr('Close','إغلاق'),'button ghost small');close.type='button';close.onclick=()=>window.closeNativeFile();
       const content=textElement('pre',value.content);content.dir='auto';content.tabIndex=0;
       dialog.append(heading,close,content);
-      if(location.hostname==='opencode-gateway.codes'){
+      if(location.hostname==='opencode-gateway.codes'&&currentUser?.role!=='guest'){
+        dialog.classList.add('native-source-editor');
+        dialog.style.cssText='width:min(1100px,96vw);max-width:96vw;max-height:92vh;padding:16px;overflow:hidden;';
+        const toolbar=textElement('div','','native-source-toolbar');
+        toolbar.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:sticky;top:0;z-index:1;padding:8px 0;';
+        toolbar.append(heading);heading.style.cssText='flex:1;min-width:0;overflow-wrap:anywhere;margin:0;';
         let original=value.content,saving=false;
         const edit=textElement('button',tr('Edit file','تعديل الملف'),'button ghost small'),save=textElement('button',tr('Save changes','حفظ التغييرات'),'button small'),cancel=textElement('button',tr('Cancel edit','إلغاء التعديل'),'button ghost small');
-        const editor=document.createElement('textarea');editor.value=original;editor.dir='ltr';editor.spellcheck=false;editor.setAttribute('aria-label',tr('File source code','الكود المصدري للملف'));editor.style.cssText='width:100%;min-height:50vh;font-family:monospace;white-space:pre;overflow:auto;resize:vertical;';
+        const editor=document.createElement('textarea');editor.value=original;editor.dir='ltr';editor.spellcheck=false;editor.setAttribute('aria-label',tr('File source code','الكود المصدري للملف'));editor.style.cssText='display:block;box-sizing:border-box;width:100%;height:min(62vh,680px);min-height:180px;font:13px/1.65 Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;tab-size:2;text-align:left;';
         const status=textElement('p','','activity-stage');status.setAttribute('role','status');
         const valid=()=>fileView===dialog&&revision===fileViewRevision&&currentUser?.id===expected.owner&&activeWorkspace?.id===expected.workspaceId;
-        function editing(on){content.hidden=on;editor.hidden=!on;save.hidden=!on;cancel.hidden=!on;edit.hidden=on;}
+        function editing(on){
+          content.hidden=on;content.style.display=on?'none':'block';editor.hidden=!on;editor.style.display=on?'block':'none';
+          save.hidden=!on;cancel.hidden=!on;edit.hidden=on;
+        }
+        function dirty(){return editor.value!==original;}
+        function updateDirty(){save.disabled=saving||!dirty();}
+        editor.addEventListener('input',updateDirty);
+        editor.addEventListener('keydown',event=>{
+          if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();if(!save.disabled)save.click();}
+          if(event.key==='Tab'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){
+            event.preventDefault();editor.setRangeText('  ',editor.selectionStart,editor.selectionEnd,'end');updateDirty();
+          }
+        });
+        const requestClose=async()=>{
+          if(saving)return;
+          if(dirty()&&!await window.confirmAction(tr('Discard unsaved source changes?','تجاهل تعديلات الكود غير المحفوظة؟')))return;
+          if(valid())window.closeNativeFile();
+        };
+        close.onclick=requestClose;
+        dialog.addEventListener('cancel',event=>{event.preventDefault();void requestClose();});
         edit.type=save.type=cancel.type='button';
-        edit.onclick=()=>{if(!valid())return;editor.value=original;status.textContent='';editing(true);editor.focus();};
-        cancel.onclick=()=>{if(!saving){editor.value=original;editing(false);status.textContent='';}};
-        save.onclick=async()=>{if(!valid()||saving)return;saving=true;save.disabled=cancel.disabled=close.disabled=true;
+        edit.onclick=()=>{if(!valid())return;editor.value=original;status.textContent='';editing(true);updateDirty();editor.focus();};
+        cancel.onclick=async()=>{if(saving)return;if(dirty()&&!await window.confirmAction(tr('Discard unsaved source changes?','تجاهل تعديلات الكود غير المحفوظة؟')))return;if(!valid())return;editor.value=original;status.textContent='';updateDirty();};
+        save.onclick=async()=>{if(!valid()||saving||!dirty())return;saving=true;save.disabled=cancel.disabled=close.disabled=true;const submitted=editor.value;editor.readOnly=true;status.textContent=tr('Saving source file…','جارٍ حفظ الملف المصدري…');
           try{
-            const updated=await api('/api/workspaces/'+encodeURIComponent(expected.workspaceId)+'/files/content?path='+encodeURIComponent(path),{method:'POST',body:JSON.stringify({original,content:editor.value})});
+            const updated=await api('/api/workspaces/'+encodeURIComponent(expected.workspaceId)+'/files/content?path='+encodeURIComponent(path),{method:'POST',body:JSON.stringify({original,content:submitted})});
             if(!valid())return;
             if(updated?.saved!==true||updated.path!==path)throw Error(tr('Save was not confirmed','لم يتأكد الحفظ'));
-            original=updated.content;content.textContent=original;editor.value=original;editing(false);status.textContent=tr('File saved','تم حفظ الملف');void loadFiles();
+            original=updated.content;content.textContent=original;editor.value=original;status.textContent=tr('File saved. Rebuild the preview to see changes.','تم حفظ الملف. أعد بناء المعاينة لإظهار التعديلات.');void loadFiles();
           }catch(error){if(valid())status.textContent=error.message;}
-          finally{saving=false;save.disabled=cancel.disabled=close.disabled=false;}
+          finally{saving=false;editor.readOnly=false;cancel.disabled=close.disabled=false;updateDirty();}
         };
-        dialog.append(edit,save,cancel,editor,status);editing(false);
+        toolbar.append(save,cancel,close,edit);dialog.prepend(toolbar);
+        dialog.append(editor,status);editing(true);updateDirty();
       }
       q('workspacePage').append(dialog);
       dialog.addEventListener('close',()=>{dialog.remove();if(fileView===dialog)fileView=null;});dialog.showModal();
