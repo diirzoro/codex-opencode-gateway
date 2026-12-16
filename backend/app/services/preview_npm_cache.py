@@ -198,6 +198,49 @@ def _cached(root,key,expected):
     except OSError:pass
     return None
 
+def _verify_shared_archive(url, body, deadline):
+    import gzip
+    from .preview_npm_lock_metadata import NAME, VERSION
+
+    class LimitedTarReader:
+        def __init__(self, source):
+            self.source = source
+            self.remaining = 16 * 1024 * 1024
+
+        def read(self, size):
+            if not 0 <= size <= self.remaining or time.monotonic() >= deadline:
+                raise PackagePreparationError("Package license inspection exceeded its limits")
+            chunk = self.source.read(size)
+            self.remaining -= len(chunk)
+            return chunk
+
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as compressed:
+            with tarfile.open(fileobj=LimitedTarReader(compressed), mode="r|") as archive:
+                for member in archive:
+                    if member.name != "package/package.json":
+                        continue
+                    if not member.isfile() or member.size > 256 * 1024:
+                        break
+                    data = json.load(archive.extractfile(member))
+                    name, version, license_code = data.get("name"), data.get("version"), data.get("license")
+                    if (not isinstance(name, str) or not NAME.fullmatch(name) or
+                            not isinstance(version, str) or not VERSION.fullmatch(version)):
+                        break
+                    basename = name.rsplit("/", 1)[-1]
+                    if url != f"https://registry.npmjs.org/{name}/-/{basename}-{version}.tgz":
+                        break
+                    if (not isinstance(license_code, str) or
+                            not re.fullmatch(r"[A-Za-z0-9.+() -]{1,160}", license_code) or
+                            license_code.strip().upper().startswith(("UNLICENSED", "SEE LICENSE")) or
+                            not license_code.strip()):
+                        break
+                    return
+    except (OSError, EOFError, ValueError, AttributeError, RecursionError, tarfile.TarError) as exc:
+        raise PackagePreparationError("Cannot verify package identity and declared license") from exc
+    raise PackagePreparationError("Cannot verify package identity and declared license")
+
+
 def _fetch(item,root,deadline):
     url,integrity=item;expected=digest_for(integrity)
     key=hashlib.sha256(expected).hexdigest()
@@ -212,6 +255,9 @@ def _fetch(item,root,deadline):
     except OSError as exc:raise PackagePreparationError('Public package download is unavailable') from exc
     if len(body)>MAX_PACKAGE or not hmac.compare_digest(hashlib.sha512(body).digest(),expected):
         raise PackagePreparationError('Package size or SHA-512 integrity check failed')
+    from . import preview_shared_library as shared
+    if root == shared.NPM:
+        _verify_shared_archive(url, body, deadline)
     _store_archive(root, key, body)
     return integrity, body
 

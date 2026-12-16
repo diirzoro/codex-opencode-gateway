@@ -23,7 +23,7 @@ def artifact_root(source):
         raise ValueError('Prepared dist/index.html is required')
     return str(root)
 
-def _read(root,parts):
+def _read(root,parts,*,max_bytes=MAX_ASSET_BYTES):
     flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC
     parent=os.open(root,flags|os.O_DIRECTORY)
     try:
@@ -35,10 +35,10 @@ def _read(root,parts):
             info=os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
                 raise ValueError('Regular unlinked asset required')
-            if info.st_size>MAX_ASSET_BYTES:raise OverflowError()
+            if info.st_size>max_bytes:raise OverflowError()
             with os.fdopen(os.dup(fd),'rb') as stream:
-                data=stream.read(MAX_ASSET_BYTES+1)
-            if len(data)>MAX_ASSET_BYTES:raise OverflowError()
+                data=stream.read(max_bytes+1)
+            if len(data)>max_bytes:raise OverflowError()
             return data
         finally:os.close(fd)
     finally:os.close(parent)
@@ -63,7 +63,7 @@ def fetch(root,path):
                 return {'status':503,'type':'application/json','body':base64.b64encode(b'{"detail":"No isolated API available"}').decode(),'mode':'prebuilt_static'}
             if extension:raise
             parts=['index.html'];body=_read(root,parts)
-        kind=({'.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.woff2':'font/woff2'}.get(PurePosixPath(parts[-1]).suffix.lower())
+        kind=({'.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.woff2':'font/woff2','.avif':'image/avif'}.get(PurePosixPath(parts[-1]).suffix.lower())
               or mimetypes.guess_type(parts[-1])[0] or 'application/octet-stream')
     except OverflowError:
         status=413;body=b'Preview asset exceeds 2 MiB limit'
@@ -87,10 +87,13 @@ def rewrite_references(body,media_type,prefix,*,sandbox=False):
         path=match.group(1) if css else match.group(2)
         # Already ticket-scoped paths must not be prefixed a second time.
         if path.startswith(prefix.lstrip('/')):return match.group(0)
+        relative=urlsplit(path).path
+        if any(part in {'','.','..'} or part.startswith('.') for part in relative.split('/')):
+            return match.group(0)
         replacements+=1
         if replacements>512:raise ValueError('Preview reference limit exceeded')
         return 'url('+prefix+path+')' if css else match.group(1)+prefix+path+match.group(1)
-    asset=r'[A-Za-z0-9_./-]+\.(?:m?js|css|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
+    asset=r'(?:[A-Za-z0-9_./-]|%20)+\.(?:m?js|css|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)(?:[?#][A-Za-z0-9_?=&%#./-]*)?'
     text=re.sub(r'(["\'])/('+asset+r')\1',rebase,text)
     if sandbox and media_type in {'application/javascript','text/javascript'}:
         text=re.sub(r'(["\'])/(api(?:/[A-Za-z0-9_./-]*)?(?:\?[A-Za-z0-9_?=&%./-]*)?)\1',rebase,text)

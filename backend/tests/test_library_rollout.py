@@ -33,7 +33,7 @@ def test_inventory_reports_package_metadata(tmp_path):
 def test_github_build_does_not_require_local_packages():
     preflight.validate_source(archive_bytes({
         "package.json": b'{"dependencies":{"example":"1.0.0"}}',
-        "package-lock.json": b'{"lockfileVersion":3}',
+        "package-lock.json": b'{"lockfileVersion":3,"packages":{"":{"dependencies":{"example":"1.0.0"}},"node_modules/example":{"version":"1.0.0"}}}',
     }))
 
 
@@ -44,6 +44,11 @@ def test_github_build_does_not_require_local_packages():
     {"package.json": b'{"peerDependencies":{"example":42}}'},
     {"package.json": b'{"dependencies":{"example":42}}'},
     {"package.json": b"{}", "package-lock.json": b"{}"},
+    {"package.json": b"{}", "package-lock.json": b'{"lockfileVersion":3}'},
+    {"package.json": b'{"dependencies":{"example":"1.0.0"}}',
+     "package-lock.json": b'{"lockfileVersion":3,"packages":{"":{"dependencies":{"example":"2.0.0"}}}}'},
+    {"package.json": b'{"dependencies":{},"dependencies":{}}'},
+    {"package.json": b'{"peerDependencies":{"example":""}}'},
     {"package.json": b"{}", "package-lock.json": b'{"lockfileVersion":3}', "yarn.lock": b""},
 ])
 def test_invalid_dependency_manifest(files):
@@ -67,3 +72,28 @@ def test_inventory_ignores_symlink_archive(tmp_path):
     result = library._inventory_cached(tmp_path, 0, 0)
     assert result["archive_count"] == 0
     assert result["packages"] == []
+
+
+def test_font_inventory_reads_the_installed_version_without_following_symlinks(tmp_path, monkeypatch):
+    from app.services import preview_fonts
+    monkeypatch.setattr(preview_fonts, "FONT_ROOT", tmp_path / "fonts")
+    family = preview_fonts.FONT_ROOT / "cairo"
+    files = family / "files"
+    files.mkdir(parents=True)
+    (files / "cairo-arabic.woff2").write_bytes(b"wOF2")
+    (family / "index.css").write_text("/* fixture */")
+    metadata = family / "version.json"
+    metadata.write_text('{"package":"@fontsource/cairo","version":"5.2.8"}')
+    assert preview_fonts.inventory() == [{"name": "Cairo", "version": "5.2.8", "files": 1, "bytes": 4}]
+
+    metadata.rename(tmp_path / "outside.json")
+    metadata.symlink_to(tmp_path / "outside.json")
+    assert preview_fonts.inventory()[0]["version"] is None
+
+
+def test_static_preview_supports_encoded_spaces_without_rebasing_external_assets(tmp_path):
+    (tmp_path / "image file.avif").write_bytes(b"fixture")
+    assert static.fetch(str(tmp_path), "/image%20file.avif")["type"] == "image/avif"
+    original = b'a{background:url(/image%20file.avif)}b{background:url(//external.example/image.avif)}'
+    assert static.rewrite_references(original, "text/css", "/preview/ticket/") == (
+        b'a{background:url(/preview/ticket/image%20file.avif)}b{background:url(//external.example/image.avif)}')

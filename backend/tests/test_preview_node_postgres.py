@@ -126,12 +126,19 @@ def test_prebuilt_postgres_driver_does_not_install_packages():
 
 def test_node_github_fallback_requires_consent_and_checks_repository(monkeypatch, tmp_path):
     from contextlib import contextmanager
+    import io
+    import tarfile
     from types import SimpleNamespace
     from fastapi import HTTPException
     from app.services import github_preview_jobs as jobs, storage_policy
     project = SimpleNamespace(source_type='github', repository='owner/project', remote_branch='main')
     workspace = SimpleNamespace(id='fixture', project_id='project')
-    user = SimpleNamespace(id='owner')
+    user = SimpleNamespace(id='owner', role='customer')
+    snapshot = io.BytesIO()
+    with tarfile.open(fileobj=snapshot, mode="w") as archive:
+        member = tarfile.TarInfo("package.json")
+        member.size = 2
+        archive.addfile(member, io.BytesIO(b"{}"))
     path = tmp_path/'job.json'
     calls = []
     @contextmanager
@@ -149,8 +156,10 @@ def test_node_github_fallback_requires_consent_and_checks_repository(monkeypatch
     monkeypatch.setattr(storage_policy, 'preview_resource_limits', lambda db,user: None)
     monkeypatch.setattr(jobs.workspaces, 'owned', lambda *args: project)
     monkeypatch.setattr(jobs, 'job_file', job_file)
-    monkeypatch.setattr(jobs, 'frontend_snapshot', lambda *args: b'fixture')
+    monkeypatch.setattr(jobs, 'frontend_snapshot', lambda *args: snapshot.getvalue())
     monkeypatch.setattr(jobs, 'read_cache', lambda *args: None)
+    monkeypatch.setattr(jobs.workspaces, "git", lambda workspace, command, *args:
+                        SimpleNamespace(stdout="" if command == "status" else "a" * 40))
     monkeypatch.setattr(jobs, 'revision', lambda *args: 'a'*40)
     monkeypatch.setattr(jobs.preview_runner, 'launch_options', lambda *args: {
         'framework':'node','node_postgres':True,'node_offline':True,'source_subdir':None})

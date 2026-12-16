@@ -2,6 +2,7 @@
 No remote requests or package installation from a preview process.
 """
 import html
+import json
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -161,5 +162,17 @@ def inventory():
                     size += info.st_size
         except OSError:
             continue
-        result.append({"name": name, "files": count, "bytes": size})
+        if not count:
+            continue
+        version = None
+        try:
+            from .preview_static_artifact import _read as safe_read
+            metadata = json.loads(safe_read(str(FONT_ROOT), [slug, "version.json"], max_bytes=4096))
+            if isinstance(metadata, dict) and metadata.get("package") == "@fontsource/" + slug:
+                candidate = metadata.get("version")
+                if isinstance(candidate, str) and re.fullmatch(r"\d{1,8}\.\d{1,8}\.\d{1,8}", candidate):
+                    version = candidate
+        except (OSError, ValueError, OverflowError, RecursionError):
+            pass
+        result.append({"name": name, "version": version, "files": count, "bytes": size})
     return result

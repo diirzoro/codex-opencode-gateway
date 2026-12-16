@@ -280,7 +280,7 @@
         const report=await api('/api/admin/preview-library');
         if(!alive())return;
         const packages=(report.packages||[]).map(p=>['npm',p.name,p.version,p.bytes,'',p.archive_id||'']);
-        const fonts=(report.fonts||[]).map(p=>['font',p.name,'',p.bytes,p.files,'']);
+        const fonts=(report.fonts||[]).map(p=>['font',p.name,p.version||'',p.bytes,p.files,'']);
         const rows=[...packages,...fonts];
         const headings=['Type','Name','Version','Bytes','Font files','Archive ID'];
         const state=!report.available?'unavailable':report.complete===false?'partial':'complete';
@@ -307,7 +307,7 @@
       }
     }
     function allRecords(){
-      if(active==='fonts')return (data.fonts||[]).map(p=>({...p,kind:'font',version:p.files+' WOFF2',category:'Fonts'}));
+      if(active==='fonts')return (data.fonts||[]).map(p=>({...p,kind:'font',version:[p.version,p.files+' WOFF2'].filter(Boolean).join(' · '),category:'Fonts'}));
       if(active==='suggested')return catalog.map(([name,pkg,cat])=>({name,pkg,category:cat,kind:'suggested',installed:(data.packages||[]).some(p=>p.name===pkg)}));
       return (data.packages||[]).map(p=>({...p,kind:'npm',category:p.name.startsWith('@')?p.name.split('/')[0]:'npm'}));
     }
@@ -383,6 +383,7 @@
           packages.append(node('li',item.package+(item.version?' @ '+item.version:'')+' · '+(item.reason==='registry_metadata'?tr('Registry metadata required','بيانات السجل مطلوبة'):tr('Archive missing','الأرشيف غير موجود'))));
         }
         details.append(node('p',tr('Customer: ','العميل: ')+(request.customer_name||request.user_id)),node('p',tr('Project: ','المشروع: ')+(request.project_name||request.workspace_id)),node('p',tr('Reason: Required runtime dependencies are missing from the approved library.','السبب: اعتماديات تشغيل مطلوبة غير موجودة في المكتبة المعتمدة.')),packages);
+        if(request.request_justification)details.append(node('p',tr('Request justification: ','مبرر الطلب: ')+request.request_justification));
         if(request.decision_comment)details.append(node('p',tr('Decision comment: ','تعليق القرار: ')+request.decision_comment));
         if(request.state==='pending'){
           const label=node('label',tr('Decision comment','تعليق القرار')), comment=node('textarea');
@@ -413,7 +414,7 @@
       const records=await api('/api/admin/preview-library/history');
       historyRows.replaceChildren();
       const table=node('div');
-      for(const item of records)row(table,tr(...(states[item.state]||states.pending))+' · '+new Date(item.created_at).toLocaleString(),item.user_id+' · '+item.workspace_id+' · '+(item.decision_comment||''));
+      for(const item of records)row(table,tr(...(states[item.state]||states.pending))+' · '+new Date(item.created_at).toLocaleString(),item.user_id+' · '+item.workspace_id+' · '+[item.request_justification,item.decision_comment].filter(Boolean).join(' · '));
       historyRows.append(table);
       historyStatus.textContent=records.length?'':tr('No recorded decisions','لا توجد قرارات مسجلة');
     }

@@ -2302,6 +2302,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
     details.style.cssText='display:block;max-width:100%;overflow-wrap:anywhere';
     previewIdentity.append(heading,details,previewProjectSelect);
     const allowed=Boolean(activeWorkspace?.id&&activeProject?.id);
+    requestRuntimeLibrary.hidden=!allowed||currentUser?.role==='guest';
     if(!allowed){
       previewStatus.textContent=tr('Select a project and workspace to preview.','اختر مشروعًا ومساحة عمل قبل تشغيل المعاينة.');
     }
@@ -2626,6 +2627,35 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   previewPolicy.style.cssText='padding:10px;border:1px solid var(--line);border-radius:8px;margin-block:8px;font-size:12px;line-height:1.6';
   previewPolicy.append(textElement('summary',tr('Preview policy · Local runtime only','سياسة المعاينة · تشغيل محلي معزول')),textElement('p',tr('External APIs, databases, CDN scripts, fonts and assets are blocked during preview. Use local supported packages or mock services. Production integrations may remain in your project but will not be connected here.','تُحظر اتصالات المعاينة بخدمات API وقواعد البيانات والمكتبات والخطوط والملفات الخارجية. استخدم المكتبات المحلية المدعومة أو الخدمات التجريبية. يمكن إبقاء تكاملات الإنتاج في مشروعك لكنها لن تتصل هنا.')));
   const previewCompatibilityResult=textElement('p','');previewCompatibilityResult.setAttribute('role','status');previewPolicy.append(previewCompatibilityResult);
+  const requestRuntimeLibrary=btn('requestRuntimeLibrary','Request Node runtime packages','طلب مكتبات تشغيل Node',async()=>{
+    const workspace=activeWorkspace?.id, owner=currentUser?.id;
+    if(!workspace||!owner||currentUser.role==='guest')return;
+    const form=await window.requestForm(tr('Request runtime packages','طلب مكتبات تشغيل'),[
+      {name:'reason',label:tr('Why are the locked packages needed at runtime?','لماذا تحتاج الحزم المحددة أثناء التشغيل؟'),
+        required:true,maxLength:1000},
+    ],tr('Send request','إرسال الطلب'));
+    if(!form||currentUser?.id!==owner||activeWorkspace?.id!==workspace)return;
+    const reason=form.reason.trim();
+    if(!reason)return;
+    requestRuntimeLibrary.disabled=true;
+    try{
+      const result=await api('/api/workspaces/'+encodeURIComponent(workspace)+'/preview/package-approval',{
+        method:'POST',body:JSON.stringify({reason}),
+      });
+      if(currentUser?.id!==owner||activeWorkspace?.id!==workspace)return;
+      const translations={
+        pending:['Runtime package request is pending review.','طلب مكتبات التشغيل بانتظار المراجعة.'],
+        rejected:['The administrator declined this revision’s request.','رفض المدير طلب هذا الإصدار.'],
+        approved:['The runtime package request was approved.','تم اعتماد طلب مكتبات التشغيل.'],
+        available:['The central library has the required runtime packages.','حزم التشغيل المطلوبة متوفرة في المكتبة المركزية.'],
+      };
+      previewCompatibilityResult.textContent=tr(...(translations[result.state]||['Library request status is unavailable.','حالة طلب المكتبة غير متاحة.']));
+    }catch(error){
+      if(currentUser?.id===owner&&activeWorkspace?.id===workspace)previewCompatibilityResult.textContent=error.message;
+    }finally{requestRuntimeLibrary.disabled=false;}
+  });
+  requestRuntimeLibrary.hidden=true;
+  previewPolicy.append(requestRuntimeLibrary);
   previewPanel.append(text('h3','Project Preview','معاينة المشروع'),previewToolbar,previewCanvas,previewIdentity,previewPolicy);
   setPreviewState('idle');
   const projectRoot=document.createElement('details');projectRoot.className='sidebar-project-root';projectRoot.open=true;
@@ -3882,7 +3912,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           ...(data.steering||[]).map(text=>({text,mode:'steer'})),
           ...(data.followUps||[]).map(text=>({text,mode:'followUp'}))
         ];
-        queueCount=Number(data.pending)||entries.length;
+        queueCount=Number.isInteger(data.pending)&&data.pending>=0?data.pending:entries.length;
         queueView.replaceChildren();
         queueView.hidden=!queueCount;
         if(queueCount){
@@ -3893,7 +3923,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
               'Pi يعمل الآن. لا تعتبر الرسائل المنتظرة مكتملة حتى يصل رد كل رسالة.'):
             tr('Messages remain queued but no run is active. Review or recover this conversation; do not resend duplicate prompts.',
               'توجد رسائل في الطابور دون تشغيل نشط. راجع المحادثة أو استعدها، ولا تكرر إرسال الطلبات.')));
-          for(const item of entries.slice(0,10)){
+          for(const item of entries.slice(0,Math.min(queueCount,10))){
             const line=textElement('div','','queued-message');
             line.append(textElement('p',String(item.text).slice(0,360)),
               textElement('small',item.mode==='steer'?

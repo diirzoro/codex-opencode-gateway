@@ -2024,6 +2024,7 @@ def _record_library_decision(db, result):
                 "source_digest": result["source_digest"],
                 "decision_stamp": stamp,
                 "decision_comment": result.get("decision_comment", ""),
+                "request_justification": result.get("request_justification", ""),
                 "verified_packages": result.get("verified_packages", 0),
                 "package_count": len(result.get("packages", [])),
             }))

@@ -566,6 +566,36 @@ def workspace_preview_package_approval(workspace_id: uuid.UUID,
     return preview_package_approval.state(workspace, source_digest)
 
 
+class PreviewPackageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/workspaces/{workspace_id}/preview/package-approval")
+def request_preview_runtime_packages(workspace_id: uuid.UUID, data: PreviewPackageRequest,
+                                     user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from ..services import preview_package_approval
+    workspace, project = _workspace_and_project(db, user, workspace_id)
+    if not project or project.user_id != user.id or project.archived_at is not None:
+        raise HTTPException(404, "Project not found")
+    with platform_locks.workspace_lock(workspace):
+        return preview_package_approval.request_runtime(db, user, workspace, data.reason)
+
+
+class PreviewPackageJustification(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/workspaces/{workspace_id}/preview/package-approval/justification")
+def preview_package_justification(workspace_id: uuid.UUID, data: PreviewPackageJustification,
+                                  user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from ..services import preview_package_approval
+    workspace = manager.owned(db, Workspace, workspace_id, user.id)
+    return preview_package_approval.add_justification(workspace, data.source_digest, data.reason)
+
+
 @router.post("/workspaces/{workspace_id}/preview/start")
 def workspace_preview_start(workspace_id: uuid.UUID,user: User=Depends(require_user),db: Session=Depends(get_db),fresh: bool=False,prebuilt: bool=False,external_approved: bool=False):
     from ..services.github_preview_jobs import start

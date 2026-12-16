@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import tarfile
 import time
 from uuid import UUID
 
@@ -62,7 +63,20 @@ def state(workspace, source_digest):
         row = _load(root / (str(UUID(str(workspace.id))) + ".json"))
     if not row or row["user_id"] != str(workspace.user_id) or row["source_digest"] != source_digest:
         return {"state": "expired"}
-    return {"state": row["state"], "decision_comment": row.get("decision_comment", "")}
+    return {"state": row["state"], **{key: row[key] for key in ("decision_comment", "request_justification")
+                                      if row.get(key)}}
+
+
+def add_justification(workspace, source_digest, justification):
+    with _approval_lock(), _locked() as root:
+        path = root / (str(UUID(str(workspace.id))) + ".json")
+        row = _load(path)
+        if (not row or row["user_id"] != str(workspace.user_id) or
+                row["source_digest"] != source_digest or row["state"] != "pending"):
+            raise HTTPException(409, "Pending package request changed or expired")
+        row["request_justification"] = justification
+        _write(path, row)
+        return {"state": "pending", "request_justification": justification}
 
 
 def _load(path):
@@ -130,7 +144,70 @@ def _inventory(snapshot):
     return items
 
 
-def request(workspace, snapshot, info):
+def _runtime_dependencies(snapshot):
+    """Make a lock-only input for central runtime preparation, not a build."""
+    from .preview_npm_lock_metadata import _identity
+
+    lock = npm.lock_from_snapshot(snapshot)
+    if (not isinstance(lock, dict) or lock.get("lockfileVersion") not in (2, 3)
+            or not isinstance(lock.get("packages"), dict)):
+        raise npm.PackagePreparationError("Runtime library requests require npm lockfile v2 or v3")
+    runtime = {}
+    for path, entry in lock["packages"].items():
+        if not isinstance(entry, dict):
+            raise npm.PackagePreparationError("Invalid runtime package entry")
+        if path and (entry.get("dev") is True or entry.get("inBundle") is True):
+            continue
+        if path:
+            name, version = _identity(path, entry)
+            url = entry.get("resolved")
+            if url is not None:
+                basename = name.rsplit("/", 1)[-1]
+                if url != f"https://registry.npmjs.org/{name}/-/{basename}-{version}.tgz":
+                    raise npm.PackagePreparationError("Runtime package URL does not match its locked identity")
+        runtime[path] = entry
+    body = json.dumps({"lockfileVersion": lock["lockfileVersion"], "packages": runtime}).encode()
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        member = tarfile.TarInfo("package-lock.json")
+        member.size = len(body)
+        archive.addfile(member, io.BytesIO(body))
+    return output.getvalue()
+
+
+def _snapshot(db, customer, workspace, info):
+    from . import preview_snapshot, storage_policy
+    grant = storage_policy.preview_resource_limits(db, customer)
+    max_bytes = grant["preview_mb"] * 1024**2 if grant else preview_snapshot.MAX_BYTES
+    stream = io.BytesIO()
+    preview_snapshot.export(workspace, stream, source_subdir=info.get("source_subdir"), max_bytes=max_bytes)
+    return stream.getvalue(), max_bytes
+
+
+def request_runtime(db, customer, workspace, justification):
+    from . import preview_build_preflight, preview_runner
+    if not library.enabled():
+        raise HTTPException(503, "Central package library is not available")
+    if workspace.status != "ready":
+        raise HTTPException(409, "Workspace is no longer eligible")
+    info = preview_runner.launch_options(workspace)
+    if not (info.get("node_offline") and info.get("node_postgres")):
+        raise HTTPException(422, "Library requests support the isolated Node/PostgreSQL runtime")
+    snapshot, _ = _snapshot(db, customer, workspace, info)
+    preview_build_preflight.validate_source(snapshot)
+    try:
+        dependencies = _runtime_dependencies(snapshot)
+        with _approval_lock():
+            row = request(workspace, snapshot, info, dependencies=dependencies, justification=justification)
+    except npm.PackagePreparationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not row:
+        return {"state": "available"}
+    return {"state": row["state"], "source_digest": row["source_digest"],
+            "package_count": len(row["packages"])}
+
+
+def request(workspace, snapshot, info, *, dependencies=None, justification=""):
     if not library.enabled():
         return None
     digest = hashlib.sha256(snapshot).hexdigest()
@@ -140,7 +217,8 @@ def request(workspace, snapshot, info):
         path = root / (workspace_id + ".json")
         existing = _load(path)
         if (existing and existing["source_digest"] == digest and
-                existing["state"] in {"pending", "rejected"}):
+                existing["state"] in {"pending", "rejected"} and
+                bool(existing.get("runtime_only")) == (dependencies is not None)):
             return existing
         pending = 0
         for entry in root.glob("*.json"):
@@ -152,12 +230,16 @@ def request(workspace, snapshot, info):
                 pending += 1
         if pending >= MAX_REQUESTS and not path.exists():
             raise HTTPException(503, "Package approval queue is full")
-        items = _inventory(snapshot)
+        items = _inventory(dependencies if dependencies is not None else snapshot)
+        if dependencies is not None and not items:
+            return None
         row = {"workspace_id": workspace_id, "user_id": owner_id,
                "source_digest": digest, "framework": info["framework"],
                "source_subdir": info.get("source_subdir"), "requested_at": time.time(),
                "state": "pending", "packages": items,
                "request_reason": "Missing locked public runtime dependencies"}
+        if dependencies is not None:
+            row.update(runtime_only=True, request_justification=justification)
         _write(path, row)
         return row
 
@@ -212,8 +294,8 @@ def reject(actor, workspace_id, source_digest, comment=""):
 
 
 def approve(db, actor, workspace_id, source_digest, comment=""):
-    from ..models import User, Workspace
-    from . import preview_runner, preview_snapshot, storage_policy
+    from ..models import Project, User, Workspace
+    from . import preview_runner
     from .entitlements import access_payload
     if actor.role not in {"admin", "owner"}:
         raise HTTPException(403, "Administrator access required")
@@ -235,24 +317,24 @@ def approve(db, actor, workspace_id, source_digest, comment=""):
         workspace = db.get(Workspace, workspace_id)
         if workspace is None or workspace.status != "ready" or str(workspace.user_id) != row["user_id"]:
             raise HTTPException(409, "Workspace is no longer eligible")
+        project = db.get(Project, workspace.project_id)
+        if project is None or project.user_id != workspace.user_id or project.archived_at is not None:
+            raise HTTPException(409, "Project is no longer eligible")
         customer = db.get(User, workspace.user_id)
         if customer is None or customer.status != "active" or not access_payload(db, customer)["allowed"]:
             raise HTTPException(403, "Workspace account is not eligible")
         info = preview_runner.launch_options(workspace)
-        if not (info.get("node_offline") or info.get("build_static")) or info.get("source_subdir") != row["source_subdir"]:
-            raise HTTPException(409, "Preview profile changed")
-        grant = storage_policy.preview_resource_limits(db, customer)
-        max_bytes = grant["preview_mb"] * 1024**2 if grant else preview_snapshot.MAX_BYTES
-        stream = io.BytesIO()
-        preview_snapshot.export(workspace, stream, source_subdir=row["source_subdir"], max_bytes=max_bytes)
-        snapshot = stream.getvalue()
+        if (not row.get("runtime_only") or not (info.get("node_offline") and info.get("node_postgres"))
+                or info.get("source_subdir") != row["source_subdir"]):
+            raise HTTPException(409, "Submit a new request for the current Node/PostgreSQL runtime profile")
+        snapshot, max_bytes = _snapshot(db, customer, workspace, info)
         if hashlib.sha256(snapshot).hexdigest() != source_digest:
             raise HTTPException(409, "Source changed; ask the customer to retry Preview")
         limits = npm.user_dependency_limits(db, customer)
         try:
-            packages = npm.prepare(snapshot, limits=limits, allow_download=True, references=True)
-            normalized = npm.normalize_snapshot(snapshot)
-            if len(normalized) + sum(item["size"] for item in packages) > max_bytes:
+            dependency_source = _runtime_dependencies(snapshot)
+            packages = npm.prepare(dependency_source, limits=limits, allow_download=True, references=True)
+            if len(snapshot) + sum(item["size"] for item in packages) > max_bytes:
                 raise HTTPException(413, "Combined preview source and packages exceed assigned limit")
         except npm.PlanDependencyLimit as exc:
             raise HTTPException(402, exc.detail) from exc
@@ -265,4 +347,4 @@ def approve(db, actor, workspace_id, source_digest, comment=""):
             if not current or current["source_digest"] != source_digest:
                 raise HTTPException(409, "Package request changed during preparation")
             _write(path, row)
-        return row
+            return row

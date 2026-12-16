@@ -301,6 +301,15 @@ def test_agent_preview_checks_signed_workspace_and_current_login(monkeypatch):
     assert route.agent_preview(workspace_id, request_body, request, db) == {
         'state': 'running', 'mode': 'built_static', 'frontend_only': True,
         'reason': None, 'http_status': 200}
+    browse = request_body.model_copy(update={"operation": "browse"})
+    digest = hashlib.sha256(b"").hexdigest()
+    browse_signature = hmac.new(
+        secret.encode(), f"preview-v1:{workspace_id}:{login_id}:browse:{expires}:{digest}".encode(),
+        hashlib.sha256).hexdigest()
+    monkeypatch.setattr(runner, "_worker", lambda: pytest.fail("Model browsing must not contact the worker"))
+    assert route.agent_preview(workspace_id, browse, SimpleNamespace(
+        headers={"x-pi-preview-signature": browse_signature}), db) == {
+        "state": "blocked", "reason": "agent_browser_disabled"}
     login.revoked_at = now
     with pytest.raises(HTTPException) as error:
         route.agent_preview(workspace_id, request_body, request, db)
@@ -503,14 +512,15 @@ def test_customer_workflow_missing_is_distinct_from_other_failures(monkeypatch, 
     assert isinstance(caught.value, build.CustomerWorkflowUnavailable) == (status == 404)
 
 
-@pytest.mark.parametrize("route", ["customer", "missing_workflow", "denied", "no_consent"])
+@pytest.mark.parametrize("route", ["customer", "dirty", "missing_workflow", "denied", "no_consent"])
 def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp_path, route):
     from contextlib import contextmanager
     from fastapi import HTTPException
     from app.services import github_preview_jobs as jobs, storage_policy
+    snapshot = tgz({"package.json": b"{}"}, mode="w")
     project = SimpleNamespace(source_type="github", repository="owner/project", remote_branch="main")
     workspace = SimpleNamespace(id="fixture", project_id="project")
-    user = SimpleNamespace(id="owner")
+    user = SimpleNamespace(id="owner", role="customer")
     path = tmp_path / "job.json"
     calls = []
     @contextmanager
@@ -529,9 +539,11 @@ def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp
     monkeypatch.setattr(storage_policy, "preview_resource_limits", lambda db, user: None)
     monkeypatch.setattr(jobs.workspaces, "owned", lambda *args: project)
     monkeypatch.setattr(jobs, "job_file", job_file)
-    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: b"fixture")
+    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: snapshot)
     monkeypatch.setattr(jobs, "read_cache", lambda *args: None)
     monkeypatch.setattr(jobs, "revision", lambda workspace: "a" * 40)
+    monkeypatch.setattr(jobs.workspaces, "git", lambda workspace, command, *args: SimpleNamespace(
+        stdout=(" M src/App.tsx" if route == "dirty" else "") if command == "status" else "a" * 40))
     monkeypatch.setattr(jobs.preview_runner, "launch_options", lambda workspace: {
         "build_static": True, "framework": "vite", "source_subdir": None})
     monkeypatch.setattr(jobs.preview_runner, "start", local)
@@ -549,7 +561,7 @@ def test_customer_build_routing_preserves_consent_and_ownership(monkeypatch, tmp
     else:
         assert jobs.start(None, user, workspace, external_approved=True)["state"] == "building"
         job = json.loads(path.read_text())
-        assert job["uploaded"] == (route == "missing_workflow")
+        assert job["uploaded"] == (route in {"dirty", "missing_workflow"})
         assert calls == (["verify", "snapshot", "platform"] if job["uploaded"] else ["verify", "customer"])
 
 
@@ -635,9 +647,10 @@ def test_preview_routing_never_builds_on_gateway(monkeypatch, tmp_path, framewor
     from fastapi import HTTPException
     from app.services import github_preview_jobs as jobs, storage_policy
 
+    snapshot = tgz({"package.json": b"{}"}, mode="w")
     project = SimpleNamespace(source_type="local", repository=None)
     workspace = SimpleNamespace(id="fixture", project_id="fixture")
-    user = SimpleNamespace(id="owner")
+    user = SimpleNamespace(id="owner", role="customer")
     path = tmp_path / "job.json"
     calls = []
 
@@ -649,12 +662,12 @@ def test_preview_routing_never_builds_on_gateway(monkeypatch, tmp_path, framewor
         pytest.fail("The Gateway must never execute a project build")
 
     def read_cache(path, digest):
-        assert digest == hashlib.sha256(b"fixture").hexdigest()
+        assert digest == hashlib.sha256(snapshot).hexdigest()
         return b"verified GitHub artifact" if expected == "running" else None
 
     monkeypatch.setattr(jobs, "job_file", job_file)
     monkeypatch.setattr(jobs, "enabled", lambda db: enabled)
-    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: b"fixture")
+    monkeypatch.setattr(jobs, "frontend_snapshot", lambda *args: snapshot)
     monkeypatch.setattr(jobs, "read_cache", read_cache)
     monkeypatch.setattr(storage_policy, "preview_resource_limits", lambda *args: None)
     monkeypatch.setattr(jobs.workspaces, "owned", lambda *args: project)
@@ -667,7 +680,7 @@ def test_preview_routing_never_builds_on_gateway(monkeypatch, tmp_path, framewor
     def launch_artifact(current, current_framework, artifact, *, frontend_digest, fresh):
         assert current is workspace and current_framework == framework
         assert artifact == b"verified GitHub artifact"
-        assert frontend_digest == hashlib.sha256(b"fixture").hexdigest()
+        assert frontend_digest == hashlib.sha256(snapshot).hexdigest()
         return {"state": "running"}
 
     monkeypatch.setattr(jobs.preview_runner, "start_external_artifact", launch_artifact)
