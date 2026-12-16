@@ -1575,10 +1575,31 @@
   const activitySummary=textElement('div','','activity-summary');
   const capabilityView=document.createElement('details');capabilityView.className='agent-capabilities';capabilityView.append(text('summary','Tools & skills','الأدوات والمهارات'));
   const capabilityBody=textElement('div');capabilityView.append(capabilityBody);workspaceDetails.append(capabilityView);activity.append(activityStage,activitySummary);
+  const liveSteps=textElement('section','','live-tool-steps');
+  liveSteps.hidden=true;liveSteps.setAttribute('aria-label',tr('Live execution steps','خطوات التنفيذ المباشرة'));
+  const liveTitle=textElement('p',tr('Live execution steps','خطوات التنفيذ المباشرة'),'activity-stage');
+  const liveList=document.createElement('ol');liveList.style.margin='4px 0';liveList.style.paddingInlineStart='24px';
+  liveSteps.append(liveTitle,liveList);
+  const liveCalls=new Map();let liveSession=null;
+  function resetLiveSteps(id){liveCalls.clear();liveList.replaceChildren();liveSteps.hidden=true;liveSession=id;}
+  window.resetLiveToolActivity=id=>{if(activeSession?.id===id)resetLiveSteps(id);};
+  window.finishLiveToolActivity=id=>{if(liveSession!==id)return;for(const row of liveCalls.values())if(row.status==='running'){row.status='interrupted';row.node.textContent=workLabel(row)+' · '+activityDetail(row);}};
+  function recordLiveStep(data){
+    if(!activeSession||!data.id||!data.native||data.workspace_id!==activeWorkspace?.id)return;
+    if(liveSession!==activeSession.id)resetLiveSteps(activeSession.id);
+    let entry=liveCalls.get(data.id);
+    if(!entry){entry={node:document.createElement('li')};liveList.append(entry.node);liveCalls.set(data.id,entry);}
+    Object.assign(entry,data);
+    const causes={file_not_found:tr('File not found','الملف غير موجود'),command_not_found:tr('Required executable missing','برنامج التشغيل غير موجود'),storage_limit:tr('Storage/quota exhausted','المساحة أو الحصة ممتلئة'),permission_denied:tr('Permission denied','رُفضت الصلاحية'),tool_unavailable:tr('Tool unavailable','الأداة غير متاحة'),timeout:tr('Timeout','انتهت المهلة'),invalid_arguments:tr('Invalid arguments','معاملات غير صحيحة'),network_unavailable:tr('Service unavailable','الخدمة غير متاحة'),tool_failed:tr('Cause not confirmed','السبب غير مؤكد')};
+    entry.node.textContent=[workLabel(entry),activityDetail(entry),entry.status==='error'?causes[entry.error_kind]:''].filter(Boolean).join(' · ');
+    while(liveCalls.size>12){const key=liveCalls.keys().next().value;liveCalls.get(key).node.remove();liveCalls.delete(key);}
+    liveSteps.hidden=false;
+  }
   let activitySession=null;
   function keepChatActivity(){const feed=q('agentFeed');if(!activeSession)return;
-    if(activitySession!==activeSession.id){activitySession=activeSession.id;activity.dataset.state='';activityStage.textContent=activitySummary.textContent='';}
-    const host=[...feed.querySelectorAll(':scope>.agent-response')].at(-1)||feed;
+    if(activitySession!==activeSession.id){activitySession=activeSession.id;activity.dataset.state='';activityStage.textContent=activitySummary.textContent='';if(liveSession!==activeSession.id)resetLiveSteps(activeSession.id);}
+    if(liveSteps.parentElement!==activity)activity.append(liveSteps);
+    const host=liveSteps.hidden?([...feed.querySelectorAll(':scope>.agent-response')].at(-1)||feed):feed;
     if(activity.parentElement!==host)host.append(activity);
   }
   new MutationObserver(keepChatActivity).observe(q('agentFeed'),{childList:true});
@@ -1631,7 +1652,7 @@
     finally{capabilityPending=false;}
   });
   const stages={submitted:['Request accepted','تم قبول الطلب'],analyzing:['Analyzing project','تحليل المشروع'],tool_activity:['Tool activity','نشاط أداة'],reading_files:['Reading files','قراءة الملفات'],editing:['Editing file','تعديل ملف'],running_command:['Running command','تشغيل أمر'],running_tests:['Running validation','تشغيل الفحص'],waiting_approval:['Waiting for approval','بانتظار الموافقة'],completed:['Completed','اكتمل'],failed:['Failed','فشل'],cancelled:['Cancelled','أُلغي التنفيذ']};
-  const toolNames={read:['Read files','قراءة الملفات'],list:['List files','عرض الملفات'],glob:['Search files','البحث عن الملفات'],grep:['Search content','البحث في المحتوى'],write:['Write files','كتابة الملفات'],edit:['Edit files','تعديل الملفات'],apply_patch:['Apply changes','تطبيق التغييرات'],bash:['Run command','تشغيل أمر'],question:['Ask a question','طلب توضيح'],todowrite:['Update task list','تحديث قائمة المهام'],todoread:['Read task list','قراءة قائمة المهام'],webfetch:['Read web page','قراءة صفحة ويب'],websearch:['Search the web','البحث في الويب']};
+  const toolNames={find:['Find files','البحث عن الملفات'],ls:['List files','عرض الملفات'],todo:['Update task list','تحديث المهام'],project_preview:['Check preview','فحص المعاينة'],read:['Read files','قراءة الملفات'],list:['List files','عرض الملفات'],glob:['Search files','البحث عن الملفات'],grep:['Search content','البحث في المحتوى'],write:['Write files','كتابة الملفات'],edit:['Edit files','تعديل الملفات'],apply_patch:['Apply changes','تطبيق التغييرات'],bash:['Run command','تشغيل أمر'],question:['Ask a question','طلب توضيح'],todowrite:['Update task list','تحديث قائمة المهام'],todoread:['Read task list','قراءة قائمة المهام'],webfetch:['Read web page','قراءة صفحة ويب'],websearch:['Search the web','البحث في الويب']};
   const toolName=tool=>tr(...(toolNames[tool]||['Run tool','تشغيل أداة']));
   const statuses={pending:['Waiting','بانتظار التنفيذ'],running:['Running','قيد التشغيل'],completed:['Completed','اكتمل'],error:['Failed','فشل']};
   const operations={inspected:['Inspected','تم فحصه'],changed:['Changed','تم تغييره'],created:['Created','تم إنشاؤه'],deleted:['Deleted','تم حذفه'],moved:['Moved','تم نقله']};
@@ -1647,6 +1668,7 @@
   }
   window.renderWorkspaceEventLine=(kind,data={})=>{
     if(kind==='activity'&&['todowrite','todoread'].includes(data.tool)){window.refreshWorkspaceTodos?.();return;}
+    if(kind==='activity')recordLiveStep(data);
     keepChatActivity();
     const final=typeof activeSession==='undefined'?null:activeSession?.execution_status;
     if(['completed','failed','cancelled'].includes(final))kind=final;
@@ -1674,7 +1696,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
       if(row.command){const pre=textElement('pre','','tool-execution-code'),command=textElement('code',row.command+(row.command_limited?tr(' (arguments hidden)',' (المعاملات مخفية)'):''),'activity-command');pre.dir='ltr';pre.append(command);step.append(pre);}
       const result=textElement('div','','tool-execution-result');
       if(row.status==='error'){
-        const explanations={file_not_found:['The requested file/path was not found. Check the project and filename before retrying.','الملف أو المسار المطلوب غير موجود. تحقق من المشروع واسم الملف قبل إعادة المحاولة.'],permission_denied:['Access was denied. Review the requested path and permissions; do not bypass protection.','رُفض الوصول. راجع المسار والصلاحيات دون تجاوز الحماية.'],approval_rejected:['The requested operation was rejected. It was not authorized to continue.','رُفضت الموافقة على العملية؛ لم يُسمح لها بالمتابعة.'],command_not_found:['The required executable was not found in this runtime.','برنامج تشغيل الأمر المطلوب غير موجود في هذه البيئة.'],timeout:['The tool exceeded its time limit. Inspect its result before retrying.','تجاوزت الأداة المهلة. تحقق من نتيجتها قبل إعادة المحاولة.'],unsupported_format:['The tool cannot read this file format. Use a supported format or an authorized reader.','الأداة لا تدعم صيغة هذا الملف. استخدم صيغة مدعومة أو أداة قراءة مناسبة.'],interrupted:['Tool execution was interrupted before it finished. No successful result was confirmed; review the conversation before retrying.','توقف تنفيذ الأداة قبل اكتماله؛ لم تتأكد نتيجة ناجحة. راجع المحادثة قبل إعادة الطلب.'],invalid_arguments:['The tool rejected its input. The agent needs to correct the arguments before trying again.','رفضت الأداة المدخلات؛ يحتاج الوكيل إلى تصحيح معاملات الطلب قبل إعادة المحاولة.'],tool_unavailable:['This tool is unavailable or disabled for the selected agent. Use an available tool without bypassing permissions.','هذه الأداة غير متاحة أو معطلة للوكيل المحدد. استخدم أداة متاحة دون تجاوز الصلاحيات.'],dependency_missing:['A required module or dependency is missing. It must be prepared in the authorized isolated runtime.','وحدة أو اعتمادية مطلوبة غير موجودة؛ يلزم تجهيزها في بيئة التشغيل المعزولة والمصرح بها.'],network_unavailable:['The tool could not reach its required service or resolve its hostname. Check service availability and permitted networking.','تعذر على الأداة الاتصال بالخدمة المطلوبة أو تحديد عنوانها. تحقق من توفر الخدمة والاتصال المسموح به.'],tool_failed:['The operation failed. Pi did not provide a recognized cause that can be displayed here. Ask the agent to inspect this failure before retrying.','فشلت العملية، ولم تتوفر تفاصيل واضحة قابلة للعرض عن سببها. اطلب من الوكيل فحص هذا الفشل قبل إعادة المحاولة.']};
+        const explanations={storage_limit:['Workspace storage or quota is exhausted. Review actual usage; do not install packages locally.','مساحة العمل أو حصتها ممتلئة. راجع الاستخدام الفعلي دون تثبيت الحزم محلياً.'],file_not_found:['The requested file/path was not found. Check the project and filename before retrying.','الملف أو المسار المطلوب غير موجود. تحقق من المشروع واسم الملف قبل إعادة المحاولة.'],permission_denied:['Access was denied. Review the requested path and permissions; do not bypass protection.','رُفض الوصول. راجع المسار والصلاحيات دون تجاوز الحماية.'],approval_rejected:['The requested operation was rejected. It was not authorized to continue.','رُفضت الموافقة على العملية؛ لم يُسمح لها بالمتابعة.'],command_not_found:['The required executable was not found in this runtime.','برنامج تشغيل الأمر المطلوب غير موجود في هذه البيئة.'],timeout:['The tool exceeded its time limit. Inspect its result before retrying.','تجاوزت الأداة المهلة. تحقق من نتيجتها قبل إعادة المحاولة.'],unsupported_format:['The tool cannot read this file format. Use a supported format or an authorized reader.','الأداة لا تدعم صيغة هذا الملف. استخدم صيغة مدعومة أو أداة قراءة مناسبة.'],interrupted:['Tool execution was interrupted before it finished. No successful result was confirmed; review the conversation before retrying.','توقف تنفيذ الأداة قبل اكتماله؛ لم تتأكد نتيجة ناجحة. راجع المحادثة قبل إعادة الطلب.'],invalid_arguments:['The tool rejected its input. The agent needs to correct the arguments before trying again.','رفضت الأداة المدخلات؛ يحتاج الوكيل إلى تصحيح معاملات الطلب قبل إعادة المحاولة.'],tool_unavailable:['This tool is unavailable or disabled for the selected agent. Use an available tool without bypassing permissions.','هذه الأداة غير متاحة أو معطلة للوكيل المحدد. استخدم أداة متاحة دون تجاوز الصلاحيات.'],dependency_missing:['A required module or dependency is missing. It must be prepared in the authorized isolated runtime.','وحدة أو اعتمادية مطلوبة غير موجودة؛ يلزم تجهيزها في بيئة التشغيل المعزولة والمصرح بها.'],network_unavailable:['The tool could not reach its required service or resolve its hostname. Check service availability and permitted networking.','تعذر على الأداة الاتصال بالخدمة المطلوبة أو تحديد عنوانها. تحقق من توفر الخدمة والاتصال المسموح به.'],tool_failed:['The operation failed. Pi did not provide a recognized cause that can be displayed here. Ask the agent to inspect this failure before retrying.','فشلت العملية، ولم تتوفر تفاصيل واضحة قابلة للعرض عن سببها. اطلب من الوكيل فحص هذا الفشل قبل إعادة المحاولة.']};
         result.append(textElement('p',tr(...(explanations[row.error_kind]||explanations.tool_failed)),'tool-error-explanation'));
       }
       if(Number.isInteger(row.exit_code))result.append(textElement('small',tr('Exit code: ','رمز الخروج: ')+row.exit_code));

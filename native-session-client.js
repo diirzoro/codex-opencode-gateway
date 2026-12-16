@@ -295,7 +295,7 @@
   }
   function toolError(state){
     const raw=(typeof state.error==='string'?state.error:[state.error?.code,state.error?.name,state.error?.message].filter(v=>typeof v==='string').join(' ')).slice(0,2000).toLowerCase();
-    for(const [kind,pattern] of [['approval_rejected',/user rejected|permissionrejected/],['permission_denied',/eacces|eperm|access denied|permission denied|prevents you/],['file_not_found',/enoent|file not found|does not exist|no such file/],['command_not_found',/enoexec|command not found/],['interrupted',/abort|cancel|interrupt/],['timeout',/timed out|timeout/],['invalid_arguments',/invalid.*(?:input|arguments)|validationerror|zoderror/],['tool_unavailable',/unavailable tool|tool not found|tool is disabled/],['network_unavailable',/econnrefused|enotfound|network is unreachable/]])if(pattern.test(raw))return kind;
+    for(const [kind,pattern] of [['storage_limit',/enospc|edquot|disk quota exceeded|no space left/],['approval_rejected',/user rejected|permissionrejected/],['permission_denied',/eacces|eperm|access denied|permission denied|prevents you/],['file_not_found',/enoent|file not found|does not exist|no such file/],['command_not_found',/enoexec|command not found/],['interrupted',/abort|cancel|interrupt/],['timeout',/timed out|timeout/],['invalid_arguments',/invalid.*(?:input|arguments)|validationerror|zoderror/],['tool_unavailable',/tool_unavailable|unavailable tool|tool not found|tool is disabled/],['network_unavailable',/econnrefused|enotfound|network is unreachable/]])if(pattern.test(raw))return kind;
     return 'tool_failed';
   }
   function toolActivity(part,row){
@@ -622,6 +622,11 @@
       }
       if(e.type==="pi.message_update"){
         const part=p.assistantMessageEvent;
+        if(["thinking_start","thinking_delta","thinking_end"].includes(part?.type)){
+          clearWaitingReceipt();
+          markActivity(part.type==="thinking_end"?label("Model finished an analysis phase","أنهى النموذج مرحلة تحليل"):label("Model is analyzing","النموذج يحلل الطلب"));
+          return;
+        }
         const fragment=part?.type==="text_delta"?part.delta:part?.type==="text_end"?part.content:null;
         if(typeof fragment==="string"&&fragment){
           clearWaitingReceipt();
@@ -669,8 +674,9 @@
           clearWaitingReceipt();
           const args=p.args&&typeof p.args==="object"?p.args:{};
           const file=relativeFile(args.path||args.filePath||"",row)||liveTools.get(callId)?.file||"";
-          if(!finished){liveTools.set(callId,{file});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
-          const names={read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),bash:label("Running command","جارٍ تشغيل أمر"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
+          const previous=liveTools.get(callId),started=previous?.started??performance.now();
+          if(!finished){liveTools.set(callId,{file,started});if(liveTools.size>200)liveTools.delete(liveTools.keys().next().value);}else liveTools.delete(callId);
+          const names={read:label("Reading file","جارٍ قراءة الملف"),write:label("Writing file","جارٍ كتابة الملف"),edit:label("Editing file","جارٍ تعديل الملف"),grep:label("Searching file contents","جارٍ البحث في محتويات الملفات"),find:label("Finding project files","جارٍ البحث عن ملفات المشروع"),ls:label("Listing files","جارٍ عرض الملفات"),todo:label("Updating task list","جارٍ تحديث قائمة المهام"),project_preview:label("Checking preview","جارٍ فحص المعاينة")};
           markActivity((finished?(p.isError?label("Tool failed","تعذرت الأداة"):label("Tool completed","اكتملت الأداة")):(names[tool]||label("Running tool","جارٍ تشغيل أداة")))+ " · "+(file||tool));
           if(tool==="project_preview"&&args.operation==="browse"&&!finished)
             markActivity(label("Testing in the preview browser","جارٍ الاختبار في متصفح المعاينة"));
@@ -679,11 +685,13 @@
             if(Number.isInteger(result.completed)&&Number.isInteger(result.requested))
               markActivity(label("Preview browser steps completed","الخطوات المنفذة في متصفح المعاينة")+" · "+result.completed+"/"+result.requested);
           }
-          const operation=tool==="read"?"inspected":"changed";
+          const operation=["read","grep","find","ls"].includes(tool)?"inspected":"changed";
           window.renderWorkspaceEventLine?.("activity",{
             native:true,workspace_id:row.workspace_id,
             id:callId,tool,status:finished?(p.isError?"error":"completed"):"running",
-            stage:"tool_activity",files:file?[{path:file,operation}]:[]
+            stage:"tool_activity",files:file?[{path:file,operation}]:[],
+            ...(finished?{duration_ms:Math.max(0,performance.now()-started)}:{}),
+            ...(finished&&p.isError?{error_kind:toolError({error:{code:p.errorCode||"TOOL_FAILED"}})}:{})
           });
         }
         const preview=p.result?.details;
@@ -717,6 +725,7 @@
       }
       if(e.type==="pi.agent_start"){
         clearActivity();
+        window.resetLiveToolActivity?.(id);
         clearWaitingReceipt();
         observedRunStart=true;
         markActivity(label("Waiting for the model’s first response","بانتظار أول استجابة من النموذج"));
@@ -729,6 +738,7 @@
       }
       if(e.type==="pi.agent_settled"){
         clearActivity();
+        window.finishLiveToolActivity?.(id);
         const finalState=statuses.get(id)==="failed"?"failed":"idle";
         statuses.set(id,finalState);statusEvents.set(id,(statusEvents.get(id)||0)+1);
         if(activeSession?.id===id){

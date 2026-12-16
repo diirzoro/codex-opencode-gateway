@@ -2172,6 +2172,9 @@ function piToolFailureCode(receipt){
     .filter(x=>x?.type==="text"&&typeof x.text==="string")
     .map(x=>x.text.slice(0,700)).join(" ").toLowerCase():"";
   for(const [code,pattern] of [
+    ["ENOSPC",/enospc|edquot|disk quota exceeded|no space left/],
+    ["TOOL_UNAVAILABLE",/tool (?:is )?(?:not found|unavailable|disabled)|unknown tool/],
+    ["ENOEXEC",/executable not found|(?:rg|ripgrep|fd|grep).*not found|command not found/],
     ["ENOENT",/enoent|no such file|file not found|does not exist/],
     ["EACCES",/eacces|eperm|permission denied|access denied/],
     ["ETIMEDOUT",/etimedout|timed out|timeout/],
@@ -2198,12 +2201,16 @@ function publicPiStreamEvent(event){
     // The SDK includes the growing message in every update. The browser
     // only needs new text until message_end delivers the complete answer.
     const part=event.assistantMessageEvent;
+    if(["thinking_start","thinking_delta","thinking_end"].includes(part?.type))
+      return {assistantMessageEvent:{type:part.type}};
     if(part?.type==="text_delta"&&typeof part.delta==="string")
       return {assistantMessageEvent:{type:part.type,delta:part.delta}};
     if(part?.type==="text_end"&&typeof part.content==="string")
       return {assistantMessageEvent:{type:part.type,content:part.content}};
     return null;
   }
+  if(event.type==="tool_execution_end"&&event.isError)
+    return {...event,errorCode:piToolFailureCode({...event.result,isError:true})||"TOOL_FAILED"};
   const message=event.message;
   if(!message||!["user","assistant"].includes(message.role))return event;
   const {errorMessage,...safe}=message;
