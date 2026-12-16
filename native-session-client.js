@@ -496,7 +496,7 @@
       const avatar=document.createElement("span");avatar.className="message-avatar";avatar.textContent="Pi";
       const content=document.createElement("div");content.className="message-content";content.style.whiteSpace="pre-wrap";
       const actions=document.createElement("div");actions.className="feed-actions";
-      const copy=feedAction("copy","");copy.onclick=async()=>{const value=visiblePiStreamText(view.text);try{await navigator.clipboard.writeText(value);toast(label("Copied","تم النسخ"));}catch{const area=document.createElement("textarea");area.value=value;document.body.append(area);area.select();let ok=false;try{ok=document.execCommand("copy");}finally{area.remove();}toast(ok?label("Copied","تم النسخ"):label("Could not copy","تعذر النسخ"));}};
+      const copy=feedAction("copy","");copy.onclick=()=>{const value=visiblePiStreamText(view.text);const rendered=document.createElement("div");renderAgentText(rendered,value,"pi-copy-"+id);return copyFormattedResponse(value,rendered);};
       actions.append(copy);node.append(avatar,content,actions);view={node,content,text:"",frame:0};piLive.set(id,view);
     }
     view.text=final?fragment:view.text+fragment;

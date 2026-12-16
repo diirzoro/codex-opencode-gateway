@@ -1058,6 +1058,48 @@ async function selectSession(session){const revision=++sessionSelectionRevision,
 Object.assign(copy.en,{repeatMsg:'Repeat',copyMsg:'Copy',editMsg:'Edit',regenerateMsg:'Regenerate (new request)',hideMsg:'Hide from your view',copied:'Copied',copyFailed:'Could not copy',resent:'Message resubmitted'});
 Object.assign(copy.ar,{repeatMsg:'إعادة',copyMsg:'نسخ',editMsg:'تعديل',regenerateMsg:'إعادة التوليد بطلب جديد',hideMsg:'إخفاء من واجهتك',copied:'تم النسخ',copyFailed:'تعذر النسخ',resent:'أُعيد إرسال الرسالة'});
 function feedAction(kind,text,attachments=[]){const icons={"repeat":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","regenerate":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/></svg>","copy":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>","edit":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/></svg>","hide":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/><path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/><path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/><path d=\"m2 2 20 20\"/></svg>"};const label=t({repeat:'repeatMsg',regenerate:'regenerateMsg',copy:'copyMsg',edit:'editMsg',hide:'hideMsg'}[kind]);const b=document.createElement('button');b.type='button';b.className='icon-btn';b.innerHTML=icons[kind];b.querySelector('svg')?.setAttribute('aria-hidden','true');b.title=label;b.setAttribute('aria-label',label);b.onclick=async()=>{if(kind==='repeat'||kind==='regenerate'){if(window.workspaceSubmissionBlocked?.())return;window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptForm').requestSubmit();}else if(kind==='edit'){window.restoreComposerAttachments?.(attachments);$('#promptInput').value=text;window.resizeWorkspaceComposer?.();$('#promptInput').focus();try{$('#promptInput').setSelectionRange(text.length,text.length)}catch(error){}}else{try{await navigator.clipboard.writeText(text);toast(t('copied'))}catch(error){try{const area=document.createElement('textarea');area.value=text;document.body.append(area);area.select();const copied=document.execCommand('copy');area.remove();if(!copied)throw Error('Clipboard unavailable');toast(t('copied'))}catch(fallbackError){toast(t('copyFailed'))}}}};return b;}
+// Copy rendered replies as both HTML and Markdown. No executable markup,
+// buttons, hidden metadata, application URLs or workspace DOM attributes.
+function responseClipboardHtml(content){
+ const root=document.createElement('div');
+ const direction=content?.dir==='rtl'||content?.dir==='ltr'?content.dir:'auto';
+ root.dir=direction;
+ root.style.cssText='font-family:Arial,sans-serif;font-size:11pt;line-height:1.5;color:#222;';
+ const styles={TABLE:'border-collapse:collapse;width:100%;margin:8px 0;',TH:'border:1px solid #b9c0c8;padding:6px;text-align:start;background:#f1f3f5;font-weight:bold;',TD:'border:1px solid #b9c0c8;padding:6px;text-align:start;',PRE:'white-space:pre-wrap;direction:ltr;background:#f5f5f5;padding:10px;',CODE:'font-family:Consolas,monospace;',P:'margin:6px 0;white-space:pre-wrap;',BLOCKQUOTE:'border-inline-start:3px solid #aaa;padding-inline-start:10px;',H1:'font-size:18pt;',H2:'font-size:16pt;',H3:'font-size:14pt;',H4:'font-size:12pt;'};
+ const allowed=new Set(['DIV','SECTION','P','H1','H2','H3','H4','H5','H6','STRONG','B','EM','I','U','S','UL','OL','LI','TABLE','THEAD','TBODY','TFOOT','TR','TH','TD','PRE','CODE','BLOCKQUOTE','HR','BR','SPAN','DETAILS']);
+ function append(source,target){
+  if(source.nodeType===3){target.append(document.createTextNode(source.textContent||''));return;}
+  if(source.nodeType!==1||!allowed.has(source.tagName))return;
+  if(source.matches('.message-code-header,.assistant-fold-control,.feed-actions,[aria-hidden="true"]'))return;
+  const out=document.createElement(source.tagName==='DETAILS'?'div':source.tagName.toLowerCase());
+  if(styles[source.tagName])out.style.cssText=styles[source.tagName];
+  if(['rtl','ltr','auto'].includes(source.dir))out.dir=source.dir;
+  if(['TD','TH'].includes(source.tagName))for(const attr of ['colspan','rowspan']){const value=Number(source.getAttribute(attr));if(Number.isInteger(value)&&value>1&&value<=20)out.setAttribute(attr,String(value));}
+  for(const child of source.childNodes)append(child,out);
+  target.append(out);
+ }
+ for(const child of content?.childNodes||[])append(child,root);
+ return root.outerHTML;
+}
+async function copyFormattedResponse(text,content){
+ const plain=String(text||''),html=responseClipboardHtml(content);
+ try{
+  if(typeof ClipboardItem==='undefined'||!navigator.clipboard?.write)throw Error('Rich clipboard unsupported');
+  await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([plain],{type:'text/plain'})})]);
+  toast(lang==='ar'?'تم نسخ الرد بالتنسيق':'Copied formatted response');return;
+ }catch(error){
+  // Older browsers: populate both MIME types in the actual copy event.
+  const area=document.createElement('textarea');area.value=plain;area.style.position='fixed';area.style.opacity='0';
+  const focused=document.activeElement;let rich=false;
+  const onCopy=event=>{if(!event.clipboardData)return;event.clipboardData.setData('text/html',html);event.clipboardData.setData('text/plain',plain);event.preventDefault();rich=true;};
+  try{
+   document.body.append(area);area.select();document.addEventListener('copy',onCopy);
+   if(document.execCommand('copy')&&rich){toast(lang==='ar'?'تم نسخ الرد بالتنسيق':'Copied formatted response');return;}
+  }catch{}finally{document.removeEventListener('copy',onCopy);area.remove();focused?.focus?.();}
+  try{await navigator.clipboard.writeText(plain);toast(lang==='ar'?'تم نسخ Markdown فقط؛ المتصفح لم يسمح بالتنسيق':'Copied Markdown only; rich clipboard unavailable');}
+  catch{toast(t('copyFailed'));}
+ }
+}
 function workspaceLatestControl(feed){
  let button=document.getElementById('workspaceJumpLatest');
  if(!button){
@@ -1598,7 +1640,9 @@ async function refreshMessages(){
    const bar=document.createElement('div');bar.className='feed-actions';bar.setAttribute('role','group');bar.setAttribute('aria-label',lang==='ar'?'إجراءات الرسالة':'Message actions');
    if(row.role==='user'){const repeat=feedAction('repeat',shownText,row.attachments);repeat.disabled=Boolean(window.workspaceSubmissionBlocked?.());bar.append(repeat,feedAction('edit',shownText,row.attachments));}
    else if(previousPrompt){const regenerate=feedAction('regenerate',previousPrompt,previousAttachments);regenerate.disabled=window.workspaceSubmissionBlocked?.()||false;bar.append(regenerate);}
-   bar.append(feedAction('copy',row.role==='user'?shownText:row.text));
+   const copyReply=feedAction('copy',row.role==='user'?shownText:row.text);
+   if(row.role==='assistant')copyReply.onclick=()=>copyFormattedResponse(row.text,content);
+   bar.append(copyReply);
    if(row.id){
     const hide=feedAction('hide',row.text);hide.disabled=['submitted','waiting_approval'].includes(activeSession.execution_status);
     hide.onclick=async()=>{
