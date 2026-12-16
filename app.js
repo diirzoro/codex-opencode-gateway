@@ -1744,7 +1744,7 @@ const navigationReady=authReady.then(async()=>{
    if(['admin','owner'].includes(currentUser.role)){
      await page('adminPage');
      await window.restoreSavedAdminPanel?.(savedAdminPanel);
-   }else if(savedPage==='workspacePage'){
+   }else if(savedPage==='workspacePage'||(!savedPage&&currentUser.role==='guest')){
      await openWorkspaceAfterLogin();
    }else if(['connectionsPage','workspaceHomePage','onboarding'].includes(savedPage)){
      await page(savedPage);

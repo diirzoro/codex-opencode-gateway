@@ -197,3 +197,34 @@ def test_guest_can_resume_without_main_cookie_and_after_logout(guest_site, monke
         user.trial_ends_at = datetime.now(timezone.utc) - timedelta(seconds=1)
         db.commit()
     assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+
+
+def test_guest_resume_cookie_survives_browser_close_before_and_after_signout(guest_site):
+    marker = settings.session_cookie_name + "_guest_used"
+    with guest_client() as browser:
+        guest = start(browser)
+        request = {"source_type": "template", "template": "aden-cafe-demo", "project_name": "Aden Café"}
+        response = browser.post("/api/projects", json=request)
+        assert response.status_code == 201
+        workspace = f'/api/workspaces/{response.json()["workspace"]["id"]}'
+        persistent = {cookie.name: cookie for cookie in browser.cookies.jar if not cookie.discard}
+        assert set(persistent) == {marker}
+
+    with guest_client() as reopened:
+        reopened.cookies.jar.set_cookie(persistent[marker])
+        assert reopened.get("/api/auth/me").status_code == 401
+        assert start(reopened)["id"] == guest["id"]
+        assert reopened.get(workspace).status_code == 200
+        assert reopened.post("/api/auth/logout").status_code == 204
+        signed_out = {cookie.name: cookie for cookie in reopened.cookies.jar if not cookie.discard}
+        assert set(signed_out) == {marker}
+        assert signed_out[marker].expires == persistent[marker].expires
+        assert signed_out[marker].value != persistent[marker].value
+
+    with guest_client() as reopened:
+        reopened.cookies.jar.set_cookie(signed_out[marker])
+        assert reopened.get(workspace).status_code == 401
+        resumed = start(reopened)
+        assert resumed["id"] == guest["id"]
+        assert resumed["trial_ends_at"] == guest["trial_ends_at"]
+        assert reopened.get(workspace + "/preview").status_code == 200
