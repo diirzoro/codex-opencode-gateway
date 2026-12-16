@@ -1957,7 +1957,10 @@ class PreviewPackageApprovalIn(BaseModel):
 @router.get("/preview-library")
 def preview_library_inventory(_: User = Depends(require_admin)):
     from ..services import preview_shared_library
-    return preview_shared_library.inventory()
+    from ..services import preview_fonts
+    result = dict(preview_shared_library.inventory())
+    result['fonts'] = preview_fonts.inventory()
+    return result
 
 
 @router.get("/preview-package-requests")

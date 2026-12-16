@@ -138,3 +138,28 @@ def inline_google_fonts(body):
         except (OSError, ValueError, OverflowError, UnicodeError):
             return match.group(0)
     return GOOGLE_CSS.sub(replace, body)
+
+
+def inventory():
+    """Report installed approved families, never read or execute customer files."""
+    import stat
+    if FONT_ROOT.is_symlink() or not FONT_ROOT.is_dir():
+        return []
+    result = []
+    for slug, name in FAMILIES.items():
+        directory = FONT_ROOT / slug / "files"
+        if not _available(slug) or directory.is_symlink() or (FONT_ROOT / slug).is_symlink():
+            continue
+        count = size = 0
+        try:
+            for entry in directory.iterdir():
+                if not FONT_FILE.fullmatch(entry.name):
+                    continue
+                info = entry.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    count += 1
+                    size += info.st_size
+        except OSError:
+            continue
+        result.append({"name": name, "files": count, "bytes": size})
+    return result

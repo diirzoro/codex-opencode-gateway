@@ -240,7 +240,7 @@
   async function libraries(body,platform=false){
     if(!platform||!admin())return;
     const box=section(body,tr('Central package inventory','جرد المكتبة المركزية'));
-    const status=node('p'), entries=node('div'), search=node('input');
+    const status=node('p'), entries=node('div'), search=node('input'), fontList=node('div');
     status.setAttribute('role','status');search.type='search';
     search.placeholder=tr('Search name or version','البحث بالاسم أو الإصدار');
     search.setAttribute('aria-label',search.placeholder);
@@ -260,10 +260,16 @@
       const data=await api('/api/admin/preview-library');
       if(currentUser?.id!==owner||!body.contains(box))return;
       records=data.packages||[];
+      fontList.replaceChildren();
+      fontList.append(node('h3',tr('Installed font families','الخطوط المثبتة')));
+      const fontRows=node('div');
+      for(const font of data.fonts||[])row(fontRows,font.name,font.files+' WOFF2 · '+(font.bytes/1024).toFixed(1)+' KiB');
+      fontList.append(fontRows);
+      if(!data.fonts?.length)fontList.append(node('p',tr('No installed font families detected','لم يتم العثور على خطوط مثبتة')));
       status.textContent=data.available?tr('Archives: ','الأرشيفات: ')+data.archive_count+' · '+(data.bytes/1048576).toFixed(1)+' / '+(data.limit_bytes/1048576).toFixed(0)+' MiB · '+tr('Unidentified: ','غير معرّفة: ')+data.unidentified:tr('Library unavailable','المكتبة غير متاحة');
       show();
     }
-    box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries);
+    box.append(button(tr('Refresh inventory','تحديث الجرد'),refresh),status,search,entries,fontList);
     try{await refresh()}catch(error){status.textContent=error.message}
     if(currentUser?.id===owner&&body.contains(box))await previewPackageApprovals(body,refresh);
   }
