@@ -298,3 +298,9 @@
 - [PREVIEW_RESOURCE_GUARDS_2026-11-16.md](https://github.com/diirzoro/codex-opencode-gateway/blob/6dde3d408189d2a70f5804415df35f2cd7f4639a/docs/PREVIEW_RESOURCE_GUARDS_2026-11-16.md)
 - [REACT_AUTOBUILD_2026-11-17_AR.md](https://github.com/diirzoro/codex-opencode-gateway/blob/6dde3d408189d2a70f5804415df35f2cd7f4639a/docs/REACT_AUTOBUILD_2026-11-17_AR.md)
 - [REACT_PREBUILT_PREVIEW_2026-11-16.md](https://github.com/diirzoro/codex-opencode-gateway/blob/6dde3d408189d2a70f5804415df35f2cd7f4639a/docs/REACT_PREBUILT_PREVIEW_2026-11-16.md)
+
+### متابعة 16 ديسمبر 2026
+
+- أكد المالك ظهور إدارة المكتبات الجديدة في LIVE من لقطة الشاشة (186 أرشيفاً، 16 عائلة خطوط، 5 أرشيفات غير معرّفة). الجرد جزئي؛ لا يعد هذا إثباتاً لاختبارات الأمان أو تطابق SHA المنشور.
+- حُفظ إصلاح اعتماد قاعدة البيانات عند رفض الطلب في ee02c6b. أضيف منع صريح لمتصفح النموذج لجميع الأدوار في مسار Gateway، دون تغيير Pi Central أو متصفح العميل. أضيف فحص packageManager وpeerDependencies واختبار تجاهل الروابط الرمزية. لم تنفذ الاختبارات بعد.
+- تبقى سياسة توجيه جميع مسارات النماذج، والتحقق من الاختبارات والنشر والقبول، مفتوحة. لا تغيير في TEST أو الفوترة أو ملفات نشر Actions. النشر اليدوي بيد المالك.

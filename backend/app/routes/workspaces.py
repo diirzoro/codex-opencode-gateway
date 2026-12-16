@@ -632,30 +632,10 @@ def agent_preview(workspace_id: uuid.UUID, body: AgentPreviewRequest, request: R
     if not access["allowed"]:
         raise HTTPException(402, "Workspace access requires an active plan")
 
-    if login.user.role == "guest" and body.operation == "browse":
-        return {"state": "blocked", "reason": "guest_html_preview_in_workspace"}
+    # Model-controlled browsers are disabled for every role. Customer preview
+    # remains available through the existing isolated preview routes.
     if body.operation == "browse":
-        import json
-        from ..services import preview_access
-        from ..services.preview_worker_client import PreviewWorkerUnavailable
-        try:
-            steps = json.loads(body.browser_steps)
-        except ValueError as error:
-            raise HTTPException(422, "Invalid browser steps") from error
-        if not isinstance(steps, list) or len(steps) > 6:
-            raise HTTPException(422, "Invalid browser steps")
-        lease = preview_access._lease(workspace)
-        try:
-            return preview_runner._worker().request("browser", {
-                "job_id": str(workspace.id), "browser_lease": lease, "steps": steps,
-            })
-        except PreviewWorkerUnavailable as exc:
-            retryable_reasons = {
-                "not_running", "stale_preview_lease", "preview_capacity_reached",
-                "preview_host_headroom_insufficient",
-            }
-            reason = exc.code if exc.code in retryable_reasons else "preview_browser_unavailable"
-            return {"state": "blocked", "reason": reason}
+        return {"state": "blocked", "reason": "agent_browser_disabled"}
 
     from ..services import github_preview_jobs
     try:

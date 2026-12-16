@@ -40,6 +40,8 @@ def test_github_build_does_not_require_local_packages():
 @pytest.mark.parametrize("files", [
     {},
     {"package.json": b"[]"},
+    {"package.json": b'{"packageManager":42}'},
+    {"package.json": b'{"peerDependencies":{"example":42}}'},
     {"package.json": b'{"dependencies":{"example":42}}'},
     {"package.json": b"{}", "package-lock.json": b"{}"},
     {"package.json": b"{}", "package-lock.json": b'{"lockfileVersion":3}', "yarn.lock": b""},
@@ -56,3 +58,12 @@ def test_avif_relay_reference_is_idempotent():
     once = static.rewrite_references(original, "application/javascript", prefix)
     assert once == b'const logo="/preview/ticket/assets/logo.avif";'
     assert static.rewrite_references(once, "application/javascript", prefix) == once
+
+
+def test_inventory_ignores_symlink_archive(tmp_path):
+    target = tmp_path / "outside"
+    target.write_bytes(b"not an archive")
+    (tmp_path / ("a" * 64)).symlink_to(target)
+    result = library._inventory_cached(tmp_path, 0, 0)
+    assert result["archive_count"] == 0
+    assert result["packages"] == []
