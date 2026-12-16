@@ -561,7 +561,7 @@ const api=async(path,options={})=>{
 };
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),3500)}
 function clearAuthenticatedState(destination='authPage',options={}){
- const guestEnded=currentUser?.role==='guest'&&destination==='authPage';
+ const leavingGuest=currentUser?.role==='guest'&&destination==='authPage';
 
  if(!options.preserveEmailVerification)window.clearEmailCodeState?.();
  authenticationRevision++;for(const controller of authenticatedRequests)controller.abort();authenticatedRequests.clear();
@@ -578,16 +578,29 @@ function clearAuthenticatedState(destination='authPage',options={}){
  for(const row of $$('.signout-row'))row.remove();
  for(const select of $$('#agentSelect,#providerSelect,#modelSelect')){select.replaceChildren(new Option(select.id==='agentSelect'?(lang==='ar'?'افتراضي Pi':'Pi default'):'',''));select.disabled=true;}
  pendingIdea='';window.dispatchEvent(new Event('authentication-cleared'));updateNavigation();showPage(destination);
- if(guestEnded){
+ if(leavingGuest&&options.resumeGuest){
+   $('[data-auth-tab="login"]')?.click();
+   toast(lang==='ar'?'اضغط «جرّب كضيف» لاستعادة تجربتك قبل انتهاء الوقت.':'Choose “Try as guest” to resume before your trial expires.');
+ }else if(leavingGuest){
    $('[data-auth-tab="register"]')?.click();
    apiMessage('registerMessage', lang==='ar'?'انتهت جلسة الضيف. أنشئ حسابًا لمواصلة العمل.':'Your guest session ended. Create an account to continue.');
  }
 }
-window.logoutSession=async()=>{try{
-  // End Pi's own browser session without sending logout through Python.
-  await fetch('/native-direct/api/logout',{method:'POST',credentials:'same-origin',signal:AbortSignal.timeout(3000)}).catch(()=>{});
-  await api('/api/auth/logout',{method:'POST',signal:AbortSignal.timeout(5000)});
-}finally{clearAuthenticatedState();}};
+window.logoutSession=async()=>{
+  const guest=currentUser?.role==='guest';
+  try{
+    await fetch('/native-direct/api/logout',{method:'POST',credentials:'same-origin',signal:AbortSignal.timeout(3000)}).catch(()=>{});
+    await api('/api/auth/logout',{method:'POST',signal:AbortSignal.timeout(5000)});
+  }catch(error){
+    if(guest){
+      toast(error.message);
+      return;
+    }
+    clearAuthenticatedState();
+    throw error;
+  }
+  clearAuthenticatedState('authPage',{resumeGuest:guest});
+};
 window.workspaceRetentionNotice=cache=>{
  if(!cache)return '';
  const ar=lang==='ar',github=cache.scope==='github_working_copy';

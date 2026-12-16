@@ -39,6 +39,7 @@ def guest_site(tmp_path, monkeypatch):
     monkeypatch.setattr(management, "_ai_guest_default", lambda db: {
         "provider_id": "opencode", "model_id": "default-free",
     })
+    monkeypatch.setattr(management, "_ai_pi_invalidate", lambda *args, **kwargs: None)
     native = []
     monkeypatch.setattr(guest_workspace, "purge_native", lambda user, projects: native.append((user, projects)))
     try:
@@ -109,9 +110,10 @@ def test_guest_workspaces_are_private_and_expire_in_one_hour(guest_site):
     assert second.get(second_path + "/preview").status_code == 200
     assert first.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
     assert second.post("/api/auth/logout").status_code == 204
-    assert not second_root.exists()
+    assert second_root.is_dir()
     assert second.get(second_path).status_code == 401
-    assert second.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+    assert start(second)["id"] == person[1]["id"]
+    assert second.get(second_path + "/preview").status_code == 200
 
 
 def test_guest_availability_defaults_closed(monkeypatch):
@@ -140,16 +142,21 @@ def test_stale_login_cookie_does_not_block_guest_start(guest_site):
         db.execute(update(AuthSession).where(AuthSession.token_hash == hash_session_token(raw))
                    .values(last_seen_at=stamp - timedelta(minutes=16)))
         db.commit()
-    assert start(client)["role"] == "guest"
+    guest = start(client)
+    assert guest["role"] == "guest"
     assert client.post("/api/auth/logout").status_code == 204
-    assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+    assert start(client)["id"] == guest["id"]
 
     unknown = guest_client()
     unknown.cookies.set(settings.session_cookie_name, "nonexistent-old-cookie")
     assert start(unknown)["role"] == "guest"
 
 
-def test_guest_can_resume_without_main_cookie_and_cannot_restart_after_logout(guest_site):
+def test_guest_can_resume_without_main_cookie_and_after_logout(guest_site, monkeypatch):
+    engine, _, _ = guest_site
+    invalidations = []
+    monkeypatch.setattr(management, "_ai_pi_invalidate",
+                        lambda user_id, **kwargs: invalidations.append((user_id, kwargs)))
     client = guest_client()
     marker = settings.session_cookie_name + "_guest_used"
     client.cookies.set(marker, "1", domain="gateway.example", path="/")
@@ -160,5 +167,33 @@ def test_guest_can_resume_without_main_cookie_and_cannot_restart_after_logout(gu
     assert resumed["id"] == guest["id"]
     assert resumed["trial_ends_at"] == guest["trial_ends_at"]
 
+    old_token = client.cookies.get(settings.session_cookie_name)
     assert client.post("/api/auth/logout").status_code == 204
+    assert str(invalidations[0][0]) == guest["id"]
+    assert invalidations[0][1]["revoke_login"] is True
+    assert client.get("/api/auth/me").status_code == 401
+
+    resume_token = client.cookies.get(marker)
+    old_client = guest_client()
+    old_client.cookies.set(settings.session_cookie_name, old_token)
+    old_client.cookies.set(marker, old_token)
+    assert old_client.get("/api/auth/me").status_code == 401
+    assert old_client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+
+    monkeypatch.setattr(management, "_ai_guest_default", lambda db: None)
+    assert guest_client().post("/api/auth/guest", json={"language": "ar"}).status_code == 503
+    resumed = start(client)
+    assert resumed["id"] == guest["id"]
+    assert resumed["trial_ends_at"] == guest["trial_ends_at"]
+    assert client.cookies.get(settings.session_cookie_name) != old_token
+    reused = guest_client()
+    reused.cookies.set(marker, resume_token)
+    assert reused.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
+
+    assert client.post("/api/auth/logout").status_code == 204
+    assert invalidations[0][1]["session_id"] != invalidations[1][1]["session_id"]
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.username == guest["username"]))
+        user.trial_ends_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
     assert client.post("/api/auth/guest", json={"language": "ar"}).status_code == 410
