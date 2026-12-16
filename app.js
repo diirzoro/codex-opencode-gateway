@@ -1548,7 +1548,14 @@ async function refreshMessages(){
      shownText=offset<0?(lang==='ar'?'طلب تحليل المشروع':'Project analysis request'):
        shownText.slice(offset+boundary.length);
    }
-   const content=textElement('div',shownText,'message-content');if(row.role==='assistant'&&hasText)renderAgentText(content,shownText,row.id);node.append(content);
+   // Place user bubbles by the first strong letter of the actual prompt,
+   // never by the interface language or an avatar's initial.
+   if(row.role==='user'){
+     const first=shownText.match(/\p{L}/u)?.[0]||'';
+     const rtl=first?/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(first):lang==='ar';
+     node.dir=rtl?'rtl':'ltr';node.dataset.promptDirection=node.dir;
+   }
+   const content=textElement('div',shownText,'message-content');content.dir=row.role==='user'?node.dir:'auto';if(row.role==='assistant'&&hasText)renderAgentText(content,shownText,row.id);node.append(content);
    // Never promote a model's textual claim into a verified file operation.
    // Real Pi toolCall/toolResult activity is displayed separately.
    if(nativeIncremental&&row.role==='assistant'&&hasText&&!presentation.activity.length&&

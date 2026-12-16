@@ -321,9 +321,27 @@
     }
     return {supported:false,items:[]};
   }
+  function orderedMessages(messages){
+    // The event stream and the history snapshot may deliver children before
+    // their parent. Sort by creation time and enforce known parent edges.
+    const ordered=messages.map((m,index)=>({m,index})).sort((a,b)=>{
+      const x=a.m.info?.time?.created,y=b.m.info?.time?.created;
+      return Number.isFinite(x)&&Number.isFinite(y)&&x!==y?x-y:a.index-b.index;
+    }).map(x=>x.m);
+    const byId=new Map(ordered.map(m=>[m.info?.id,m])), emitted=new Set(), visiting=new Set(), result=[];
+    function visit(m){
+      const id=m.info?.id;if(emitted.has(m)||visiting.has(m))return;
+      visiting.add(m);
+      const parent=m.info?.role==='assistant'&&byId.get(m.info?.parentID);
+      if(parent?.info?.role==='user'&&parent.info.id!==id)visit(parent);
+      visiting.delete(m);emitted.add(m);result.push(m);
+    }
+    for(const m of ordered)visit(m);
+    return result;
+  }
   function display(messages,row){
     if(!Array.isArray(messages))throw Error('Invalid native message snapshot');
-    return messages.map(m=>{
+    return orderedMessages(messages).map(m=>{
       // Preserve Pi text verbatim. Tool activity is sourced exclusively
       // from native tool parts, never guessed from or appended to chat text.
       const parts=Array.isArray(m.parts)?m.parts:[];
