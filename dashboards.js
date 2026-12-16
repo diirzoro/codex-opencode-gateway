@@ -3887,7 +3887,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   function keepSendingPreview(){
     if(!sendingPreview)return;
     if(currentUser?.id!==sendingPreview.owner||activeWorkspace?.id!==sendingPreview.workspaceId||(sendingPreview.sessionId&&activeSession?.id!==sendingPreview.sessionId)){clearSendingPreview();return;}
-    const delivered=[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>!sendingPreview.existingIds.has(node.dataset.messageId)&&node.querySelector('.message-content')?.textContent===sendingPreview.text);
+    const delivered=Boolean(sendingPreview.messageID)&&[...q('agentFeed').querySelectorAll('.user-bubble[data-message-id]')].some(node=>node.dataset.messageId===sendingPreview.messageID);
     if(delivered){clearSendingPreview();return;}
     if(!sendingPreview.node.isConnected)q('agentFeed').append(sendingPreview.node);
   }
@@ -3903,6 +3903,11 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   // Keep one clearly unconfirmed preview without affecting request IDs/retries.
   new MutationObserver(()=>{keepSendingPreview();keepBudgetChoice();}).observe(q('agentFeed'),{childList:true});
   window.addEventListener('authentication-cleared',clearBudgetChoice);
+  window.addEventListener('native-prompt-identified',event=>{
+    if(sendingPreview&&sendingPreview.sessionId===event.detail?.sessionId){
+      sendingPreview.messageID=event.detail.messageID;keepSendingPreview();
+    }
+  });
   window.addEventListener('authentication-cleared',clearSendingPreview);
   async function submitPending(){
     if(!pendingSubmission||sending)return;
@@ -4047,7 +4052,8 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
           await refreshMessageQueue();
           return {accepted:true,queued:true};
         }
-        if(sendingPreview){const note=sendingPreview.node.querySelector('.sending-preview-status');if(note)note.textContent=tr('Received by Pi','استلمها Pi');}
+        clearSendingPreview();
+        await refreshMessages();
         if(!receipt?.settled&&!submissionStatus.dataset.piProviderError&&
            submissionStatus.textContent===tr('Sending directly to Pi…','جارٍ الإرسال مباشرة إلى Pi…')){
           submissionStatus.textContent=piLiveActivity.hidden?
