@@ -165,12 +165,16 @@ def start(db, user, workspace, *, fresh=False, limits=None, prebuilt=False, exte
                "uploaded": project.source_type != "github", "frontend_digest": digest}
         if github_node:
             job['artifact_kind'] = 'node_postgres'
-            if not job['uploaded']:
-                sha = revision(workspace)
-                # The installed customer workflow only builds static frontends.
-                # Verify the linked repository and revision, then use the approved platform snapshot.
+        if not job["uploaded"]:
+            # A preview must include the customer's actual edited source.
+            # A linked repository workflow cannot build uncommitted changes.
+            # For that case verify the linked repository and branch HEAD, then
+            # send the already consented exact snapshot to the central runner.
+            dirty = bool(workspaces.git(workspace, "status", "--porcelain", "--untracked-files=all").stdout.strip())
+            if dirty or github_node:
+                sha = workspaces.git(workspace, "rev-parse", "HEAD").stdout.strip()
                 build.build_target(db, user, project, sha=sha, source_directory=directory, require_workflow=False)
-                job['uploaded'] = True
+                job["uploaded"] = True
         if not job["uploaded"]:
             sha = revision(workspace)
             try:
