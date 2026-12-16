@@ -926,7 +926,15 @@
       else failed();
     });
   }
-  async function send(id,{text,providerID,modelID,agent,variant,files=[],budget=null}){
+  const sendLocks=new Map();
+  async function send(id,payload){
+    const key=owner()+':'+id;
+    if(sendLocks.has(key))throw Error(label('Submission already in progress.','الإرسال جارٍ بالفعل.'));
+    const lock={};sendLocks.set(key,lock);
+    try{return await sendOnce(id,payload);}
+    finally{if(sendLocks.get(key)===lock)sendLocks.delete(key);}
+  }
+  async function sendOnce(id,{text,providerID,modelID,agent,variant,files=[],budget=null}){
     const row=await context(id);
     if(!activeProject||!activeWorkspace||!activeSession||
        String(row.project_id)!==String(activeProject.id)||
@@ -952,6 +960,7 @@
     if(!opened)throw Error(label('Pi event stream did not connect. Request not sent.','لم يتصل بث Pi المباشر. لم يُرسل الطلب.'));
     const bytes=new Uint8Array(14);crypto.getRandomValues(bytes);const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
     const messageID='msg_'+((BigInt(Date.now())*4096n)&0xffffffffffffn).toString(16).padStart(12,'0')+Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');
+    window.dispatchEvent(new CustomEvent('native-prompt-identified',{detail:{sessionId:id,messageID}}));
     // LIVE browser guidance only; actual execution restrictions remain server-side.
     // Never alter a budget-approved prompt or a guest/TEST session.
     const guidance=location.origin==='https://opencode-gateway.codes'&&!budget&&currentUser?.role!=='guest'
@@ -1050,7 +1059,7 @@
     }
     // Pi continues on the server after navigation or browser disconnect.
     void window.refreshWorkspaceQueue?.();
-    return {queued:receipt?.queued===true,handled:receipt?.handled===true,
+    return {messageID,queued:receipt?.queued===true,handled:receipt?.handled===true,
       pending:receipt?.pending||0,unavailableImages:receipt?.unavailableImages||0,settled:['idle','failed'].includes(statuses.get(id))};
   }
   // Native owns both cancellation and subsequent execution. Never touch another session.
