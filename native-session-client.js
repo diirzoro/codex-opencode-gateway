@@ -339,6 +339,10 @@
     for(const m of ordered)visit(m);
     return result;
   }
+  const legacyPreviewPolicy='Gateway preview policy: use HTML for simple static projects, or Vite-compatible React for built frontends; approved Node/PostgreSQL profile for dynamic apps. Declare dependencies in package.json with one matching lockfile. All non-HTML builds run in GitHub Actions, never install or build on VPS. Prefer bundled local assets, relative URLs and local /api endpoints. External runtime network and privileged commands are unavailable. Do not bypass sandbox or approval. A missing runtime package requires administrator approval.\n\n';
+  function visibleUserPrompt(text){
+    return text.startsWith(legacyPreviewPolicy)?text.slice(legacyPreviewPolicy.length):text;
+  }
   function display(messages,row){
     if(!Array.isArray(messages))throw Error('Invalid native message snapshot');
     return orderedMessages(messages).map(m=>{
@@ -352,7 +356,7 @@
       // Use the original flag, not text/regex heuristics that could erase a prompt.
       const actualText=parts.filter(p=>p.type==='text'&&!p.ignored&&!(m.info.role==='user'&&p.synthetic===true)).map(p=>p.text||'').join('');
       const failureText=m.info?.error?window.nativeDirectTest?.classifyError(m.info.error)?.message||'':'';
-      return {id:m.info.id,role:m.info.role,text:actualText||failureText,activity,
+      return {id:m.info.id,role:m.info.role,text:m.info.role==='user'?visibleUserPrompt(actualText||failureText):(actualText||failureText),activity,
         ...(m.info.error?{state:m.info.error.name==='MessageAbortedError'?'cancelled':'failed'}:{}),attachments:parts.filter(p=>p.type==='file').map(p=>({name:typeof p.filename==='string'?p.filename.split(/[\\/]/).at(-1)||'Attachment':'Attachment',mime:p.mime}))};
     });
   }
