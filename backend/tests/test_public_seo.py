@@ -77,6 +77,31 @@ def test_crawl_metadata_matches_the_public_routes():
             assert page.alternates == {lang: SITE + path for lang, path in localized_routes.items()}
 
 
+
+@pytest.mark.parametrize("path", [
+    "/?signup=1&lang=en",
+    "/?login=1",
+    "/index.html?signup=1&template=aden-cafe-demo",
+])
+def test_auth_entry_variants_are_crawlable_but_not_indexable(path):
+    client = TestClient(app)
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["x-robots-tag"] == "noindex, follow"
+    assert PageMetadata(response.text).canonical == SITE + "/"
+    cached = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+    assert cached.status_code == 304
+    assert cached.headers["x-robots-tag"] == "noindex, follow"
+
+
+def test_public_pages_keep_their_indexing_policy():
+    client = TestClient(app)
+    for path in ("/", "/?lang=en", "/?signup=0", *GUIDES.values(), *DEMOS.values(), CAFE):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "x-robots-tag" not in response.headers
+    assert "Disallow: /api/" in client.get("/robots.txt").text.splitlines()
+
 def test_seo_routes_respect_explicit_public_boundary(monkeypatch):
     gateway = "https://gateway.example"
     preview = "https://preview.example"

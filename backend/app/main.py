@@ -176,6 +176,8 @@ async def browser_boundary(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     elif request.url.path in {"/", "/index.html"}:
         response.headers["Cache-Control"] = "no-cache"
+        if any(request.query_params.get(flag) == "1" for flag in ("signup", "login")):
+            response.headers["X-Robots-Tag"] = "noindex, follow"
     elif request.url.path.lstrip("/") in _VERSIONED_ASSETS:
         name = request.url.path.lstrip("/")
         response.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
