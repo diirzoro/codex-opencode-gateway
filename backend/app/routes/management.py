@@ -73,6 +73,11 @@ def send_customer_feedback(data: CustomerFeedback, user: User = Depends(require_
     return {"accepted": True, "id": reference}
 
 
+@router.api_route("/support/resend/webhook", methods=["GET", "HEAD"], include_in_schema=False)
+async def resend_webhook_crawl_response():
+    return Response(headers={"X-Robots-Tag": "noindex"})
+
+
 @router.post("/support/resend/webhook")
 async def receive_resend_email(request: Request, db: Session = Depends(get_db)):
     from sqlalchemy.dialects.postgresql import insert

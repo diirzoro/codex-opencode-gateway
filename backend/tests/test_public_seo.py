@@ -5,12 +5,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services import admin_email_config
 from app.services.workspaces import template_files
 
 SITE = "https://opencode-gateway.codes"
 GUIDES = {"ar": "/ar/project-preview", "en": "/en/project-preview"}
 DEMOS = {"ar": "/ar/demo", "en": "/en/demo"}
 CAFE = "/ar/aden-cafe/"
+RESEND_WEBHOOK = "/api/support/resend/webhook"
 
 
 class PageMetadata(HTMLParser):
@@ -100,7 +102,34 @@ def test_public_pages_keep_their_indexing_policy():
         response = client.get(path)
         assert response.status_code == 200
         assert "x-robots-tag" not in response.headers
-    assert "Disallow: /api/" in client.get("/robots.txt").text.splitlines()
+    robots_rules = client.get("/robots.txt").text.splitlines()
+    assert "Disallow: /api/" in robots_rules
+    assert [rule for rule in robots_rules if rule.startswith("Allow: /api/")] == [
+        f"Allow: {RESEND_WEBHOOK}$",
+    ]
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_resend_webhook_crawl_response_does_not_use_webhook_configuration(method, monkeypatch):
+    def unexpected_config_read(db):
+        pytest.fail("A crawl request must not access webhook configuration")
+
+    monkeypatch.setattr(admin_email_config, "read", unexpected_config_read)
+    response = TestClient(app).request(method, RESEND_WEBHOOK)
+    assert response.status_code == 200
+    assert response.content == b""
+    assert response.headers["x-robots-tag"] == "noindex"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_resend_webhook_post_still_requires_a_signature(monkeypatch):
+    monkeypatch.setattr(admin_email_config, "read", lambda db: {
+        "resend_webhook_secret": "whsec_dGVzdC1zaWduaW5nLWtleQ==",
+    })
+    response = TestClient(app).post(RESEND_WEBHOOK, json={"type": "email.received"})
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid webhook signature"
+
 
 def test_seo_routes_respect_explicit_public_boundary(monkeypatch):
     gateway = "https://gateway.example"
