@@ -434,11 +434,8 @@ if [[ "$pi_update_needed" == 1 ]]; then
   pi_source_touched=1
 fi
 
-# Synchronize the existing isolated worker before publishing the Gateway code.
-# The worker refresh is offline, idempotent and validates its own protocol.
-# Do not launch another worker, change Docker networking or pull any image.
-[[ -f "$RELEASE/deploy/refresh-preview-worker-release.sh" ]] || exit 8
-sudo_operator /usr/bin/bash "$RELEASE/deploy/refresh-preview-worker-release.sh" "$RELEASE/backend/app"
+# The preview worker has a separate release lifecycle. LIVE keeps its existing
+# worker connection and leaves worker code, services and resource limits untouched.
 
 # Replace the entire legacy OpenCode source, not just changed files.
 # Preserve only production environment, databases, project/runtime state, and keys.
