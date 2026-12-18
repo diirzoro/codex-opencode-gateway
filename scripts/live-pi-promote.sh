@@ -4,11 +4,13 @@
 set -euo pipefail
 umask 077
 
-# One-time LIVE activation, also reused by normal LIVE promotion below.
+# One-time activation is separate. Routine releases may only verify isolation.
 # Existing units/config only; no per-customer or additional service.
-if [[ "${1:-}" == --activate-client-isolation ]]; then
+if [[ "${1:-}" == --activate-client-isolation || "${1:-}" == --verify-client-isolation ]]; then
   [[ $(id -u) -eq 0 ]] || { echo 'Run this activation with sudo'; exit 2; }
-  /usr/bin/python3 - <<'PY_ACTIVATE'
+  /usr/bin/python3 - "$1" <<'PY_ACTIVATE'
+import sys
+verify_only = sys.argv[1] == '--verify-client-isolation'
 import hashlib,json,os,re,secrets,shutil,stat,subprocess,tempfile,time
 from pathlib import Path
 from urllib.request import Request,urlopen
@@ -114,6 +116,7 @@ try:
     entries.sort(key=lambda row:(row[0],row[2]))
     updated=struct.pack('<I',2)+b''.join(struct.pack('<HHI',*row) for row in entries)
     if 'raw' not in locals() or raw!=updated:
+        require(not verify_only, 'LIVE helper ACL requires separate operator maintenance')
         os.setxattr(helper_fd,'system.posix_acl_access',updated)
         print('LIVE_GIT_HELPER_ACCESS_READY=1; existing service UID only; no group expansion.')
 finally:os.close(helper_fd)
@@ -135,6 +138,7 @@ def activation_is_current():
 if activation_is_current():
     print('CLIENT_ISOLATION_ALREADY_ACTIVE=1; LIVE settings retained; no extra restart or tool probe.')
     raise SystemExit(0)
+require(not verify_only, 'LIVE isolation requires separate operator maintenance')
 changes={}
 p=live/'.env'
 changes[p]=replace_env(p.read_text(),{'PI_PROJECT_SANDBOX':'1',
@@ -250,7 +254,7 @@ sudo_operator() {
 # Fail before touching LIVE if the source, existing service, or Pi socket is missing.
 [[ -d "$APP" && ! -L "$APP" && -d "$RELEASE" && ! -L "$RELEASE" ]] ||
   { echo "LIVE/release root missing or unsafe" >&2; exit 3; }
-[[ -f "$APP/.env" && -x "$APP/.venv/bin/python" && -f "$RELEASE/backend/app/main.py" &&
+[[ -f "$APP/.env" && ! -L "$APP/.env" && -f "$RELEASE/scripts/verify-live-recovery.py" && -x "$APP/.venv/bin/python" && -f "$RELEASE/backend/app/main.py" &&
    -f "$RELEASE/integration/pi-central.mjs" &&
    -f "$RELEASE/ops/native-direct/nginx-live.conf" &&
    -f "$RELEASE/backend/requirements.txt" ]] ||
@@ -263,121 +267,24 @@ sudo_operator /usr/bin/systemctl is-active --quiet pi-central.service ||
 sudo_operator /usr/bin/systemctl is-active --quiet opencode-gateway.service ||
   { echo "LIVE Gateway is not active" >&2; exit 4; }
 
-# Resolve the file actually executed by the existing shared Pi service. LIVE
-# source synchronization alone does not update a separate /home/tahir/pi-test
-# runtime. Do not guess a checkout, change ExecStart or replace the SDK.
-pi_pid="$(sudo_operator /usr/bin/systemctl show pi-central.service -p MainPID --value)"
-pi_file="$("$APP/.venv/bin/python" - "$pi_pid" <<'PY'
-import sys
-from pathlib import Path
-pid = int(sys.argv[1])
-assert pid > 0, 'Pi process is unavailable'
-proc = Path('/proc') / str(pid)
-args = (proc / 'cmdline').read_bytes().split(b'\0')
-files = [Path(arg.decode()) for arg in args if arg and Path(arg.decode()).name == 'pi-central.mjs']
-assert len(files) == 1, 'Cannot identify the existing Pi entry point'
-p = files[0]
-if not p.is_absolute():
-    p = (proc / 'cwd').resolve() / p
-p = p.resolve(strict=True)
-assert p.is_file() and str(p).startswith('/home/tahir/'), 'Unexpected Pi entry point'
-assert '\n' not in str(p), 'Invalid Pi entry point'
-print(p)
-PY
-)"
-pi_update_needed=0
-cmp -s "$pi_file" "$RELEASE/integration/pi-central.mjs" || pi_update_needed=1
-read -r pi_uid pi_gid pi_mode < <(stat -c '%u %g %a' "$pi_file")
-pi_backup=
-pi_source_touched=0
-pi_restart_attempted=0
-rollback=
-preview_rollback=
-preview_updated=
-install_pi_file() {
-  local source="$1" staged
-  staged="$(sudo_operator /usr/bin/mktemp "${pi_file}.release.XXXXXX")" || return 1
-  if ! sudo_operator /usr/bin/install -o "$pi_uid" -g "$pi_gid" -m "$pi_mode" "$source" "$staged" ||
-     ! sudo_operator /usr/bin/mv -fT -- "$staged" "$pi_file"; then
-    sudo_operator /usr/bin/rm -f -- "$staged" || true
-    return 1
-  fi
+# This path only ships Gateway changes. A global Nginx dump, syntax check
+# or reload would also read unrelated virtual hosts. Leave the proxy intact.
+verify_live_boundary() {
+  local code
+  sudo_operator /usr/bin/cmp -s "$SNIPPET" "$RELEASE/ops/native-direct/nginx-live.conf" ||
+    { echo "LIVE snippet drift requires separate maintenance" >&2; exit 4; }
+  cmp -s "$APP/integration/pi-central.mjs" "$RELEASE/integration/pi-central.mjs" ||
+    { echo "Shared Pi source change requires separate maintenance" >&2; exit 4; }
+  sudo_operator /usr/bin/bash "$RELEASE/scripts/live-pi-promote.sh" --verify-client-isolation
+  curl -q -fsS --noproxy '*' --max-time 5 --unix-socket "$PI_SOCKET" http://localhost/health >/dev/null
+  local origin=https://opencode-gateway.codes
+  local -a local_https=(--noproxy '*' --resolve opencode-gateway.codes:443:127.0.0.1 --max-time 10)
+  code="$(curl -q -sS "${local_https[@]}" -o /dev/null -w '%{http_code}' "$origin/api/health")"
+  [[ "$code" == 200 ]] || { echo "LIVE health check failed" >&2; exit 4; }
+  code="$(curl -q -sS "${local_https[@]}" -o /dev/null -w '%{http_code}' "$origin/native-direct/api/session")"
+  [[ "$code" == 401 ]] || { echo "LIVE Pi authentication boundary failed" >&2; exit 4; }
 }
-finish_release() {
-  local result=$?
-  trap - EXIT
-  if [[ "$result" != 0 && "$pi_source_touched" == 1 && -n "$pi_backup" ]]; then
-    echo "Release failed; restoring the previous shared Pi entry point" >&2
-    if install_pi_file "$pi_backup"; then
-      if [[ "$pi_restart_attempted" == 1 ]]; then
-        sudo_operator /usr/bin/systemctl restart pi-central.service ||
-          echo "Pi recovery requires operator attention; private backup retained" >&2
-      fi
-    else
-      echo "Pi source recovery requires operator attention; private backup retained" >&2
-    fi
-  fi
-  [[ -z "$rollback" ]] || rm -f -- "$rollback"
-  [[ -z "$preview_rollback" ]] || rm -f -- "$preview_rollback"
-  [[ -z "$preview_updated" ]] || rm -f -- "$preview_updated"
-  exit "$result"
-}
-trap finish_release EXIT
-
-# Confirm the LIVE host actually loads the existing production-only snippet.
-nginx_before="$(sudo_operator /usr/sbin/nginx -T 2>/dev/null)"
-if ! grep -Fq "configuration file $SNIPPET:" <<< "$nginx_before"; then
-  echo "LIVE virtual host does not include the expected Nginx snippet" >&2
-  exit 4
-fi
-unset nginx_before
-
-# The isolated preview host has its own method allowlist. Forward API methods
-# to the Gateway so its existing ticket, origin and API-route checks can run.
-preview_vhost="$(realpath -e /etc/nginx/sites-enabled/zz-opencode-preview-test)"
-case "$preview_vhost" in
-  /etc/nginx/sites-available/*|/etc/nginx/sites-enabled/zz-opencode-preview-test) ;;
-  *) echo "Unexpected preview Nginx configuration path" >&2; exit 4 ;;
-esac
-preview_rollback="$(mktemp)"
-preview_updated="$(mktemp)"
-sudo_operator /usr/bin/cat "$preview_vhost" > "$preview_rollback"
-"$APP/.venv/bin/python" - "$preview_rollback" "$preview_updated" <<'PY_NGINX_PREVIEW'
-from pathlib import Path
-import re
-import sys
-
-source = Path(sys.argv[1]).read_text()
-if not re.search(r"(?m)^\s*server_name\s+preview-test\.opencode-gateway\.codes\s*;", source):
-    raise SystemExit("Unexpected preview virtual host")
-locations = list(re.finditer(r"(?m)^([ \t]*)location\s+/preview/\s*\{[^\n]*\n", source))
-if len(locations) != 1:
-    raise SystemExit("Expected one existing preview proxy location")
-location = locations[0]
-end = re.search(r"(?m)^" + re.escape(location[1]) + r"\}[ \t]*(?:#.*)?$", source[location.end():])
-if end is None:
-    raise SystemExit("Cannot identify the end of the preview proxy location")
-start, stop = location.end(), location.end() + end.start()
-block = source[start:stop]
-allowed = ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")
-allowlists = (
-    (r"(?m)^[ \t]*limit_except[ \t]+([A-Z \t]+)(?=\{)", None),
-    (r"""(?m)^[ \t]*if\s*\(\s*\$request_method\s*!~\*?\s*["']?\^\(([A-Z|]+)\)\$["']?\s*\)\s*\{\s*return\s+403\s*;\s*\}""", "|"),
-)
-matches = [(rule, separator) for pattern, separator in allowlists
-           for rule in re.finditer(pattern, block)]
-if len(matches) != 1:
-    raise SystemExit("Expected one existing preview method allowlist")
-rule, separator = matches[0]
-methods = rule[1].split(separator)
-if "GET" not in methods or any(method not in allowed for method in methods):
-    raise SystemExit("Unexpected preview method allowlist")
-replacement = (separator or " ").join(dict.fromkeys((*methods, *allowed[2:])))
-if separator is None:
-    replacement += " "
-Path(sys.argv[2]).write_text(source[:start] + block[:rule.start(1)] + replacement +
-                            block[rule.end(1):] + source[stop:])
-PY_NGINX_PREVIEW
+verify_live_boundary
 
 # Validate production identity without printing database credentials or secrets.
 "$APP/.venv/bin/python" - "$APP/.env" <<'PY'
@@ -406,40 +313,32 @@ PY
   set -a
   . "$APP/.env"
   set +a
-  command -v pg_dump >/dev/null || {
-    echo "pg_dump unavailable; refusing to migrate LIVE without a backup" >&2
-    exit 5
-  }
+  verifier="$RELEASE/scripts/verify-live-recovery.py"
+  python_live="$APP/.venv/bin/python"
+  "$python_live" "$verifier" approved "$LIVE_PI_SOURCE_SHA"
   backup_dir="$APP/backups"
-  install -d -m 700 "$backup_dir"
   backup_path="$backup_dir/pre-live-$(date -u +%Y%m%dT%H%M%SZ)-${LIVE_PI_SOURCE_SHA:0:12}.dump"
-  pg_url="${DATABASE_URL/postgresql+psycopg:\/\//postgresql:\/\/}"
-  pg_dump --format=custom --file="$backup_path" "$pg_url"
-  [[ -s "$backup_path" ]] || {
-    echo "LIVE PostgreSQL backup is empty; refusing to deploy" >&2
-    exit 5
-  }
+  # Never replace an existing archive, even on an immediate retry.
+  set -o noclobber
+  "$python_live" "$verifier" dump "$LIVE_PI_SOURCE_SHA" > "$backup_path"
+  [[ -s "$backup_path" ]] || { echo "Empty database backup" >&2; exit 5; }
   chmod 600 "$backup_path"
   sha256sum "$backup_path" > "$backup_path.sha256"
+  sha256sum --check --status "$backup_path.sha256"
   chmod 600 "$backup_path.sha256"
-  echo "LIVE_PRE_DEPLOY_DATABASE_BACKUP_OK (private dump retained under $backup_dir)"
+  read -r digest _ < "$backup_path.sha256"
+  "$python_live" "$verifier" fresh "$LIVE_PI_SOURCE_SHA" "$backup_path" "$digest"
+  # Long dumps must not outlive the release-specific authorization.
+  "$python_live" "$verifier" approved "$LIVE_PI_SOURCE_SHA"
+  echo "LIVE_PRE_DEPLOY_DATABASE_BACKUP_OK (archive verified and retained privately)"
 )
-
-if [[ "$pi_update_needed" == 1 ]]; then
-  pi_backup="$(mktemp "$APP/backups/pi-central-before-${LIVE_PI_SOURCE_SHA:0:12}.XXXXXX")"
-  cat "$pi_file" > "$pi_backup"
-  chmod 600 "$pi_backup"
-  # rsync below may itself replace this file when ExecStart points into APP.
-  # Retain recovery before that happens, as well as for a separate Pi runtime.
-  pi_source_touched=1
-fi
 
 # The preview worker has a separate release lifecycle. LIVE keeps its existing
 # worker connection and leaves worker code, services and resource limits untouched.
 
 # Replace the entire legacy OpenCode source, not just changed files.
 # Preserve only production environment, databases, project/runtime state, and keys.
-rsync -a --delete \
+rsync -a --delete --exclude='/integration/pi-central.mjs' \
   --exclude='.git/' --exclude='.github/' \
   --exclude='.env' --exclude='.env.*' --exclude='.venv/' \
   --exclude='runtime/' --exclude='workspaces/' --exclude='state/' \
@@ -500,7 +399,7 @@ print("LIVE Pi native selectors set; payment, email and database values preserve
 PY
 
 # Gateway is the existing Python administrative backend; it never processes Pi
-# prompts. Shared Pi is updated below only when its actual source differs.
+# prompts. The shared runtime stays in place.
 "$APP/.venv/bin/python" -m pip install --disable-pip-version-check -q -r "$APP/backend/requirements.txt"
 (
   set -a
@@ -551,85 +450,9 @@ if ! curl -fsS --max-time 10 --connect-timeout 3 --retry 15 \
   exit 8
 fi
 
-# Update the existing LIVE snippet and isolated preview method allowlist. Keep temporary copies only
-# long enough to restore it if validation or reload fails.
-rollback="$(mktemp)"
-chmod 600 "$rollback"
-sudo_operator /usr/bin/cat "$SNIPPET" > "$rollback"
-restore_nginx() {
-  sudo_operator /usr/bin/install -m 644 "$rollback" "$SNIPPET"
-  sudo_operator /usr/bin/install -m 644 "$preview_rollback" "$preview_vhost"
-  sudo_operator /usr/sbin/nginx -t >/dev/null
-  sudo_operator /usr/bin/systemctl reload nginx
-}
-if ! sudo_operator /usr/bin/install -m 644 "$RELEASE/ops/native-direct/nginx-live.conf" "$SNIPPET" ||
-   ! sudo_operator /usr/bin/install -m 644 "$preview_updated" "$preview_vhost"; then
-  restore_nginx
-  exit 6
-fi
-if ! sudo_operator /usr/sbin/nginx -t; then
-  restore_nginx
-  echo "New LIVE Nginx configuration rejected; original restored" >&2
-  exit 6
-fi
-if ! sudo_operator /usr/bin/systemctl reload nginx; then
-  restore_nginx
-  echo "LIVE Nginx reload failed; original restored" >&2
-  exit 7
-fi
-
-# A deliberately invalid public ticket must reach the Gateway and be rejected.
-# Without this check a healthy homepage can hide a blocked browser preflight.
-preview_probe="$(mktemp)"
-preview_methods_ok=0
-for attempt in {1..5}; do
-  if curl -sS --max-time 5 --resolve preview-test.opencode-gateway.codes:443:127.0.0.1 \
-      -X OPTIONS -H 'Origin: null' -H 'Access-Control-Request-Method: POST' \
-      -H 'Access-Control-Request-Headers: content-type' -o "$preview_probe" \
-      https://preview-test.opencode-gateway.codes/preview/diagnostic-invalid-ticket/api/auth/login &&
-     grep -Fq 'Preview access expired' "$preview_probe"; then
-    preview_methods_ok=1
-    break
-  fi
-  sleep 1
-done
-rm -f -- "$preview_probe"
-if [[ "$preview_methods_ok" != 1 ]]; then
-  restore_nginx
-  echo "Preview preflight did not reach the Gateway; original Nginx configuration restored" >&2
-  exit 7
-fi
-
-# Activate the same source in the existing shared Pi runtime. No service unit,
-# SDK package, environment flag, workflow, payment setting or project is edited.
-if [[ "$pi_update_needed" == 1 ]]; then
-  install_pi_file "$RELEASE/integration/pi-central.mjs"
-  pi_restart_attempted=1
-  sudo_operator /usr/bin/systemctl restart pi-central.service
-  sudo_operator /usr/bin/systemctl is-active --quiet pi-central.service
-  # A missing Unix socket during startup is ENOENT, which curl's TCP
-  # --retry-connrefused does not retry. Allow the existing service to bind it.
-  pi_ready=0
-  for attempt in {1..15}; do
-    if curl -fsS --max-time 3 --unix-socket "$PI_SOCKET" \
-      http://localhost/health >/dev/null 2>&1; then
-      pi_ready=1
-      break
-    fi
-    sleep 1
-  done
-  [[ "$pi_ready" == 1 ]] || { echo "Pi did not finish startup; restoring its previous source" >&2; exit 9; }
-fi
-cmp -s "$pi_file" "$RELEASE/integration/pi-central.mjs" || {
-  echo "The shared Pi runtime does not match the deployed release" >&2
-  exit 9
-}
-echo "SHARED_PI_SOURCE_DEPLOYED revision=$LIVE_PI_SOURCE_SHA updated=$pi_update_needed"
-
-# One global activation for present/future LIVE customers. The action returns
-# immediately when the effective configuration is already active. TEST
-# Gateway/source is neither inspected nor modified by this action.
-sudo_operator /usr/bin/bash "$APP/scripts/live-pi-promote.sh" --activate-client-isolation
+# No proxy or shared runtime writes to roll back. Check the existing LIVE
+# route again through local TLS before reporting a successful deployment.
+verify_live_boundary
 
 unset sudo_password
 echo "LIVE_PI_GATEWAY_DEPLOYED revision=$LIVE_PI_SOURCE_SHA gateway=8000 db=opencode_gateway shared_pi=release-matched"
