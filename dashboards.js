@@ -2316,6 +2316,7 @@ details.append(textElement('summary',tr('Tool activity','نشاط الأدوات
   let previewRevision=0,previewResourceMode=null;
   function setPreviewState(state){
     previewPanel.dataset.state=state;
+    if(currentUser?.role==='guest' && ['blocked','ready','error'].includes(state))inviteFeedback(previewPanel,true);
     const control=(id,disabled)=>{const button=previewActions.querySelector('#'+id);if(button)button.disabled=disabled;};
     control('startWorkspacePreview',state==='loading');
     control('refreshWorkspacePreview',state==='loading');

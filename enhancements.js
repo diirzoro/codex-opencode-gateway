@@ -2930,8 +2930,53 @@ window.renderGithubConfirmation=function(root,status,refresh){
     }
   }
   const afPreviousReports=ADMIN_LOADERS.reports;
+  window.addEventListener('authentication-cleared',()=>document.getElementById('visitorCounts')?.remove());
+  async function loadVisitorCounts(days=7){
+    document.getElementById('visitorCounts')?.remove();
+    if(currentUser?.role!=='owner')return;
+    const panel=document.querySelector('[data-admin-panel="reports"]');
+    const box=el('section','admin-section');
+    box.id='visitorCounts';box.style.cssText='min-width:0;overflow-wrap:anywhere';
+    panel.querySelector('.page-head').after(box);
+    box.append(el('h2','',tr('Visitor analytics','إحصاءات الزيارات')));
+    for(const n of [1,7,30]){
+      const b=el('button','button small'+(days===n?'':' ghost'),n===1?tr('Today','اليوم'):tr('Last '+n+' days',n===7?'آخر ٧ أيام':'آخر ٣٠ يومًا'));
+      b.onclick=()=>loadVisitorCounts(n);b.style.margin='4px';box.append(b);
+    }
+    const status=el('p','',tr('Loading…','جارٍ التحميل…'));box.append(status);
+    try{
+      const data=await api('/api/admin/traffic?days='+days,{cache:'no-store'});
+      const missing=tr('Unavailable','غير متاح');
+      const values=Object.values(data.series).filter(n=>n!==null);
+      status.textContent=tr('Public page views','مشاهدات الصفحات العامة')+' · '+
+        (values.length?values.reduce((a,b)=>a+b):missing)+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
+      box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
+        el('p','',tr('Refreshed ','آخر تحديث ')+data.refreshed),
+        el('small','',tr('30 days. Repeats count, not unique people. Partial days, filters and outages can affect totals. Countries are approximate.','الحفظ ٣٠ يومًا. تتكرر المشاهدات للشخص نفسه. قد تؤثر الأيام الجزئية والتصفية والانقطاعات على الأعداد. الدول تقريبية.')));
+      const names=new Intl.DisplayNames([lang],{type:'region'});
+      const labels={internal:tr('Internal','داخلي'),external:tr('External','خارجي'),unknown:tr('Direct or unknown','مباشر أو غير معروف')};
+      function list(title,items,format=x=>x,sort=true){
+        const group=el('details');group.open=true;
+        group.append(el('summary','',title));box.append(group);
+        const rows=Object.entries(items);
+        if(sort)rows.sort((a,b)=>b[1]-a[1]);
+        if(!rows.length)group.append(el('p','',values.length?tr('None recorded','لا توجد نتائج مسجّلة'):missing));
+        for(const [key,count] of rows){
+          const row=el('div');row.style.cssText='display:flex;justify-content:space-between;gap:8px;padding:5px 0';
+          row.append(el('bdi','',format(key)),el('strong','',count??missing));group.append(row);
+        }
+      }
+      list(tr('Countries','الدول'),data.countries,k=>k==='--'?tr('Unknown','غير معروف'):names.of(k));
+      list(tr('Top pages','أكثر الصفحات مشاهدة'),data.pages);
+      list(tr('Sources','المصادر'),data.sources,k=>labels[k]);
+      list(tr('Optional responses','الإجابات الاختيارية'),data.answers,k=>tr(...previewAnswers[k]));
+      list(tr('Daily views','المشاهدات اليومية'),data.series,undefined,false);
+    }catch{
+      status.textContent=tr('Data unavailable. Select a period to retry.','البيانات غير متاحة. اختر الفترة لإعادة المحاولة.');
+    }
+  }
   ADMIN_LOADERS.reports=async function(){
-    await Promise.all([afPreviousReports(), afRenderReports().catch(() => {
+    await Promise.all([loadVisitorCounts(),afPreviousReports(), afRenderReports().catch(() => {
       document.getElementById('afSavedReports')?.append(textElement('p', tr('Could not load saved filters.', 'تعذّر تحميل الفلاتر المحفوظة.')));
     })]);
   };

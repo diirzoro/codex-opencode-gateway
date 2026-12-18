@@ -2132,3 +2132,79 @@ navigationReady.then(async()=>{
 
 Object.assign(copy.en,{adminCreateCustomer:"Create customer"});
 Object.assign(copy.ar,{adminCreateCustomer:"إنشاء حساب عميل"});
+
+// Count only the resolved public landing, never the shared shell during auth restoration.
+function publicPulse(choice){
+  return fetch('/api/public/pulse',{body:choice,
+    method:'POST',credentials:'omit',referrerPolicy:'no-referrer',keepalive:true,signal:AbortSignal.timeout(10000),redirect:'error'
+  });
+}
+navigationReady.then(()=>{
+  if(currentUser || window.passwordRecoveryActive || location.search || location.hash || navigator.webdriver ||
+     !['/','/index.html'].includes(location.pathname) ||
+     !document.querySelector('#landing.active') || document.querySelector('#authPage.active'))return;
+  const source=!document.referrer?'unknown':
+    new URL(document.referrer).origin===location.origin?'internal':'external';
+  return publicPulse(source);
+}).catch(()=>{});
+
+const previewAnswers={
+  worked:['Preview worked','اشتغلت المعاينة'],
+  start:['Getting started','بدء التجربة'],
+  build:['Building the project','إنشاء المشروع'],
+  preview:['Opening preview','فتح المعاينة'],
+  other:['Something else','سبب آخر']
+};
+let feedbackClosed=false;
+function inviteFeedback(host,attempt=false){
+  if(feedbackClosed || !host)return;
+  const existing=host.querySelector('.preview-question');
+  if(existing && (!attempt || existing.open))return;
+  existing?.remove();
+  const box=document.createElement('details');
+  box.className='preview-question';
+  box.style.cssText='width:100%;max-width:32rem;margin:12px auto;padding:8px;box-sizing:border-box;font-size:14px;line-height:1.6;overflow-wrap:anywhere';
+  const label=(en,ar)=>lang==='ar'?ar:en;
+  const add=(tag,value)=>{
+    const node=document.createElement(tag);
+    node.textContent=value;box.append(node);return node;
+  };
+  add('summary',attempt?label('How was the preview?','كيف كانت المعاينة؟'):
+    label('Tried it? Share feedback (optional)','جرّبت الموقع؟ شاركنا رأيك (اختياري)')).style.cursor='pointer';
+  add('p',label('Did you get to a working preview? If not, what got in your way?','هل وصلت للمعاينة؟ وإذا وقفت عند خطوة، إيش اللي عطّلك؟'));
+  add('small',label('Choose one to submit. No personal data, API keys or project code.','اختر إجابة لإرسالها. لا تشارك بيانات شخصية أو مفاتيح API أو كود المشروع.'));
+  add('br','');
+  const status=document.createElement('span');
+  status.setAttribute('role','status');
+  function close(){
+    feedbackClosed=true;
+    document.querySelectorAll('.preview-question').forEach(node=>node.remove());
+  }
+  for(const [key,pair] of Object.entries(previewAnswers)){
+    const button=add('button',label(...pair));
+    button.type='button';button.className='button ghost small';button.style.margin='4px';
+    button.onclick=async()=>{
+      const buttons=box.querySelectorAll('button');
+      buttons.forEach(b=>b.disabled=true);
+      status.textContent=label('Sending…','جارٍ الإرسال…');
+      try{
+        const result=await publicPulse(key);
+        if(result.status!==204)throw Error();
+        box.after(status);close();
+        status.textContent=label('Thanks for your feedback!','شكرًا لمشاركتك!');
+      }catch{
+        status.textContent=label('Submission unconfirmed. Try again later.','لم يتأكد الإرسال. حاول لاحقًا.');
+        buttons.forEach(b=>b.disabled=false);
+      }
+    };
+  }
+  const skip=add('button',label('Skip','تخطّي'));
+  skip.type='button';skip.className='button ghost small';skip.onclick=close;
+  box.append(status);host.append(box);
+}
+const welcomeFeedback=document.createElement('div');
+document.getElementById('projectPreviewGuide')?.after(welcomeFeedback);
+inviteFeedback(welcomeFeedback);
+new MutationObserver(()=>{
+  welcomeFeedback.replaceChildren();inviteFeedback(welcomeFeedback);
+}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
