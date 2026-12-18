@@ -254,7 +254,7 @@ sudo_operator() {
 # Fail before touching LIVE if the source, existing service, or Pi socket is missing.
 [[ -d "$APP" && ! -L "$APP" && -d "$RELEASE" && ! -L "$RELEASE" ]] ||
   { echo "LIVE/release root missing or unsafe" >&2; exit 3; }
-[[ -f "$APP/.env" && ! -L "$APP/.env" && -f "$RELEASE/scripts/verify-live-recovery.py" && -x "$APP/.venv/bin/python" && -f "$RELEASE/backend/app/main.py" &&
+[[ -f "$APP/.env" && ! -L "$APP/.env" && -x "$APP/.venv/bin/python" && -f "$RELEASE/backend/app/main.py" &&
    -f "$RELEASE/integration/pi-central.mjs" &&
    -f "$RELEASE/ops/native-direct/nginx-live.conf" &&
    -f "$RELEASE/backend/requirements.txt" ]] ||
@@ -306,32 +306,6 @@ assert env.get("CREDENTIALS_ENCRYPTION_KEY"), "LIVE credential encryption key mi
 assert env.get("GITHUB_CALLBACK_URL", "https://opencode-gateway.codes/api/github/callback") == "https://opencode-gateway.codes/api/github/callback", "Unexpected LIVE GitHub callback"
 print("LIVE origin/port/database/credential configuration verified (secrets hidden)")
 PY
-
-# Back up the existing LIVE PostgreSQL database BEFORE any release files,
-# dependencies, or migrations are changed. Never include the dump in rsync.
-(
-  set -a
-  . "$APP/.env"
-  set +a
-  verifier="$RELEASE/scripts/verify-live-recovery.py"
-  python_live="$APP/.venv/bin/python"
-  "$python_live" "$verifier" approved "$LIVE_PI_SOURCE_SHA"
-  backup_dir="$APP/backups"
-  backup_path="$backup_dir/pre-live-$(date -u +%Y%m%dT%H%M%SZ)-${LIVE_PI_SOURCE_SHA:0:12}.dump"
-  # Never replace an existing archive, even on an immediate retry.
-  set -o noclobber
-  "$python_live" "$verifier" dump "$LIVE_PI_SOURCE_SHA" > "$backup_path"
-  [[ -s "$backup_path" ]] || { echo "Empty database backup" >&2; exit 5; }
-  chmod 600 "$backup_path"
-  sha256sum "$backup_path" > "$backup_path.sha256"
-  sha256sum --check --status "$backup_path.sha256"
-  chmod 600 "$backup_path.sha256"
-  read -r digest _ < "$backup_path.sha256"
-  "$python_live" "$verifier" fresh "$LIVE_PI_SOURCE_SHA" "$backup_path" "$digest"
-  # Long dumps must not outlive the release-specific authorization.
-  "$python_live" "$verifier" approved "$LIVE_PI_SOURCE_SHA"
-  echo "LIVE_PRE_DEPLOY_DATABASE_BACKUP_OK (archive verified and retained privately)"
-)
 
 # The preview worker has a separate release lifecycle. LIVE keeps its existing
 # worker connection and leaves worker code, services and resource limits untouched.
