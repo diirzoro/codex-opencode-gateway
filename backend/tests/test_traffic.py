@@ -104,3 +104,14 @@ def test_public_shell_and_arabic_font(site):
     assert font.headers["content-type"] == "font/woff2"
     assert font.content.startswith(b"wOF2")
     assert site.get("/assets/fonts/OFL-NotoSansArabic.txt").status_code == 404
+
+
+def test_campaign_names_only_and_mixed_sensitive_queries(site, monkeypatch):
+    owner(monkeypatch)
+    for query in ("utm_source=sample-source&utm_campaign=sample-campaign", "fbclid=sample-click",
+                  "utm_medium=social&code=unused", "ref=sample&qa=1", "utm_id=1&login=1",
+                  "utm_source=sample&github=1", "utm_campaign=sample&state=unused"):
+        site.get("/ar/demo?" + query, headers={"sec-fetch-dest": "document"})
+    report = site.get("/api/admin/traffic")
+    assert report.json()["pages"] == {"/ar/demo": 2}
+    assert "sample" not in report.text

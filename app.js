@@ -1,5 +1,14 @@
 const $=(q,root=document)=>root.querySelector(q), $$=(q,root=document)=>[...root.querySelectorAll(q)];
 const landingQuery = new URLSearchParams(location.search);
+// Snapshot before OAuth and verification handlers clear URL fragments.
+// Only parameter names affect eligibility. Values never enter the counter.
+const publicEntryKeys = new Set([
+  'utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id',
+  'utm_source_platform','utm_creative_format','utm_marketing_tactic',
+  'gclid','gbraid','wbraid','fbclid','msclkid','ttclid','igshid','igsh','ref','source','lang'
+]);
+const publicLandingEntry = !location.hash &&
+  [...landingQuery.keys()].every(key=>publicEntryKeys.has(key.toLowerCase()));
 const signupRequested = landingQuery.get('signup') === '1';
 let adenCafeRequested = signupRequested && landingQuery.get('template') === 'aden-cafe-demo';
 const signupLanguage = signupRequested && ['ar', 'en'].includes(landingQuery.get('lang'))
@@ -2140,7 +2149,7 @@ function publicPulse(choice){
   });
 }
 navigationReady.then(()=>{
-  if(currentUser || window.passwordRecoveryActive || location.search || location.hash || navigator.webdriver ||
+  if(currentUser || window.passwordRecoveryActive || !publicLandingEntry || location.hash || navigator.webdriver ||
      !['/','/index.html'].includes(location.pathname) ||
      !document.querySelector('#landing.active') || document.querySelector('#authPage.active'))return;
   const source=!document.referrer?'unknown':

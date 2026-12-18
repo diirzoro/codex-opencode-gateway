@@ -19,6 +19,12 @@ from .dependencies import require_admin
 router = APIRouter(include_in_schema=False)
 ADEN = ZoneInfo("Asia/Aden")
 PAGES = {"/ar/project-preview", "/en/project-preview", "/ar/demo", "/en/demo", "/ar/aden-cafe/"}
+# Keep aligned with publicEntryKeys in app.js. Never persist parameter values.
+PUBLIC_ENTRY_KEYS = frozenset("""
+utm_source utm_medium utm_campaign utm_term utm_content utm_id
+utm_source_platform utm_creative_format utm_marketing_tactic
+gclid gbraid wbraid fbclid msclkid ttclid igshid igsh ref source lang
+""".split())
 CHOICES = {"worked", "start", "build", "preview", "other"}
 ISO = frozenset("""
 AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ
@@ -85,7 +91,7 @@ def record(request, page, source):
 
 def public_document(request, page):
     if (request.method != "GET" or request.headers.get("sec-fetch-dest") != "document"
-            or request.url.query or excluded(request)):
+            or excluded(request) or any(key.lower() not in PUBLIC_ENTRY_KEYS for key in request.query_params)):
         return
     try:
         host = urlsplit(request.headers.get("referer", "")).hostname
