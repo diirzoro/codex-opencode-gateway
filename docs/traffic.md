@@ -16,3 +16,21 @@ Country is Unknown by default. Only set GATEWAY_TRUSTED_CLIENT_COUNTRY_MMDB to a
 * Roll back application and assets together, unset the MMDB path, then downgrade to 0055_homepage_item_archive only if removing the counters is intended. Downgrade permanently discards the aggregate table.
 
 Run python -m pytest tests/test_traffic.py from backend with the usual test DATABASE_URL (PostgreSQL format). Tests override storage with disposable SQLite and exercise the migration.
+
+## Isolated verification and staging checks
+
+Use a fresh disposable PostgreSQL 16 cluster bound only to loopback. Name its empty database opencode_gateway_test as required by migration 0037. Never point these checks at a shared service. Set DATABASE_URL to that local database using postgresql+psycopg, WORKSPACE_ROOT and RUNTIME_ROOT to temporary directories and GATEWAY_GUEST_WORKSPACE=1. From backend run:
+
+    python -m alembic upgrade head
+    python -m alembic downgrade 0055_homepage_item_archive
+    python -m alembic upgrade head
+    python -m alembic current
+    python -m pytest -q tests/test_traffic.py tests/test_guest_workspace.py
+
+The pytest fixtures use SQLite. For PostgreSQL integration, run the following separately against the migrated app using the guest default and Pi invalidation stubs from test_guest_workspace.py. Disable lifespan background jobs and invoke traffic.maintain() once. Use temporary User and AuthSession fixtures as in that test with roles owner and admin, leaving require_user and require_admin unchanged.
+
+1. GET /api/admin/traffic as owner (200), ordinary admin (403), anonymous (401) and via a new /api/auth/guest session (403). Expect six unavailable days and one zero before traffic.
+2. Use a synthetic Country MMDB with one global /32 mapped to YE. Pass that address twice via a test ASGI scope and pass an unmapped address and loopback once each. GET /ar/demo with Sec-Fetch-Dest document and a conflicting CF-IPCountry. Expect YE 2 and Unknown 2, with only day, bucket, country, source and n in public_counts.
+3. On the local HTTP fixture only, set COOKIE_SECURE=false. At 360×800 mark all browser requests X-Gateway-QA. Choose Try as guest → Aden Café → Continue → Create project. Open the sidebar → Preview → Start preview. Verify the café inside the iframe, expand feedback and skip. The preview should remain ready and the four public counts unchanged.
+
+At the real proxy verify both IPv4 and IPv6 paths for the HTML guides and /api/public/pulse. Confirm direct origin access is blocked, only trusted proxy hops can set the effective client, and client-supplied forwarding and country headers cannot change results. Compare controlled requests from known regions on isolated staging against expected country buckets without logging addresses. Verify missing mappings produce Unknown, no request bodies are logged, dynamic reports bypass caches and the proxy forwards Origin and Sec-Fetch headers. Keep country mapping disabled until verified.

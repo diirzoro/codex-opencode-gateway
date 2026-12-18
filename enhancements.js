@@ -2952,7 +2952,7 @@ window.renderGithubConfirmation=function(root,status,refresh){
         (values.length?values.reduce((a,b)=>a+b):missing)+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
       box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
         el('p','',tr('Refreshed ','آخر تحديث ')+data.refreshed),
-        el('small','',tr('30 days. Repeats count, not unique people. Partial days, filters and outages can affect totals. Countries are approximate.','الحفظ ٣٠ يومًا. تتكرر المشاهدات للشخص نفسه. قد تؤثر الأيام الجزئية والتصفية والانقطاعات على الأعداد. الدول تقريبية.')));
+        el('small','',tr('30 days. Each refresh counts again. These totals do not measure sessions or unique visitors. Partial days, filters and outages can affect totals. Countries are approximate.','الحفظ ٣٠ يومًا. كل تحديث للصفحة يُحتسب مشاهدة جديدة. لا تقيس هذه الأرقام عدد الجلسات أو الزوار الفريدين. قد تؤثر الأيام الجزئية والتصفية والانقطاعات على الأعداد. الدول تقريبية.')));
       const names=new Intl.DisplayNames([lang],{type:'region'});
       const labels={internal:tr('Internal','داخلي'),external:tr('External','خارجي'),unknown:tr('Direct or unknown','مباشر أو غير معروف')};
       function list(title,items,format=x=>x,sort=true){
