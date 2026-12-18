@@ -205,7 +205,7 @@
   }
 
   window.syncGatewayNotifications = () => {
-    const user = typeof currentUser === 'undefined' ? null : currentUser;
+    const user = typeof currentUser === 'undefined' || currentUser?.role === 'guest' ? null : currentUser;
     if (user?.id !== account?.id || user?.role !== account?.role) {
       account?.pending?.abort();
       account?.session.abort();

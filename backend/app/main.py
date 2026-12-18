@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from urllib.parse import urlsplit
-from .routes import admin, auth, locations, profile
+from .routes import traffic, admin, auth, locations, profile
 from .routes import workspaces, github, dashboard, plans, billing, management, homepage
 from .services import workspace_cache, customer_lifecycle, preview_access
 from .routes import preview_public, native_sessions, payment_gateways
@@ -16,7 +16,7 @@ from .config import settings
 
 async def retention_maintenance():
     # Retention bookkeeping must not delay the HTML shell or authentication.
-    for initialize in (workspace_cache.initialize, customer_lifecycle.initialize):
+    for initialize in (traffic.maintain, workspace_cache.initialize, customer_lifecycle.initialize):
         try:
             await asyncio.to_thread(initialize)
         except Exception:
@@ -42,7 +42,7 @@ async def retention_maintenance():
             catalog_ready = await refresh_pi_catalog()
             next_catalog_check = time.monotonic() + (3600 if catalog_ready else 900)
         from .services import email_notifications, github as github_service, registration_drafts
-        for job in (customer_lifecycle.archive_due, email_notifications.sweep,
+        for job in (traffic.maintain, customer_lifecycle.archive_due, email_notifications.sweep,
                     github_service.expire_pending_authorizations, registration_drafts.sweep):
             try:
                 await asyncio.to_thread(job)
@@ -93,6 +93,7 @@ app.include_router(billing.router)
 app.include_router(payment_gateways.router)
 app.include_router(management.router)
 app.include_router(homepage.router)
+app.include_router(traffic.router)
 
 @app.get("/api/health")
 def health(): return {"status": "ok"}
@@ -131,6 +132,8 @@ async def browser_boundary(request: Request, call_next):
         if origin and (urlsplit(origin).scheme, urlsplit(origin).netloc) != (request.url.scheme, request.url.netloc):
             return JSONResponse({"detail": "Cross-site request denied"}, status_code=403)
     response = await call_next(request)
+    if response.status_code == 200 and request.url.path in traffic.PAGES:
+        await asyncio.to_thread(traffic.public_document, request, request.url.path)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     # Correlate failed Preview documents/assets without recording URLs, query
@@ -222,6 +225,7 @@ for url, name in {"/": "index.html", "/index.html": "index.html", "/app.js": "ap
 
 # Public discovery files and localized guides, independent of project preview routes.
 for url, (name, media_type) in {
+    "/assets/fonts/noto-sans-arabic-regular.woff2": ("assets/fonts/noto-sans-arabic-regular.woff2", "font/woff2"),
     "/robots.txt": ("public/robots.txt", "text/plain"),
     "/sitemap.xml": ("public/sitemap.xml", "application/xml"),
     "/ar/project-preview": ("public/guides/project-preview-ar.html", "text/html"),
