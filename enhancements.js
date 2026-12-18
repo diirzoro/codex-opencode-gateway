@@ -2932,68 +2932,88 @@ window.renderGithubConfirmation=function(root,status,refresh){
   const afPreviousReports=ADMIN_LOADERS.reports;
   const previousOverviewWithIntegrations=ADMIN_LOADERS.overview;
   window.addEventListener('authentication-cleared',()=>{
-    document.querySelectorAll('[data-visitor-counts]').forEach(box=>box.remove());
+    document.querySelector('[data-visitor-counts]')?.remove();
   });
-  async function loadVisitorCounts(view,days=1){
-    const panel=document.querySelector('#adminPage [data-admin-panel="'+view+'"]');
+  async function loadVisitorCounts(){
+    const panel=document.querySelector('#adminPage [data-admin-panel="overview"]');
     panel?.querySelector('[data-visitor-counts]')?.remove();
     if(!panel||!['admin','owner'].includes(currentUser?.role))return;
     const box=el('section','admin-section');
-    box.dataset.visitorCounts=view;box.style.cssText='min-width:0;overflow-wrap:anywhere';
+    box.dataset.visitorCounts='overview';
     panel.querySelector('.page-head').after(box);
-    box.append(el('h2','',tr('Visitor analytics','إحصاءات الزيارات')));
-    if(view==='overview'){
-      box.append(afBtn(tr('Full visitor report','عرض تقرير الزيارات'),()=>setAdminView('reports'),'button small'));
-    }else{
-      for(const n of [1,7,30]){
-        const b=el('button','button small'+(days===n?'':' ghost'),n===1?tr('Today','اليوم'):tr('Last '+n+' days',n===7?'آخر ٧ أيام':'آخر ٣٠ يومًا'));
-        b.onclick=()=>loadVisitorCounts(view,n);b.style.margin='4px';box.append(b);
-      }
-    }
+    const header=el('header');
+    const title=el('h2','',tr('Visitor analytics','إحصاءات الزيارات'));
+    title.id='visitorCountsTitle';
+    header.append(title,afBtn(tr('Refresh','تحديث'),loadVisitorCounts,'button small'));
+    box.append(header);
     const status=el('p','',tr('Loading…','جارٍ التحميل…'));
     status.setAttribute('role','status');box.append(status);
     try{
-      const data=await api('/api/admin/traffic?days='+days,{cache:'no-store'});
-      const missing=tr('Unavailable','غير متاح');
-      const values=Object.values(data.series).filter(n=>n!==null);
-      const total=values.length?values.reduce((a,b)=>a+b):missing;
-      status.textContent=days===1
-        ?tr('Public page views today','مشاهدات الصفحات العامة اليوم')+' · '+total
-        :tr('Public page views','مشاهدات الصفحات العامة')+' · '+total+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
-      if(view==='reports')box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
-        el('p','',tr('Refreshed ','آخر تحديث ')+data.refreshed),
-        el('small','',tr('Each page refresh counts as another view. Visitor regions are approximate.','كل تحديث للصفحة يُحتسب مشاهدة جديدة. مناطق الزيارات تقريبية.')));
-      const regionNames={
+      const data=await api('/api/admin/traffic/summary',{cache:'no-store'});
+      const countFormat=new Intl.NumberFormat(lang);
+      const dateFormat=new Intl.DateTimeFormat(lang,{
+        timeZone:'UTC',calendar:'gregory',year:'numeric',month:'short',day:'numeric'
+      });
+      const formatDate=day=>dateFormat.format(new Date(day+'T00:00:00Z'));
+      const labels=[
+        tr('Period','الفترة'),
+        tr('Page views','مشاهدات الصفحات'),
+        tr('Approximate regions','المناطق التقريبية')
+      ];
+      const periods={
+        today:tr('Today','اليوم'),month:tr('This month','هذا الشهر'),year:tr('This year','هذه السنة')
+      };
+      const regions={
         middle_east:tr('Middle East','الشرق الأوسط'),africa:tr('Africa','أفريقيا'),
         europe:tr('Europe','أوروبا'),americas:tr('Americas','الأمريكيتان'),
         asia:tr('Rest of Asia','بقية آسيا'),oceania:tr('Oceania','أوقيانوسيا'),
-        other:tr('Other regions','مناطق أخرى'),unknown:tr('Unknown','غير معروف')
+        other:tr('Other regions','مناطق أخرى'),
+        unknown:tr('Location unavailable','الموقع غير متاح')
       };
-      function list(title,items,format=x=>x,sort=true){
-        const group=el('details');group.open=true;
-        group.append(el('summary','',title));box.append(group);
-        const rows=Object.entries(items);
-        if(sort)rows.sort((a,b)=>b[1]-a[1]);
-        if(!rows.length)group.append(el('p','',values.length?tr('None recorded','لا توجد نتائج مسجّلة'):missing));
-        for(const [key,count] of rows){
-          const row=el('div');row.style.cssText='display:flex;justify-content:space-between;gap:8px;padding:5px 0';
-          row.append(el('bdi','',format(key)),el('strong','',count??missing));group.append(row);
+      const listFormat=new Intl.ListFormat(lang,{type:'unit'});
+      const wrapper=el('div','table-wrap admin-responsive-table');
+      const table=el('table');
+      table.setAttribute('aria-labelledby',title.id);
+      const heading=el('tr');
+      for(const label of labels){
+        const cell=el('th','',label);cell.scope='col';heading.append(cell);
+      }
+      const head=el('thead'),body=el('tbody');
+      head.append(heading);table.append(head,body);wrapper.append(table);
+      for(const [key,label] of Object.entries(periods)){
+        const total=data[key];
+        const row=el('tr');row.dataset.trafficPeriod=key;
+        const dateLabel=formatDate(total.end);
+        const periodLabel=total.start===total.end?dateLabel:formatDate(total.start)+' – '+dateLabel;
+        const period=el('div','',label);
+        period.append(el('br'),el('small','',periodLabel));
+        if(total.observed_since&&total.days_observed<total.days_in_period){
+          const coverage=countFormat.format(total.days_observed)+' / '+countFormat.format(total.days_in_period);
+          period.append(el('br'),el('small','',tr('Days with data','الأيام التي تتوفر عنها بيانات')+' '+coverage));
         }
+        const views=el('strong','',total.views===null
+          ?tr('No data','لا توجد بيانات')
+          :countFormat.format(total.views));
+        const breakdown=Object.entries(total.regions)
+          .sort(([first,a],[second,b])=>Number(first==='unknown')-Number(second==='unknown')||b-a)
+          .map(([region,count])=>(regions[region]||regions.unknown)+' '+countFormat.format(count));
+        const locations=el('span','',breakdown.length?listFormat.format(breakdown):'—');
+        [period,views,locations].forEach((value,index)=>{
+          const cell=el('td');cell.dataset.label=labels[index];cell.append(value);row.append(cell);
+        });
+        body.append(row);
       }
-      list(tr('Visitor regions','مناطق الزيارات'),data.regions,k=>regionNames[k]||regionNames.unknown);
-      if(view==='reports'){
-        list(tr('Daily views','المشاهدات اليومية'),data.series,undefined,false);
-      }
+      status.textContent=tr('Aden time · Includes visits without signing in','بتوقيت عدن · تشمل المشاهدات دون تسجيل الدخول');
+      box.append(wrapper);
     }catch{
       status.textContent=tr('Visitor analytics are unavailable.','إحصاءات الزيارات غير متاحة.');
-      box.append(afBtn(tr('Retry','إعادة المحاولة'),()=>loadVisitorCounts(view,days),'button small'));
     }
   }
   ADMIN_LOADERS.overview=async function(){
-    await Promise.all([previousOverviewWithIntegrations(),loadVisitorCounts('overview')]);
+    await Promise.all([previousOverviewWithIntegrations(),loadVisitorCounts()]);
   };
   ADMIN_LOADERS.reports=async function(){
-    await Promise.all([loadVisitorCounts('reports'),afPreviousReports(), afRenderReports().catch(() => {
+    await Promise.all([afPreviousReports(), afRenderReports().catch(() => {
       document.getElementById('afSavedReports')?.append(textElement('p', tr('Could not load saved filters.', 'تعذّر تحميل الفلاتر المحفوظة.')));
     })]);
   };

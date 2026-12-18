@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import Body, APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..database import SessionLocal, get_db
@@ -95,8 +95,10 @@ def increment(db, bucket, region="", source="", n=1):
 
 
 def maintain():
+    end = today()
+    cutoff = min(end.replace(month=1, day=1), end - timedelta(days=29))
     with SessionLocal() as db:
-        db.execute(text("DELETE FROM public_counts WHERE day < :start"), {"start": today()-timedelta(days=29)})
+        db.execute(text("DELETE FROM public_counts WHERE day < :start"), {"start": cutoff})
         increment(db, "coverage", n=0)
 
 
@@ -179,3 +181,44 @@ def report(response: Response, days: int = 7, db=Depends(get_db)):
                 groups[name][value] = groups[name].get(value, 0) + n
     return dict(series=series, refreshed=now.isoformat(timespec="seconds"),
                 since=min(history, default=None), **groups)
+
+
+@router.get("/api/admin/traffic/summary", dependencies=[Depends(require_admin)])
+def summary(response: Response, db=Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    end = today()
+    starts = {
+        "today": end,
+        "month": end.replace(day=1),
+        "year": end.replace(month=1, day=1),
+    }
+    totals = {
+        period: {"start": str(start), "end": str(end), "views": None, "regions": {},
+                 "days_in_period": (end - start).days + 1}
+        for period, start in starts.items()
+    }
+    observed = {period: set() for period in starts}
+    rows = db.execute(text("""
+        SELECT day, country, SUM(n)
+        FROM public_counts
+        WHERE day BETWEEN :start AND :end AND bucket NOT IN :answers
+        GROUP BY day, country
+    """).bindparams(bindparam("answers", expanding=True)),
+        {"start": starts["year"], "end": end, "answers": sorted(CHOICES)})
+
+    for day, country_code, count in rows:
+        count = int(count)
+        date_key = str(day)
+        for period, total in totals.items():
+            if date_key < total["start"]:
+                continue
+            observed[period].add(date_key)
+            total["views"] = (total["views"] or 0) + count
+            if count:
+                region = REGION_BY_COUNTRY.get(country_code, "unknown")
+                total["regions"][region] = total["regions"].get(region, 0) + count
+
+    for period, days in observed.items():
+        totals[period]["days_observed"] = len(days)
+        totals[period]["observed_since"] = min(days, default=None)
+    return totals

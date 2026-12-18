@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +52,8 @@ def test_access_and_history(site, monkeypatch, authorized_role):
     assert site.get(url+"?days=3").status_code == 400
     assert datetime(2026, 1, 1, 21, tzinfo=timezone.utc).astimezone(t.ADEN).day == 2
     with t.SessionLocal() as db:
-        db.execute(text("UPDATE public_counts SET day=:d"), {"d": t.today()-timedelta(days=30)})
+        cutoff = min(t.today().replace(month=1, day=1), t.today() - timedelta(days=29))
+        db.execute(text("UPDATE public_counts SET day=:d"), {"d": cutoff - timedelta(days=1)})
         db.commit()
         t.maintain()
         assert db.scalar(text("SELECT count(*) FROM public_counts")) == 1
@@ -137,3 +138,43 @@ def test_campaign_names_only_and_mixed_sensitive_queries(site, monkeypatch):
     report = site.get("/api/admin/traffic")
     assert report.json()["pages"] == {"/ar/demo": 2}
     assert "sample" not in report.text
+
+
+def test_cumulative_visit_totals_and_regions(site, monkeypatch):
+    url = "/api/admin/traffic/summary"
+    assert site.get(url).status_code == 401
+    monkeypatch.setitem(app.dependency_overrides, require_user, lambda: SimpleNamespace(role="guest"))
+    assert site.get(url).status_code == 403
+    monkeypatch.setitem(app.dependency_overrides, require_user, lambda: SimpleNamespace(role="admin"))
+    end = date(2026, 12, 18)
+    monkeypatch.setattr(t, "today", lambda: end)
+    assert site.get(url).json()["today"]["views"] is None
+    with t.SessionLocal() as db:
+        for day, country, count in (
+            (date(2025, 12, 31), "KE", 9),
+            (date(2026, 2, 4), "US", 4),
+            (date(2026, 12, 8), "FR", 3),
+            (end, "YE", 2),
+            (end, "--", 1),
+        ):
+            monkeypatch.setattr(t, "today", lambda: day)
+            t.increment(db, "/ar/demo", country, "unknown", n=count)
+        monkeypatch.setattr(t, "today", lambda: end)
+        t.increment(db, "worked")
+        t.maintain()
+
+    response = site.get(url)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    data = response.json()
+    assert data["today"] == {
+        "start": "2026-12-18", "end": "2026-12-18", "views": 3,
+        "regions": {"middle_east": 2, "unknown": 1}, "days_in_period": 1,
+        "days_observed": 1, "observed_since": "2026-12-18",
+    }
+    assert data["month"]["views"] == 6 and data["month"]["days_observed"] == 2
+    assert data["year"]["views"] == 10 and data["year"]["observed_since"] == "2026-02-04"
+    assert data["year"]["regions"] == {"americas": 4, "europe": 3, "middle_east": 2, "unknown": 1}
+    assert set(data) == {"today", "month", "year"}
+    with t.SessionLocal() as db:
+        t.increment(db, "/ar/demo", "YE", "unknown")
+    assert site.get(url).json()["today"]["views"] == 4

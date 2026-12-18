@@ -1,6 +1,6 @@
 # Public page views and optional feedback
 
-Admin → Overview shows today's public page views and approximate regions. Admin → Reports → Visitor analytics provides the daily and 7- or 30-day totals for administrators and owners. The dashboard shows aggregate counts by region without visitor names, email addresses, or IP addresses. Financial reports remain independent.
+Admin → Overview shows cumulative public page views and approximate regions for today, the current calendar month and the current calendar year, using Aden time. A page reload or the Refresh button fetches a fresh snapshot. The dashboard shows aggregate counts by region without visitor names, email addresses, or IP addresses. Financial reports remain independent.
 
 ## Rollout
 
@@ -14,7 +14,7 @@ Regions use the [UN M49 geographic groups](https://unstats.un.org/unsd/methodolo
 
 * One anonymous initial landing render on / or /index.html after navigation resolves, excluding unrecognized query keys, fragments and automated browsers. The browser sends a fixed source category without cookies or referrer. Also counts successful document GETs for /ar/demo, /en/demo, /ar/project-preview, /en/project-preview and /ar/aden-cafe/ with the same query allowlist. Standard UTM tags, common click IDs and ref/source/lang keys are accepted. Values never enter analytics. Mixing in login, callback or QA keys excludes the request. No session, account, signup or conversion inference. Refreshes repeat. Missing referrer includes direct traffic.
 * X-Gateway-QA on all test requests, known bot agents and prefetch are excluded. Cached responses, JS blocking, browsers without Fetch Metadata, outages, throttling and filters can undercount. Synthetic submissions and bots can inflate results. Fixed per-worker minute limits of 600 landing signals and 30 feedback choices are shared. Limit request size and traffic at the reverse proxy. No raw input logging should be enabled.
-* Aggregate rows only. The database stores Aden date, public path or fixed answer, country code, source class and count. Answers have blank country and source. No personal fields or linkage. Startup and five-minute maintenance mark collection days and delete days older than the current and preceding 29 Aden dates. Missing days are unavailable. Zero means the collector ran but recorded no views. Partial days and interruptions within a day are possible. Refresh time is report generation time.
+* Aggregate rows only. The database stores Aden date, public path or fixed answer, country code, source class and count. Answers have blank country and source. No personal fields or linkage. Startup and five-minute maintenance mark collection days and retain the current Aden calendar year and at least the last 30 days. Previously removed figures cannot be recovered. Partial periods show the number of days with data. Missing days are unavailable. Zero means the collector ran but recorded no views. Partial days and interruptions within a day are possible. Refresh time is report generation time.
 * Roll back application and assets together, unset the MMDB path, then downgrade to 0055_homepage_item_archive only if removing the counters is intended. Downgrade permanently discards the aggregate table.
 
 Run python -m pytest tests/test_traffic.py from backend with the usual test DATABASE_URL (PostgreSQL format). Tests override storage with disposable SQLite and exercise the migration.
@@ -41,5 +41,5 @@ At the real proxy verify both IPv4 and IPv6 paths for the HTML guides and /api/p
 
 - Confirm the deployed revision and review its full diff against the proposed release. Record the current Alembic head and confirm application rollback procedures.
 - Use the protected master production workflow only once it is verified to operate exclusively on LIVE infrastructure. Use the existing Gateway-only deployment procedure.
-- Verify release revision, database head 0056, health, Pi authentication boundary, shell revalidation and versioned assets. Check Overview and Reports with a legitimate administrator or owner session. Anonymous report reads must return 401 and guests 403. Use X-Gateway-QA for excluded diagnostics. Account separately for any deliberate counted observation.
+- Verify release revision, database head 0056, health, Pi authentication boundary, shell revalidation and versioned assets. Check all three cumulative rows in Overview with a legitimate administrator or owner session. Anonymous report reads must return 401 and guests 403. Use X-Gateway-QA for excluded diagnostics. Account separately for any deliberate counted observation.
 - Keep country mapping unset until proxy trust and the local database are verified. No synthetic aggregate rows should be imported.
