@@ -1,12 +1,14 @@
 # Public page views and optional feedback
 
-Admin → Overview shows today's public page views and country totals. Admin → Reports → Visitor analytics provides the daily and 7- or 30-day breakdown for administrators and owners. Financial reports remain independent.
+Admin → Overview shows today's public page views and approximate regions. Admin → Reports → Visitor analytics provides the daily and 7- or 30-day totals for administrators and owners. The dashboard shows aggregate counts by region without visitor names, email addresses, or IP addresses. Financial reports remain independent.
 
 ## Rollout
 
 Install backend/requirements.txt in the service venv, run alembic upgrade head from backend (0056_public_counts), restart the Gateway with lifespan enabled and refresh versioned assets. No backfill. The release target is master → LIVE only. Verify the running revision and the LIVE-only deployment path. Do not use the admin promotion script to change roles.
 
 Country is Unknown by default. Only set GATEWAY_TRUSTED_CLIENT_COUNTRY_MMDB to an absolute, readable, maintained local Country MMDB file after verifying the ASGI client IP is trustworthy. Restrict the origin to the trusted reverse proxy, overwrite forwarding headers from verified connection metadata and check Uvicorn trusts only that proxy. If behind a CDN, verify its source ranges and real IP restoration first. Leave unset if uncertain. Restart after file updates. No CDN headers are parsed by this feature. A licensed local database must be supplied separately. VPNs and proxies affect accuracy.
+
+Regions use the [UN M49 geographic groups](https://unstats.un.org/unsd/methodology/m49/overview/), with a separate Middle East group including Egypt, Iran and Türkiye. Each view contributes to exactly one group. Visits with no known country remain in Unknown.
 
 ## Interpretation
 

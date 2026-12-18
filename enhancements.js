@@ -2962,9 +2962,13 @@ window.renderGithubConfirmation=function(root,status,refresh){
         :tr('Public page views','مشاهدات الصفحات العامة')+' · '+total+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
       if(view==='reports')box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
         el('p','',tr('Refreshed ','آخر تحديث ')+data.refreshed),
-        el('small','',tr('30 days. Each refresh counts again. These totals do not measure sessions or unique visitors. Partial days, filters and outages can affect totals. Countries are approximate.','الحفظ ٣٠ يومًا. كل تحديث للصفحة يُحتسب مشاهدة جديدة. لا تقيس هذه الأرقام عدد الجلسات أو الزوار الفريدين. قد تؤثر الأيام الجزئية والتصفية والانقطاعات على الأعداد. الدول تقريبية.')));
-      const names=new Intl.DisplayNames([lang],{type:'region'});
-      const labels={internal:tr('Internal','داخلي'),external:tr('External','خارجي'),unknown:tr('Direct or unknown','مباشر أو غير معروف')};
+        el('small','',tr('Each page refresh counts as another view. Visitor regions are approximate.','كل تحديث للصفحة يُحتسب مشاهدة جديدة. مناطق الزيارات تقريبية.')));
+      const regionNames={
+        middle_east:tr('Middle East','الشرق الأوسط'),africa:tr('Africa','أفريقيا'),
+        europe:tr('Europe','أوروبا'),americas:tr('Americas','الأمريكيتان'),
+        asia:tr('Rest of Asia','بقية آسيا'),oceania:tr('Oceania','أوقيانوسيا'),
+        other:tr('Other regions','مناطق أخرى'),unknown:tr('Unknown','غير معروف')
+      };
       function list(title,items,format=x=>x,sort=true){
         const group=el('details');group.open=true;
         group.append(el('summary','',title));box.append(group);
@@ -2976,12 +2980,9 @@ window.renderGithubConfirmation=function(root,status,refresh){
           row.append(el('bdi','',format(key)),el('strong','',count??missing));group.append(row);
         }
       }
-      list(tr('Countries','الدول'),data.countries,k=>k==='--'?tr('Unknown','غير معروف'):names.of(k));
+      list(tr('Visitor regions','مناطق الزيارات'),data.regions,k=>regionNames[k]||regionNames.unknown);
       if(view==='reports'){
         list(tr('Daily views','المشاهدات اليومية'),data.series,undefined,false);
-        list(tr('Top pages','أكثر الصفحات مشاهدة'),data.pages);
-        list(tr('Sources','المصادر'),data.sources,k=>labels[k]);
-        list(tr('Optional responses','الإجابات الاختيارية'),data.answers,k=>tr(...previewAnswers[k]));
       }
     }catch{
       status.textContent=tr('Visitor analytics are unavailable.','إحصاءات الزيارات غير متاحة.');

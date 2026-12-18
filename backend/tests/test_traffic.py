@@ -77,12 +77,33 @@ def test_pages_and_answers(site, monkeypatch):
         assert site.post(endpoint, content="external", headers=headers).status_code == 204
     data = site.get("/api/admin/traffic").json()
     assert data["countries"] == {"--": 1, "YE": 2}
+    assert data["regions"] == {"unknown": 1, "middle_east": 2}
     assert data["pages"] == {"/en/demo": 1, "/": 2}
     assert data["answers"] == {"worked": 1}
     assert data["sources"] == {"unknown": 1, "external": 2}
     for _ in range(29):
         site.post(endpoint, content="other", headers=headers)
     assert site.post(endpoint, content="other", headers=headers).status_code == 429
+
+
+
+def test_report_groups_country_counts_without_overlap(site, monkeypatch):
+    owner(monkeypatch)
+    assert t.REGION_BY_COUNTRY.keys() == t.ISO
+    with t.SessionLocal() as db:
+        for country_code, count in (
+            ("YE", 2), ("SA", 3), ("EG", 1), ("KE", 2), ("FR", 3), ("US", 4),
+            ("JP", 1), ("NZ", 2), ("AQ", 1), ("--", 2),
+        ):
+            t.increment(db, "/ar/demo", country_code, "unknown", n=count)
+        t.increment(db, "coverage", n=0)
+        t.increment(db, "worked")
+    result = site.get("/api/admin/traffic?days=1").json()
+    assert result["regions"] == {
+        "middle_east": 6, "africa": 2, "europe": 3, "americas": 4,
+        "asia": 1, "oceania": 2, "other": 1, "unknown": 2,
+    }
+    assert sum(result["regions"].values()) == sum(result["series"].values()) == 21
 
 
 def test_lookup(monkeypatch):
