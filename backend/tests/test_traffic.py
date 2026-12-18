@@ -90,3 +90,17 @@ def test_lookup(monkeypatch):
     for code, expected in (("YE","YE"),("XX","--"),("AA","--"),("T1","--"),(None,"--")):
         monkeypatch.setattr(t, "reader", lambda path: SimpleNamespace(get=lambda ip: {"country":{"iso_code":code}}))
         assert t.country(request) == expected
+
+
+def test_public_shell_and_arabic_font(site):
+    shell = site.get("/")
+    assert shell.headers["cache-control"] == "no-cache"
+    assert "visitorCounts" not in shell.text
+    version = shell.text.split('src="app.js?v=', 1)[1].split('"', 1)[0]
+    script = site.get("/app.js?v=" + version)
+    assert "immutable" in script.headers["cache-control"]
+    assert "immutable" not in site.get("/app.js?v=stale").headers["cache-control"]
+    font = site.get("/assets/fonts/noto-sans-arabic-regular.woff2")
+    assert font.headers["content-type"] == "font/woff2"
+    assert font.content.startswith(b"wOF2")
+    assert site.get("/assets/fonts/OFL-NotoSansArabic.txt").status_code == 404

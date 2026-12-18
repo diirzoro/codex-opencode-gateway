@@ -225,6 +225,7 @@ for url, name in {"/": "index.html", "/index.html": "index.html", "/app.js": "ap
 
 # Public discovery files and localized guides, independent of project preview routes.
 for url, (name, media_type) in {
+    "/assets/fonts/noto-sans-arabic-regular.woff2": ("assets/fonts/noto-sans-arabic-regular.woff2", "font/woff2"),
     "/robots.txt": ("public/robots.txt", "text/plain"),
     "/sitemap.xml": ("public/sitemap.xml", "application/xml"),
     "/ar/project-preview": ("public/guides/project-preview-ar.html", "text/html"),
