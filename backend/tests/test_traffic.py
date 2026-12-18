@@ -35,13 +35,14 @@ def owner(monkeypatch):
     monkeypatch.setitem(app.dependency_overrides, require_user, lambda: SimpleNamespace(role="owner"))
 
 
-def test_access_and_history(site, monkeypatch):
+@pytest.mark.parametrize("authorized_role", ["admin", "owner"])
+def test_access_and_history(site, monkeypatch, authorized_role):
     url = "/api/admin/traffic"
     assert site.get(url).status_code == 401
-    for role in ("guest", "client", "admin"):
+    for role in ("guest", "client"):
         monkeypatch.setitem(app.dependency_overrides, require_user, lambda: SimpleNamespace(role=role))
         assert site.get(url).status_code == 403
-    owner(monkeypatch)
+    monkeypatch.setitem(app.dependency_overrides, require_user, lambda: SimpleNamespace(role=authorized_role))
     assert site.get(url).json()["since"] is None
     t.maintain()
     for n in (1, 7, 30):

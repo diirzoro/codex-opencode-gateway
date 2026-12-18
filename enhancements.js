@@ -2930,27 +2930,37 @@ window.renderGithubConfirmation=function(root,status,refresh){
     }
   }
   const afPreviousReports=ADMIN_LOADERS.reports;
-  window.addEventListener('authentication-cleared',()=>document.getElementById('visitorCounts')?.remove());
-  async function loadVisitorCounts(days=7){
-    document.getElementById('visitorCounts')?.remove();
-    if(currentUser?.role!=='owner')return;
-    const panel=document.querySelector('[data-admin-panel="reports"]');
+  const previousOverviewWithIntegrations=ADMIN_LOADERS.overview;
+  window.addEventListener('authentication-cleared',()=>{
+    document.querySelectorAll('[data-visitor-counts]').forEach(box=>box.remove());
+  });
+  async function loadVisitorCounts(view,days=1){
+    const panel=document.querySelector('#adminPage [data-admin-panel="'+view+'"]');
+    panel?.querySelector('[data-visitor-counts]')?.remove();
+    if(!panel||!['admin','owner'].includes(currentUser?.role))return;
     const box=el('section','admin-section');
-    box.id='visitorCounts';box.style.cssText='min-width:0;overflow-wrap:anywhere';
+    box.dataset.visitorCounts=view;box.style.cssText='min-width:0;overflow-wrap:anywhere';
     panel.querySelector('.page-head').after(box);
     box.append(el('h2','',tr('Visitor analytics','إحصاءات الزيارات')));
-    for(const n of [1,7,30]){
-      const b=el('button','button small'+(days===n?'':' ghost'),n===1?tr('Today','اليوم'):tr('Last '+n+' days',n===7?'آخر ٧ أيام':'آخر ٣٠ يومًا'));
-      b.onclick=()=>loadVisitorCounts(n);b.style.margin='4px';box.append(b);
+    if(view==='overview'){
+      box.append(afBtn(tr('Full visitor report','عرض تقرير الزيارات'),()=>setAdminView('reports'),'button small'));
+    }else{
+      for(const n of [1,7,30]){
+        const b=el('button','button small'+(days===n?'':' ghost'),n===1?tr('Today','اليوم'):tr('Last '+n+' days',n===7?'آخر ٧ أيام':'آخر ٣٠ يومًا'));
+        b.onclick=()=>loadVisitorCounts(view,n);b.style.margin='4px';box.append(b);
+      }
     }
-    const status=el('p','',tr('Loading…','جارٍ التحميل…'));box.append(status);
+    const status=el('p','',tr('Loading…','جارٍ التحميل…'));
+    status.setAttribute('role','status');box.append(status);
     try{
       const data=await api('/api/admin/traffic?days='+days,{cache:'no-store'});
       const missing=tr('Unavailable','غير متاح');
       const values=Object.values(data.series).filter(n=>n!==null);
-      status.textContent=tr('Public page views','مشاهدات الصفحات العامة')+' · '+
-        (values.length?values.reduce((a,b)=>a+b):missing)+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
-      box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
+      const total=values.length?values.reduce((a,b)=>a+b):missing;
+      status.textContent=days===1
+        ?tr('Public page views today','مشاهدات الصفحات العامة اليوم')+' · '+total
+        :tr('Public page views','مشاهدات الصفحات العامة')+' · '+total+' · '+values.length+'/'+days+tr(' days covered',' أيام مرصودة');
+      if(view==='reports')box.append(el('p','',tr('Gateway counters · Asia/Aden · earliest retained day ','عدّادات المنصة · توقيت عدن · أول يوم محفوظ ')+(data.since||missing)),
         el('p','',tr('Refreshed ','آخر تحديث ')+data.refreshed),
         el('small','',tr('30 days. Each refresh counts again. These totals do not measure sessions or unique visitors. Partial days, filters and outages can affect totals. Countries are approximate.','الحفظ ٣٠ يومًا. كل تحديث للصفحة يُحتسب مشاهدة جديدة. لا تقيس هذه الأرقام عدد الجلسات أو الزوار الفريدين. قد تؤثر الأيام الجزئية والتصفية والانقطاعات على الأعداد. الدول تقريبية.')));
       const names=new Intl.DisplayNames([lang],{type:'region'});
@@ -2967,16 +2977,22 @@ window.renderGithubConfirmation=function(root,status,refresh){
         }
       }
       list(tr('Countries','الدول'),data.countries,k=>k==='--'?tr('Unknown','غير معروف'):names.of(k));
-      list(tr('Top pages','أكثر الصفحات مشاهدة'),data.pages);
-      list(tr('Sources','المصادر'),data.sources,k=>labels[k]);
-      list(tr('Optional responses','الإجابات الاختيارية'),data.answers,k=>tr(...previewAnswers[k]));
-      list(tr('Daily views','المشاهدات اليومية'),data.series,undefined,false);
+      if(view==='reports'){
+        list(tr('Daily views','المشاهدات اليومية'),data.series,undefined,false);
+        list(tr('Top pages','أكثر الصفحات مشاهدة'),data.pages);
+        list(tr('Sources','المصادر'),data.sources,k=>labels[k]);
+        list(tr('Optional responses','الإجابات الاختيارية'),data.answers,k=>tr(...previewAnswers[k]));
+      }
     }catch{
-      status.textContent=tr('Data unavailable. Select a period to retry.','البيانات غير متاحة. اختر الفترة لإعادة المحاولة.');
+      status.textContent=tr('Visitor analytics are unavailable.','إحصاءات الزيارات غير متاحة.');
+      box.append(afBtn(tr('Retry','إعادة المحاولة'),()=>loadVisitorCounts(view,days),'button small'));
     }
   }
+  ADMIN_LOADERS.overview=async function(){
+    await Promise.all([previousOverviewWithIntegrations(),loadVisitorCounts('overview')]);
+  };
   ADMIN_LOADERS.reports=async function(){
-    await Promise.all([loadVisitorCounts(),afPreviousReports(), afRenderReports().catch(() => {
+    await Promise.all([loadVisitorCounts('reports'),afPreviousReports(), afRenderReports().catch(() => {
       document.getElementById('afSavedReports')?.append(textElement('p', tr('Could not load saved filters.', 'تعذّر تحميل الفلاتر المحفوظة.')));
     })]);
   };

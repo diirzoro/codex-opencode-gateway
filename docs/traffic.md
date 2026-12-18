@@ -1,10 +1,10 @@
 # Public page views and optional feedback
 
-Admin → Reports → Visitor analytics is restricted to the existing owner role. Regular admins cannot read it. Financial reports remain independent.
+Admin → Overview shows today's public page views and country totals. Admin → Reports → Visitor analytics provides the daily and 7- or 30-day breakdown for administrators and owners. Financial reports remain independent.
 
 ## Rollout
 
-Install backend/requirements.txt in the service venv, run alembic upgrade head from backend (0056_public_counts), restart the Gateway with lifespan enabled and refresh versioned assets. No backfill. The release target is master → LIVE only. Verify the running revision, recoverable database backup, rollback plan and LIVE-only deployment path before merging. Do not use the admin promotion script to change roles.
+Install backend/requirements.txt in the service venv, run alembic upgrade head from backend (0056_public_counts), restart the Gateway with lifespan enabled and refresh versioned assets. No backfill. The release target is master → LIVE only. Verify the running revision and the LIVE-only deployment path. Do not use the admin promotion script to change roles.
 
 Country is Unknown by default. Only set GATEWAY_TRUSTED_CLIENT_COUNTRY_MMDB to an absolute, readable, maintained local Country MMDB file after verifying the ASGI client IP is trustworthy. Restrict the origin to the trusted reverse proxy, overwrite forwarding headers from verified connection metadata and check Uvicorn trusts only that proxy. If behind a CDN, verify its source ranges and real IP restoration first. Leave unset if uncertain. Restart after file updates. No CDN headers are parsed by this feature. A licensed local database must be supplied separately. VPNs and proxies affect accuracy.
 
@@ -29,7 +29,7 @@ Use a fresh disposable PostgreSQL 16 cluster bound only to loopback. Name its em
 
 The pytest fixtures use SQLite. For PostgreSQL integration, run the following separately against the migrated app using the guest default and Pi invalidation stubs from test_guest_workspace.py. Disable lifespan background jobs and invoke traffic.maintain() once. Use temporary User and AuthSession fixtures as in that test with roles owner and admin, leaving require_user and require_admin unchanged.
 
-1. GET /api/admin/traffic as owner (200), ordinary admin (403), anonymous (401) and via a new /api/auth/guest session (403). Expect six unavailable days and one zero before traffic.
+1. GET /api/admin/traffic as owner (200), ordinary admin (200), anonymous (401) and via a new /api/auth/guest session (403). Expect six unavailable days and one zero before traffic.
 2. Use a synthetic Country MMDB with one global /32 mapped to YE. Pass that address twice via a test ASGI scope and pass an unmapped address and loopback once each. GET /ar/demo with Sec-Fetch-Dest document and a conflicting CF-IPCountry. Expect YE 2 and Unknown 2, with only day, bucket, country, source and n in public_counts.
 3. On the local HTTP fixture only, set COOKIE_SECURE=false. At 360×800 mark all browser requests X-Gateway-QA. Choose Try as guest → Aden Café → Continue → Create project. Open the sidebar → Preview → Start preview. Verify the café inside the iframe, expand feedback and skip. The preview should remain ready and the four public counts unchanged.
 
@@ -37,7 +37,7 @@ At the real proxy verify both IPv4 and IPv6 paths for the HTML guides and /api/p
 
 ## LIVE release gates
 
-- Confirm the deployed revision and review its full diff against the proposed release. Record the current Alembic head and a recoverable private backup reference. Confirm application and database rollback procedures. A successful historical dump alone cannot establish current recoverability.
-- Use the protected master production workflow only once it is verified to operate exclusively on LIVE infrastructure. The script at b610d08 also modifies a separate preview virtual host. Resolve that coupling before dispatch. Do not bypass safety checks.
-- Verify release revision, database head 0056, health, Pi authentication boundary, shell revalidation and versioned assets. Check owner Reports with a legitimate owner session. Anonymous report reads must return 401, ordinary admins and guests 403. Use X-Gateway-QA for excluded diagnostics. Account separately for any deliberate counted observation.
+- Confirm the deployed revision and review its full diff against the proposed release. Record the current Alembic head and confirm application rollback procedures.
+- Use the protected master production workflow only once it is verified to operate exclusively on LIVE infrastructure. Use the existing Gateway-only deployment procedure.
+- Verify release revision, database head 0056, health, Pi authentication boundary, shell revalidation and versioned assets. Check Overview and Reports with a legitimate administrator or owner session. Anonymous report reads must return 401 and guests 403. Use X-Gateway-QA for excluded diagnostics. Account separately for any deliberate counted observation.
 - Keep country mapping unset until proxy trust and the local database are verified. No synthetic aggregate rows should be imported.

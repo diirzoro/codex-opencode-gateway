@@ -133,10 +133,8 @@ def pulse(request: Request, choice: str = Body(media_type="text/plain", max_leng
     return Response(status_code=204)
 
 
-@router.get("/api/admin/traffic")
-def report(response: Response, days: int = 7, user=Depends(require_admin), db=Depends(get_db)):
-    if user.role != "owner":
-        raise HTTPException(403)
+@router.get("/api/admin/traffic", dependencies=[Depends(require_admin)])
+def report(response: Response, days: int = 7, db=Depends(get_db)):
     if days not in (1, 7, 30):
         raise HTTPException(400)
     response.headers["Cache-Control"] = "private, no-store"
