@@ -1978,6 +1978,8 @@
   const oldRefreshGit=refreshGit;refreshGit=async function(){await oldRefreshGit();const b=$('#manageProviders');if(b)b.onclick=()=>open('providers')};
   const welcome=$('#welcomePrompt');const connect=button(tr('Connect GitHub · choose repository & branch','اربط GitHub · اختر المستودع والفرع'),()=>open('connections'));connect.classList.add('landing-connect');const logo=document.createElementNS('http://www.w3.org/2000/svg','svg');const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','#icon-github');logo.append(use);connect.prepend(logo);welcome.after(connect);
   const recovery=node('section','','manage-card recovery-box');recovery.hidden=true;$('#authPage').append(recovery);let resetToken=new URLSearchParams(location.hash.slice(1)).get('reset-password');if(resetToken)history.replaceState(null,'',location.pathname+location.search);
+  const accountBrand=$('#authPage .auth-brand');
+  const setRecoveryContent=(...content)=>recovery.replaceChildren(accountBrand.cloneNode(true),...content);
   const billingPanel=document.querySelector('[data-client-panel=billing]'),billingParent=billingPanel.parentNode,billingNext=billingPanel.nextSibling;
   function restoreBilling(){
     if(billingPanel.parentNode!==billingParent)billingParent.insertBefore(billingPanel,billingNext?.parentNode===billingParent?billingNext:null);
@@ -1995,7 +1997,7 @@
     resetToken=null;window.passwordRecoveryActive=true;
     document.getElementById('authDialog')?.close();
     showPage('authPage');$('#authPage .auth-shell').hidden=true;recovery.hidden=false;
-    recovery.replaceChildren(
+    setRecoveryContent(
       node('h2',tr('Confirm your email','تأكيد البريد الإلكتروني')),
       node('p',tr('Enter the six-digit code sent to your email. Your 30-day trial begins only after verification.',
         'أدخل رمز التفعيل المكون من ستة أرقام المرسل إلى بريدك. تبدأ التجربة المجانية لمدة 30 يومًا بعد التحقق.'))
@@ -2033,7 +2035,7 @@
     showPage('authPage');$('#authPage .auth-shell').hidden=true;recovery.hidden=false;
     // Email verification is complete. Billing is never part of activation.
     restoreBilling();
-    recovery.replaceChildren(
+    setRecoveryContent(
       node('h2',tr('Reactivate your account','إعادة تفعيل حسابك')),
       node('p',tr('Email verified. Set a new password to activate your account. Subscription and payment are separate after login.',
         'تم التحقق من البريد. عيّن كلمة مرور جديدة لتفعيل الحساب. الاشتراك والدفع عمليتان منفصلتان بعد الدخول.'))
@@ -2051,7 +2053,7 @@
   };
   async function recover(reset=false){
     await authReady;window.passwordRecoveryActive=true;document.getElementById('authDialog')?.close();showPage('authPage');$('#authPage .auth-shell').hidden=true;recovery.hidden=false;
-    recovery.replaceChildren(node('h2',tr(reset?'Reset password':'Recover password',reset?'إعادة تعيين كلمة المرور':'استعادة كلمة المرور')));
+    setRecoveryContent(node('h2',tr(reset?'Reset password':'Recover password',reset?'إعادة تعيين كلمة المرور':'استعادة كلمة المرور')));
     let archived=false,activationRequired=false;
     if(reset){
       const status=node('p',tr('Checking recovery link…','جارٍ التحقق من رابط الاستعادة…'));status.setAttribute('role','status');recovery.append(status);

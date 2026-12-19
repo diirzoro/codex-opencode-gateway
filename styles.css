@@ -516,10 +516,11 @@ dialog .session-idle-warning{position:sticky;inset:auto;margin:12px;flex:none;ma
 #authDialog :is(.auth-card,.auth-benefits){direction:ltr}
 [dir=rtl] #authDialog :is(.auth-card,.auth-benefits){direction:rtl}
 #authDialog .auth-design-header{position:absolute;top:0;left:0;right:0;height:68px;display:flex;align-items:center;gap:10px;padding:16px 24px;direction:ltr;border-bottom:1px solid var(--auth-edge);border-radius:18px 18px 0 0;background:var(--auth-bg)}
-#authDialog .auth-design-mark{display:grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border-radius:10px;background:var(--auth-logo-face);color:var(--auth-logo-ink)}
-#authDialog .auth-design-mark svg{width:24px;height:24px}
-#authDialog .auth-design-wordmark{display:flex;align-items:center;font-family:inherit;font-size:23px;font-weight:650;line-height:1.2;letter-spacing:-.8px;color:var(--auth-ink)}
-#authDialog .auth-design-wordmark small{display:none}
+.auth-brand{display:inline-flex;align-items:center;gap:8px;direction:ltr;color:var(--text)}
+.auth-brand-name{display:grid;gap:2px}
+.auth-brand-name .auth-brand-wordmark{width:108px;height:auto;display:block}
+.auth-brand-name small{font-size:8px;font-weight:650;line-height:1;letter-spacing:1.2px}
+.recovery-box>.auth-brand{display:flex;margin-block-end:16px;width:max-content;max-width:100%}
 #authDialog .auth-card-tools{top:16px;inset-inline-start:auto;left:auto;right:57px;gap:6px}
 #authDialog .auth-card-tools .icon{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:var(--auth-ink)}
 #authDialog .auth-card-tools .icon svg{width:20px;height:20px}
@@ -568,8 +569,7 @@ dialog .session-idle-warning{position:sticky;inset:auto;margin:12px;flex:none;ma
  #authDialog .auth-dialog-columns{grid-template-areas:'form' 'benefits';grid-template-columns:minmax(0,1fr);padding-top:60px}
  #authDialog .auth-card{padding:24px;min-height:0;gap:18px;border-radius:0}
  #authDialog .auth-design-header{height:60px;padding:12px 16px}
- #authDialog .auth-design-wordmark{font-size:21px}
- #authDialog .auth-design-mark{width:32px;height:32px;flex-basis:32px;border-radius:8px}
+ .auth-brand-name .auth-brand-wordmark{width:96px}
  #authDialog .auth-card-tools{top:12px;right:48px;gap:0}
  #authDialog .auth-card .close{top:14px;right:8px}
  #authDialog .auth-form input:not([type=checkbox]){font-size:16px}
@@ -590,7 +590,7 @@ dialog .session-idle-warning{position:sticky;inset:auto;margin:12px;flex:none;ma
  #authDialog .auth-benefits{margin:0 22px 16px}
  #authDialog .auth-benefits>summary{padding-block:11px}
 }
-@media(max-width:360px){#authDialog .auth-card{padding:22px 18px}#authDialog .auth-design-wordmark{font-size:18px}#authDialog .auth-design-header{gap:7px}#authDialog .auth-benefits{margin-inline:18px}#authDialog .auth-card-tools .icon{width:30px}}
+@media(max-width:360px){#authDialog .auth-card{padding:22px 18px}#authDialog .auth-brand{gap:6px}#authDialog .auth-brand-wordmark{width:86px}#authDialog .auth-benefits{margin-inline:18px}#authDialog .auth-card-tools .icon{width:30px}}
 
 
 /* Workspace conversation and composer: one canonical layout and typography. */
