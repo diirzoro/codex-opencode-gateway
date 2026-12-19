@@ -397,6 +397,11 @@
 :root{--shell-header:linear-gradient(110deg,#eef4ff 0%,#f0f9ff 60%,#f2f6ff 100%);--shell-sidebar:linear-gradient(180deg,#eef3ff 0%,#f4f2ff 65%,#edf8fc 100%);--shell-review:linear-gradient(180deg,#edf8ff 0%,#f2f5ff 100%);--shell-hover:#e0ecff;--shell-active:#d5e5ff}
 :root.dark{--shell-header:linear-gradient(110deg,#172238,#152b35);--shell-sidebar:linear-gradient(180deg,#172238,#242039);--shell-review:linear-gradient(180deg,#172b38,#1d2538);--shell-hover:#263954;--shell-active:#304664}
 #app-header{background:var(--shell-header);border:0;box-shadow:0 3px 14px rgba(30,64,175,.06)}
+/* Show the emblem from the supplied square artwork; the wordmark and GitHub button are separate. */
+.header-brand-emblem{position:relative;display:block;width:36px;aspect-ratio:1;flex:none;overflow:hidden;border-radius:23%}
+.header-brand-emblem img{position:absolute;top:-5.7692%;left:-65.3846%;width:230.7692%;max-width:none;height:auto}
+@media(max-width:800px){.header-brand-emblem{width:30px}}
+
 #app-sidebar,#app-sidebar .shell-nav,#app-sidebar .welcome-sidebar{background:var(--shell-sidebar);border:0}
 #app-sidebar .shell-nav{background:transparent}
 #workspacePage .workspace-first .session-sidebar{background:var(--shell-review);border:0}
@@ -530,7 +535,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
 <nav class="sidebar-links"><button data-go="accountPage"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-file"/></svg></span><span data-i18n="yourProjects"><span data-i18n="ui48">Your projects</span></span></button><button data-go="accountPage"><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings"/></svg></span><span data-i18n="account"><span data-i18n="ui58">Account</span></span></button><button data-go="adminPage" hidden><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-shield"/></svg></span><span>Administration</span></button></nav>
 <div class="sidebar-section-label" data-i18n="workspaceLabel">YOUR WORKSPACE</div><div class="sidebar-empty"><span class="empty-folder"><svg class="ui-icon" aria-hidden="true"><use href="#icon-folder"/></svg></span><p data-i18n="projectsHint">Your next idea starts here.</p><small data-i18n="projectsSubhint">Create a project to keep your work in one place.</small></div>
 <div class="sidebar-bottom"><div class="connection-note"><svg class="connection-logo" aria-hidden="true"><use href="#icon-github"/></svg><div><b>GitHub</b><small data-i18n="notConnected"><span data-i18n="ui69">Not connected</span></small></div><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-link"/></svg></span></div><button class="sidebar-profile" data-go="accountPage"><span class="avatar"><svg class="ui-icon" aria-hidden="true"><use href="#icon-user"/></svg></span><span><b data-user-label data-i18n="yourAccount">Your account</b><small data-i18n="accountHint">Profile & preferences</small></span><span><svg class="ui-icon" aria-hidden="true"><use href="#icon-more"/></svg></span></button></div></aside>
-<section class="welcome-main"><header class="welcome-topbar"><button class="mobile-sidebar-toggle icon" id="welcomeMenu" aria-label="Toggle navigation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-menu"/></svg></button><div class="header-brand"><svg class="opencode-wordmark" viewBox="0 0 234 42" aria-label="OpenCode" role="img">      <g>
+<section class="welcome-main"><header class="welcome-topbar"><button class="mobile-sidebar-toggle icon" id="welcomeMenu" aria-label="Toggle navigation"><svg class="ui-icon" aria-hidden="true"><use href="#icon-menu"/></svg></button><div class="header-brand"><span class="header-brand-emblem" aria-hidden="true"><img src="/assets/branding/opencode-gateway-logo.png" alt="" width="240" height="240"></span><svg class="opencode-wordmark" viewBox="0 0 234 42" aria-label="OpenCode" role="img">      <g>
         <path d="M18 30H6V18H18V30Z" fill="currentColor" opacity=".22" />
         <path d="M18 12H6V30H18V12ZM24 36H0V6H24V36Z" fill="currentColor" />
         <path d="M48 30H36V18H48V30Z" fill="currentColor" opacity=".22" />
