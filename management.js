@@ -868,7 +868,7 @@
       const revealKey=node('button',tr('Show key for editing','إظهار المفتاح للتحرير'),'button ghost');
       for(const button of [pasteKey,copyKey,selectKey,revealKey])button.type='button';
       keyActions.append(pasteKey,copyKey,selectKey,revealKey);
-      key.closest('label').after(keyActions);
+      if(platform)key.closest('label').after(keyActions);
       const setKeyVisible=visible=>{
         key.type=visible?'text':'password';
         revealKey.textContent=visible?tr('Hide key','إخفاء المفتاح'):tr('Show key for editing','إظهار المفتاح للتحرير');
@@ -905,9 +905,12 @@
       methodHint.setAttribute('role','status');
       methodHint.textContent=tr('Choose a provider to see available authentication methods.',
         'اختر مزوّدًا لمعرفة طرق المصادقة المتاحة.');
-      f.append(methodHint);
-      f.append(node('p',tr('The key is verified with the provider before encrypted storage. It is never returned to your browser.','يتم التحقق من المفتاح لدى المزوّد قبل حفظه مشفرًا، ولا يُعاد إلى المتصفح.')));
-      const feedback=node('p','','provider-feedback');feedback.setAttribute('role','status');keyActions.after(feedback);
+      if(platform){
+        f.append(methodHint);
+        f.append(node('p',tr('The key is verified with the provider before encrypted storage. It is never returned to your browser.','يتم التحقق من المفتاح لدى المزوّد قبل حفظه مشفرًا، ولا يُعاد إلى المتصفح.')));
+      }
+      const feedback=node('p','','provider-feedback');feedback.setAttribute('role','status');
+      if(platform)keyActions.after(feedback);else key.closest('label').after(feedback);
       const submit=node('button',replaceExisting?tr('Verify and replace','تحقق واستبدل'):tr('Verify and connect','تحقق واربط'),'button');
       submit.type='submit';f.append(submit);
       host.append(f);document.body.append(host);
@@ -1024,7 +1027,7 @@
           feedback.textContent='';
           showMatches();
         });
-        providerField.addEventListener('focus',showMatches);
+        if(platform)providerField.addEventListener('focus',showMatches);
         providerField.addEventListener('keydown',event=>{
           if(event.key==='Escape'){
             suggestions.hidden=true;
@@ -1440,25 +1443,17 @@
       const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
       const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
-      if(platform?admin():currentUser.role!=='guest'){
-        const addLabel=platform?tr('Add provider outside Pi','إضافة مزوّد خارج Pi'):
-          tr('Add private provider','إضافة مزوّد خاص');
+      if(platform&&admin()){
+        const addLabel=tr('Add provider outside Pi','إضافة مزوّد خارج Pi');
         const create=form(headingActions,f=>{
-          f.append(node('p',platform?
-            tr('Use an OpenAI-compatible Chat Completions API. Customers link their keys separately.',
-              'استخدم واجهة محادثة متوافقة مع OpenAI. يربط كل عميل مفتاحه بشكل مستقل.'):
-            tr('Use an OpenAI-compatible Chat Completions API. This provider is available only to your account.',
-              'استخدم واجهة محادثة متوافقة مع OpenAI. المزوّد متاح لحسابك فقط.')));
+          f.append(node('p',tr('Use an OpenAI-compatible Chat Completions API. Customers link their keys separately.',
+            'استخدم واجهة محادثة متوافقة مع OpenAI. يربط كل عميل مفتاحه بشكل مستقل.')));
           const name=input(f,tr('Provider name','اسم المزوّد'),'name');
           name.required=true;name.maxLength=100;
           const url=input(f,tr('HTTPS API base URL','عنوان API الأساسي عبر HTTPS'),'base_url','url');
           url.required=true;url.maxLength=350;url.dir='ltr';url.placeholder='https://api.example.com/v1';
           const models=input(f,tr('Model IDs, separated by commas','معرّفات النماذج، مفصولة بفواصل'),'model_ids');
           models.required=true;models.dir='ltr';
-          if(!platform){
-            const key=input(f,tr('Personal API key','مفتاح API الشخصي'),'api_key','password');
-            key.required=true;key.minLength=8;key.maxLength=8192;key.autocomplete='off';key.dir='ltr';
-          }
           for(const [key,label,min,max,step] of [
             ['context_window',tr('Context window in tokens','سعة السياق بالرموز'),2048,2097152,1],
             ['max_tokens',tr('Maximum output tokens','الحد الأقصى لرموز الرد'),32,65536,1],
@@ -1470,21 +1465,14 @@
           }
         },addLabel,async(values,fields)=>{
           const models=values.model_ids.split(/[,،]/).map(id=>id.trim()).filter(Boolean);
-          const endpoint=platform?'/api/admin/ai-catalog/custom-providers':'/api/opencode/connections/custom-providers';
-          await api(endpoint,{method:'POST',body:JSON.stringify({
+          await api('/api/admin/ai-catalog/custom-providers',{method:'POST',body:JSON.stringify({
             ...values,model_ids:models,context_window:Number(values.context_window),
             max_tokens:Number(values.max_tokens),input_rate:Number(values.input_rate),output_rate:Number(values.output_rate)
           })});
           fields.reset();
-          if(platform){
-            toast(tr('Provider added. It is available for API key linking.',
-              'أُضيف المزوّد وأصبح متاحًا لربط مفتاح API.'));
-            if(alive()&&refreshInventoryCounts)await refreshInventoryCounts().catch(()=>{});
-          }else{
-            fields.formDialog?.close();
-            toast(tr('Private provider connected to your account.','تم ربط المزوّد الخاص بحسابك.'));
-            if(alive())await reload();
-          }
+          toast(tr('Provider added. It is available for API key linking.',
+            'أُضيف المزوّد وأصبح متاحًا لربط مفتاح API.'));
+          if(alive()&&refreshInventoryCounts)await refreshInventoryCounts().catch(()=>{});
         });
         create.dialogTrigger.textContent=addLabel;
         create.formDialog?.setAttribute('aria-label',addLabel);
