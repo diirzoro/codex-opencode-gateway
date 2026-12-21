@@ -765,8 +765,6 @@ class AiCustomProviderIn(BaseModel):
 @router.post("/admin/ai-catalog/custom-providers", status_code=201)
 def ai_admin_add_custom_provider(data: AiCustomProviderIn, actor: User = Depends(require_admin),
                                  db: Session = Depends(get_db)):
-    if actor.role != "owner":
-        raise HTTPException(403, "Only the platform owner may add providers")
     if data.max_tokens >= data.context_window:
         raise HTTPException(422, "Output limit must be less than the context window")
     _ai_schema(db)

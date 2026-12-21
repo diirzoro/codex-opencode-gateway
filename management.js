@@ -1440,7 +1440,7 @@
       const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
       const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
-      if(platform&&currentUser.role==='owner'){
+      if(platform&&admin()){
         const addLabel=tr('Add provider outside Pi','إضافة مزوّد خارج Pi');
         const create=form(headingActions,f=>{
           f.append(node('p',tr('Use an OpenAI-compatible Chat Completions API. Customers link their keys separately.',
