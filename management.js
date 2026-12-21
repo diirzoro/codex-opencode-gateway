@@ -795,6 +795,7 @@
     async function openGatewayLogin(p=null,replaceExisting=false){
       if(!alive()||providerMutation)return;
       const host=node('div'),f=node('form','','manage-form');
+      const showKeyTools=platform&&replaceExisting;
       const providerField=replaceExisting?null:input(f,tr('Find a supported provider','ابحث عن اسم المزوّد'),'provider_id');
       let approvedProviders=[],suggestions=null,providerHint=null,searchProviderButton=null,catalogReady=false;
       // Reflect the authentication methods reported by the installed Pi
@@ -868,7 +869,7 @@
       const revealKey=node('button',tr('Show key for editing','إظهار المفتاح للتحرير'),'button ghost');
       for(const button of [pasteKey,copyKey,selectKey,revealKey])button.type='button';
       keyActions.append(pasteKey,copyKey,selectKey,revealKey);
-      if(platform)key.closest('label').after(keyActions);
+      if(showKeyTools)key.closest('label').after(keyActions);
       const setKeyVisible=visible=>{
         key.type=visible?'text':'password';
         revealKey.textContent=visible?tr('Hide key','إخفاء المفتاح'):tr('Show key for editing','إظهار المفتاح للتحرير');
@@ -905,17 +906,17 @@
       methodHint.setAttribute('role','status');
       methodHint.textContent=tr('Choose a provider to see available authentication methods.',
         'اختر مزوّدًا لمعرفة طرق المصادقة المتاحة.');
-      if(platform){
+      if(showKeyTools){
         f.append(methodHint);
         f.append(node('p',tr('The key is verified with the provider before encrypted storage. It is never returned to your browser.','يتم التحقق من المفتاح لدى المزوّد قبل حفظه مشفرًا، ولا يُعاد إلى المتصفح.')));
       }
       const feedback=node('p','','provider-feedback');feedback.setAttribute('role','status');
-      if(platform)keyActions.after(feedback);else key.closest('label').after(feedback);
+      if(showKeyTools)keyActions.after(feedback);else key.closest('label').after(feedback);
       const submit=node('button',replaceExisting?tr('Verify and replace','تحقق واستبدل'):tr('Verify and connect','تحقق واربط'),'button');
       submit.type='submit';f.append(submit);
       host.append(f);document.body.append(host);
       const title=replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):
-        platform?tr('Connect provider','ربط المزوّد'):tr('Add private provider','إضافة مزوّد خاص');
+        tr('Add private provider','إضافة مزوّد خاص');
       const dialog=window.mountFormDialog(host,f,title);
       f.dialogTrigger.hidden=true;
       revealKey.onclick=()=>{
@@ -1441,20 +1442,13 @@
       dialog.showModal();
       return dialog;
     }
-    function renderConnected(){
-      closeProviderDrawer();
-      connectedBox.classList.add('provider-reference-section');
-      connectedBox.replaceChildren();
-      const rows=(snapshot?.providers||[]).filter(p=>p.platform||p.personal_connected||
-        p.personal_status==='admin_disabled');
-      if(!rows.length)
-        connectedBox.append(node('p',tr('No providers are connected yet.','لا توجد مزوّدات مربوطة بعد.')));
+    function buildProviderHeading(){
       const heading=node('div','','provider-page-heading'),headingText=node('div');
       const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
-      const addLabel=platform?tr('Add provider','إضافة مزود'):tr('Add private provider','إضافة مزوّد خاص');
+      const addLabel=tr('Add private provider','إضافة مزوّد خاص');
       const add=button(addLabel,()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
-      if(platform&&admin()){
+      if(admin()){
         const addLabel=tr('Add provider outside Pi','إضافة مزوّد خارج Pi');
         const create=form(headingActions,f=>{
           f.append(node('p',tr('Use an OpenAI-compatible Chat Completions API. Customers link their keys separately.',
@@ -1593,6 +1587,15 @@
         });headingActions.append(discover);
       }
       heading.append(headingText,headingActions);
+      return heading;
+    }
+    function renderConnected(){
+      closeProviderDrawer();
+      while(providerHeading.nextSibling)providerHeading.nextSibling.remove();
+      const rows=(snapshot?.providers||[]).filter(p=>p.platform||p.personal_connected||
+        p.personal_status==='admin_disabled');
+      if(!rows.length)
+        connectedBox.append(node('p',tr('No providers are connected yet.','لا توجد مزوّدات مربوطة بعد.')));
       const visibleCount=p=>p.connected&&p.allowed&&chatVisible(p.id)?p.models.filter(m=>m.enabled&&chatVisible(p.id,m.id)).length:0;
       const stats=node('div','','provider-page-stats'),statValues=[];
       for(const [label,icon,kind] of [[tr('Active providers','مزوداً مفعّلاً'),'icon-grid','active'],[tr('Available models','نموذجاً متاحاً'),'icon-file','models'],[tr('Visible in conversations','ظاهر في المحادثات'),'icon-eye','visible']]){
@@ -1603,7 +1606,7 @@
       const stateFilter=picker(tr('Connection status','حالة الاتصال'),[['',tr('All statuses','جميع الحالات')],['active',tr('Connected','متصل')],['off',tr('Suspended','موقوف')],['hidden',tr('Hidden in chat','مخفي في الدردشة')]]);
       const sourceFilter=picker(tr('Connection source','نوع الاتصال'),[['',tr('All connection types','جميع أنواع الاتصال')],['platform',tr('Platform','المنصة')],['personal',tr('Personal','شخصي')],['both',tr('Platform + personal','المنصة + شخصي')]]);
       const order=picker(tr('Sort providers','ترتيب المزودين'),[['name',tr('Sort: name','الترتيب: الاسم')],['recent',tr('Recently synced','آخر تحديث')],['count',tr('Most models','الأكثر نماذج')]]);
-      filters.append(search,stateFilter,sourceFilter,order);connectedBox.append(heading,stats,filters);
+      filters.append(search,stateFilter,sourceFilter,order);connectedBox.append(stats,filters);
       const grid=node('div','','provider-connected-grid');connectedBox.append(grid);
       const cards=[];
       const empty=node('p',tr('No matching providers.','لا توجد مزودات مطابقة.'),'provider-filter-empty');empty.hidden=true;connectedBox.append(empty);
@@ -1807,6 +1810,9 @@
       if(window.refreshWorkspaceChoices)window.refreshWorkspaceChoices('',false).catch(()=>{});
       return refresh();
     }
+    const providerHeading=buildProviderHeading();
+    connectedBox.classList.add('provider-reference-section');
+    connectedBox.replaceChildren(providerHeading);
     view.refresh=refresh;
     await refresh();
   }

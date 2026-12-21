@@ -3020,13 +3020,9 @@ window.renderGithubConfirmation=function(root,status,refresh){
 
   const nativePolicyLoader=ADMIN_LOADERS.policy;
   ADMIN_LOADERS.policy=async function(){
-    await nativePolicyLoader();
-    // Same provider form, accordion and model switches used by clients.
-    // Admin-only actions are supplied by role-aware server routes, not a
-    // second provider UI or a Pi session dependency.
-    await window.renderManagement(
-      managementHost(document.querySelector('[data-admin-panel="policy"]'),'adminNativeCatalogMaintenance'),
-      'providers',true);
+    // Provider actions and advanced policy load independently.
+    const host=managementHost(document.querySelector('[data-admin-panel="policy"]'),'adminNativeCatalogMaintenance');
+    await Promise.all([nativePolicyLoader(),window.renderManagement(host,'providers',true)]);
   };
   copy.en.adminLibraries='Libraries';copy.ar.adminLibraries='إدارة المكتبات';
   ADMIN_LOADERS.libraries=function(){return window.renderManagement(document.querySelector('[data-admin-panel="libraries"]'),'libraries',true)};
