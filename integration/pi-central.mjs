@@ -25,6 +25,9 @@ const ROOT = process.env.PI_SESSIONS_ROOT || "/home/tahir/pi-test/sessions";
 const PI_AGENT_DIR = process.env.PI_CODING_AGENT_DIR || "/home/tahir/.pi/agent";
 const GATEWAY = process.env.PI_TEST_GATEWAY || "http://127.0.0.1:8001";
 const HOST = "test.opencode-gateway.codes";
+const OLLAMA_CLOUD_ID = "ollama-cloud";
+const OLLAMA_CLOUD_URL = "https://ollama.com/v1";
+const OLLAMA_CLOUD_MODEL = "gemma4:31b";
 // Runtime credentials MUST originate from Gateway, not service environment.
 // Strip provider key fallbacks before creating Pi SDK model runtimes. Keep
 // PI_GATEWAY_INTERNAL_TOKEN untouched (it authenticates internal fetch only).
@@ -32,7 +35,7 @@ for(const name of [
   "OPENROUTER_API_KEY","DEEPSEEK_API_KEY","OPENAI_API_KEY","ANTHROPIC_API_KEY",
   "GOOGLE_API_KEY","GEMINI_API_KEY","GROQ_API_KEY","MISTRAL_API_KEY",
   "XAI_API_KEY","TOGETHER_API_KEY","CEREBRAS_API_KEY",
-  "FIREWORKS_API_KEY","MOONSHOT_API_KEY","ZAI_API_KEY"
+  "FIREWORKS_API_KEY","MOONSHOT_API_KEY","ZAI_API_KEY","OLLAMA_API_KEY","OLLAMA_CLOUD_API_KEY"
 ])delete process.env[name];
 // A bounded pool reuses idle Pi workers rather than rejecting the next workspace.
 // Keep the default pool small on the shared 1-vCPU/4-GB TEST VPS.
@@ -235,6 +238,26 @@ async function scope(req,query){
     userId:account.user_id,origin:account.origin,account,testOwner:
     process.env.PI_TEST_SINGLE_OWNER_TOOLS==="1"&&account.role==="owner"};
 }
+function registerOllamaCloud(runtime) {
+  runtime.registerProvider(OLLAMA_CLOUD_ID,{
+    name:"Ollama Cloud",
+    baseUrl:OLLAMA_CLOUD_URL,
+    api:"openai-completions",
+    models:[{
+      id:OLLAMA_CLOUD_MODEL,
+      name:"Gemma 4 31B",
+      input:["text","image"],
+      reasoning:true,
+      thinkingLevelMap:{off:"none"},
+      cost:{input:0.14,output:0.40,cacheRead:0.05,cacheWrite:0},
+      contextWindow:262144,
+      // Gateway output cap. Inference and model storage stay at Ollama.
+      maxTokens:8192,
+      compat:{supportsStore:false,maxTokensField:"max_tokens"}
+    }]
+  });
+  return runtime;
+}
 // Read only public model definitions. Provider metadata must NEVER open the
 // shared auth.json or inspect credentials belonging to the VPS operator.
 async function piModels() {
@@ -242,11 +265,11 @@ async function piModels() {
   const {InMemoryCredentialStore}=await import("@earendil-works/pi-ai");
   if(!ModelRuntime?.create||!InMemoryCredentialStore)
     throw Object.assign(new Error("Installed Pi catalog API is unavailable"),{status:502});
-  return ModelRuntime.create({
+  return registerOllamaCloud(await ModelRuntime.create({
     credentials:new InMemoryCredentialStore(),
     modelsPath:path.join(PI_AGENT_DIR,"models.json"),
     allowModelNetwork:false
-  });
+  }));
 }
 function projectIdFor(s) {
   return "pi_"+createHash("sha256").update(HOST+"\0"+s.userId+"\0"+s.workspaceId+"\0"+s.projectId).digest("hex").slice(0,32);
@@ -933,9 +956,9 @@ class SdkAgent {
       throw Object.assign(new Error("Installed Pi SDK lacks isolated runtime/session APIs"),{status:503});
     // Credentials and settings are not read from the shared Pi auth.json.
     const credentialStore=new ai.InMemoryCredentialStore();
-    const runtime=await sdk.ModelRuntime.create({
+    const runtime=registerOllamaCloud(await sdk.ModelRuntime.create({
       credentials:credentialStore,modelsPath:null,allowModelNetwork:false
-    });
+    }));
     const sessionDir=path.join(ROOT,"projects",scope.userId,scope.workspaceId);
     mkdirSync(sessionDir,{recursive:true,mode:0o700});
     // This directory belongs to exactly one Gateway project workspace.
@@ -2424,7 +2447,9 @@ async function providerProbeRuntime(){
   const {ModelRuntime}=await import("@earendil-works/pi-coding-agent");
   const {InMemoryCredentialStore}=await import("@earendil-works/pi-ai");
   const store=new InMemoryCredentialStore();
-  const runtime=await ModelRuntime.create({credentials:store,modelsPath:null,allowModelNetwork:false});
+  const runtime=registerOllamaCloud(await ModelRuntime.create({
+    credentials:store,modelsPath:null,allowModelNetwork:false
+  }));
   return {runtime,store};
 }
 function providerProbeModels(runtime,providerId){
@@ -2432,9 +2457,12 @@ function providerProbeModels(runtime,providerId){
   if(!provider?.auth?.apiKey?.login)return [];
   return runtime.getModels().filter(model=>{
     const bedrock=model.api==="bedrock-converse-stream";
+    const ollama=providerId===OLLAMA_CLOUD_ID;
     if(model.provider!==providerId||!model.input?.includes("text")||
+       (ollama&&(model.api!=="openai-completions"||model.id!==OLLAMA_CLOUD_MODEL||
+         model.baseUrl!==OLLAMA_CLOUD_URL))||
        (providerId==="cloudflare-ai-gateway"&&!model.id.startsWith("workers-ai/@cf/"))||
-       (model.reasoning&&!(model.api==="openai-completions"&&model.compat?.thinkingFormat==="qwen"))||
+       (model.reasoning&&!ollama&&!(model.api==="openai-completions"&&model.compat?.thinkingFormat==="qwen"))||
        !["openai-completions","openai-responses","anthropic-messages","google-generative-ai",
           "bedrock-converse-stream"].includes(model.api)||
        ![model.cost?.input,model.cost?.output].every(rate=>Number.isFinite(rate)&&rate>=0&&rate<=5))
