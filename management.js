@@ -914,7 +914,9 @@
       const submit=node('button',replaceExisting?tr('Verify and replace','تحقق واستبدل'):tr('Verify and connect','تحقق واربط'),'button');
       submit.type='submit';f.append(submit);
       host.append(f);document.body.append(host);
-      const dialog=window.mountFormDialog(host,f,replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):tr('Connect provider','ربط المزوّد'));
+      const title=replaceExisting?tr('Replace provider key','استبدال مفتاح المزوّد'):
+        platform?tr('Connect provider','ربط المزوّد'):tr('Add private provider','إضافة مزوّد خاص');
+      const dialog=window.mountFormDialog(host,f,title);
       f.dialogTrigger.hidden=true;
       revealKey.onclick=()=>{
         setKeyVisible(key.type==='password');
@@ -971,7 +973,8 @@
           const query=providerField.value.trim();
           const text=query.toLowerCase();
           const matches=approvedProviders.filter(p=>!text||
-            [p.name,p.id,...(p.aliases||[])].some(term=>term.toLowerCase().includes(text)));
+            [p.name,p.id,...(p.aliases||[])].some(term=>term.toLowerCase().includes(text)))
+            .sort((a,b)=>Number(b.api_key_supported)-Number(a.api_key_supported));
           suggestions.replaceChildren();
           for(const item of matches){
             const option=node('button','','provider-real-option');option.type='button';
@@ -1014,14 +1017,21 @@
           updateConnectionFields(matched);
           methodHint.textContent=authDescription(matched);
           submit.disabled=matched?.api_key_supported!==true;
+          return matches;
         };
         // Clicking Search explicitly opens real, backend-supported names.
         // Typing continues to filter the same list; neither action contacts
         // upstream APIs or sends the customer's key.
         searchProviderButton.onclick=()=>{
           if(!catalogReady)return;
-          showMatches();
-          providerField.focus();
+          const matches=showMatches()?.filter(p=>p.api_key_supported);
+          if(selectedProvider()){
+            suggestions.hidden=true;
+            providerField.setAttribute('aria-expanded','false');
+            key.focus();
+          }else if(providerField.value.trim()&&matches?.length===1){
+            suggestions.querySelector('button')?.click();
+          }else providerField.focus();
         };
         providerField.addEventListener('input',()=>{
           feedback.textContent='';
@@ -1442,7 +1452,8 @@
       const heading=node('div','','provider-page-heading'),headingText=node('div');
       const headingTitle=node('h2',tr('Model providers','مزودو النماذج'));headingTitle.prepend(gridIcon('icon-grid'));
       headingText.append(headingTitle,node('p',tr('Manage AI providers, their models and conversation visibility.','إدارة مزودي خدمات الذكاء الاصطناعي ونماذجهم والتحكم في ظهورها داخل المحادثات.')));
-      const add=button(tr('Add provider','إضافة مزود'),()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
+      const addLabel=platform?tr('Add provider','إضافة مزود'):tr('Add private provider','إضافة مزوّد خاص');
+      const add=button(addLabel,()=>openGatewayLogin(null,false));add.classList.add('provider-add');add.prepend(gridIcon('icon-plus'));const headingActions=node('div','','provider-heading-actions');headingActions.append(add);
       if(platform&&admin()){
         const addLabel=tr('Add provider outside Pi','إضافة مزوّد خارج Pi');
         const create=form(headingActions,f=>{

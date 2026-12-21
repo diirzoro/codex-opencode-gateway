@@ -2105,7 +2105,8 @@ def ai_admin_customer_models_bulk(customer_id: uuid.UUID, provider_id: str,
                                         data.model_ids, data.enabled)
 
 
-def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=None):
+def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=None,
+                                  register_ollama=False):
     """Explicit admin/customer connection setup ONLY; never a chat-time call.
 
     Reads one Pi provider's metadata over the existing local UNIX socket and
@@ -2148,6 +2149,12 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=N
     incoming = item["models"]
     if not incoming:
         raise HTTPException(503, "Pi returned no models for this provider")
+    if register_ollama:
+        methods = item.get("auth_methods")
+        if (provider_id != "ollama-cloud" or "x-pi-gateway-token" not in headers or
+                item.get("api_key_probe") is not True or
+                not isinstance(methods, list) or "apiKey" not in methods):
+            raise HTTPException(503, "Pi did not confirm Ollama Cloud key verification")
     row = db.get(AiProviderCatalog, provider_id)
     if row is None:
         row = AiProviderCatalog(id=provider_id, name=str(item.get("name") or provider_id)[:200])
@@ -2188,6 +2195,26 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=N
                                       for mid, m in existing.items() if mid not in seen)
     row.models_synced_at = now()
     row.last_sync_error = None
+    if register_ollama:
+        from ..models import PlatformPolicy
+        _ai_get_policy(db)
+        policy = db.scalar(select(PlatformPolicy).where(
+            PlatformPolicy.id == 1).with_for_update().execution_options(populate_existing=True))
+        rules = json.loads(policy.allowed_providers or "[]")
+        if isinstance(rules, list):
+            rules = {"allowed": rules, "hidden": []}
+        registry = rules.get("pi_registry")
+        if not isinstance(registry, dict):
+            registry = {}
+        for field in ("provider_ids", "api_key_probe_ids"):
+            current = registry.get(field)
+            ids = {pid for pid in current if isinstance(pid, str)} if isinstance(current, list) else set()
+            registry[field] = sorted(ids | {provider_id})
+        methods = registry.get("auth_methods")
+        registry["auth_methods"] = {**(methods if isinstance(methods, dict) else {}),
+                                    provider_id: ["apiKey"]}
+        rules["pi_registry"] = registry
+        policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
     db.commit()
     return len(seen)
 
@@ -2901,6 +2928,15 @@ def _ai_catalog_refresh_if_due(*, force=False):
             _ai_schema(db)
             # A legacy names-only snapshot must not delay the first full sync.
             registry = _ai_pi_registry(db)
+            # Register the installed Ollama adapter from its own local Pi
+            # metadata without waiting for the full online catalog renewal.
+            if ("x-pi-gateway-token" in _ai_pi_control_headers() and
+                    "ollama-cloud" not in _ai_probe_provider_ids(registry)):
+                try:
+                    _ai_refresh_selected_provider(db, "ollama-cloud", register_ollama=True)
+                    registry = _ai_pi_registry(db)
+                except (HTTPException, _AiSqlError, ValueError, OSError, RuntimeError):
+                    db.rollback()
             last = registry.get("synced_at")
             if not force and isinstance(last, str):
                 try:
