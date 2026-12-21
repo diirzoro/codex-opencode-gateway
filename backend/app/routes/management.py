@@ -762,11 +762,29 @@ class AiCustomProviderIn(BaseModel):
         return list(dict.fromkeys(values))
 
 
+def _ai_custom_definition(data):
+    if data.max_tokens >= data.context_window:
+        raise HTTPException(422, "Output limit must be less than the context window")
+    return {"name": data.name, "base_url": data.base_url,
+            "models": [{"id": mid, "name": mid, "context": data.context_window,
+                        "maxTokens": data.max_tokens,
+                        "cost": {"input": data.input_rate, "output": data.output_rate,
+                                 "cacheRead": 0, "cacheWrite": 0}} for mid in data.model_ids]}
+
+
+def _ai_write_custom_catalog(db, provider_id, definition):
+    models = definition["models"]
+    db.add(AiProviderCatalog(id=provider_id, name=definition["name"], model_count=len(models),
+                             models_synced_at=now()))
+    db.flush()
+    db.add_all(AiProviderModel(provider_id=provider_id, model_id=model["id"], name=model["name"],
+                               details_json=json.dumps(model)) for model in models)
+
+
 @router.post("/admin/ai-catalog/custom-providers", status_code=201)
 def ai_admin_add_custom_provider(data: AiCustomProviderIn, actor: User = Depends(require_admin),
                                  db: Session = Depends(get_db)):
-    if data.max_tokens >= data.context_window:
-        raise HTTPException(422, "Output limit must be less than the context window")
+    definition = _ai_custom_definition(data)
     _ai_schema(db)
     if "x-pi-gateway-token" not in _ai_pi_control_headers():
         raise HTTPException(503, "Authenticated Pi provider verification is unavailable")
@@ -785,21 +803,12 @@ def ai_admin_add_custom_provider(data: AiCustomProviderIn, actor: User = Depends
            item["base_url"] == data.base_url for item in custom.values()):
         raise HTTPException(409, "A custom provider with this name or API URL already exists")
     provider_id = "custom-" + uuid.uuid4().hex[:16]
-    definition = data.model_dump(exclude={"model_ids"})
-    models = [{"id": model_id, "name": model_id, "context": data.context_window,
-               "maxTokens": data.max_tokens,
-               "cost": {"input": data.input_rate, "output": data.output_rate,
-                        "cacheRead": 0, "cacheWrite": 0}} for model_id in data.model_ids]
-    custom[provider_id] = {**definition, "models": models}
+    custom[provider_id] = definition
     policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
-    db.add(AiProviderCatalog(id=provider_id, name=data.name, model_count=len(models),
-                             models_synced_at=now()))
-    db.flush()
-    db.add_all(AiProviderModel(provider_id=provider_id, model_id=model["id"], name=model["name"],
-                               details_json=json.dumps(model)) for model in models)
+    _ai_write_custom_catalog(db, provider_id, definition)
     audit(db, actor, "ai.custom_provider.created")
     db.commit()
-    return {"id": provider_id, "name": data.name, "model_count": len(models)}
+    return {"id": provider_id, "name": data.name, "model_count": len(definition["models"])}
 
 
 def _ai_directory_snapshot(policy):
@@ -1046,6 +1055,16 @@ def _ai_seal_connection(key, disabled, fields=None):
     }, separators=(",", ":")))
 
 
+def _ai_remove_connection(db, record):
+    provider_id = record.provider_id
+    private = (provider_id.startswith("custom-") and
+               "definition" in _ai_connection_details(record)[2])
+    db.delete(record)
+    if private:
+        db.flush()
+        db.execute(delete(AiProviderCatalog).where(AiProviderCatalog.id == provider_id))
+
+
 class AiModelPreference(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_id: str = Field(min_length=1, max_length=300)
@@ -1135,7 +1154,12 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
     connected = {pid: row for pid, row in owned.items()
                  if row.auth_status == "verified"}
     platform = _ai_active_platform_defaults(db)
-    provider_query = select(AiProviderCatalog).order_by(AiProviderCatalog.name)
+    registry = _ai_pi_registry(db)
+    public_ids = registry.get("provider_ids")
+    visible_ids = set(owned) | set(public_ids if isinstance(public_ids, list) else [])
+    provider_query = select(AiProviderCatalog).where(
+        ~AiProviderCatalog.id.startswith("custom-") | AiProviderCatalog.id.in_(visible_ids)
+    ).order_by(AiProviderCatalog.name)
     if connected_only:
         provider_query = provider_query.where(
             AiProviderCatalog.id.in_(set(owned) | set(platform)))
@@ -1147,7 +1171,7 @@ def _ai_provider_rows(db, user_id, *, query="", include_connected_models=False, 
             (func.lower(AiProviderCatalog.name).contains(query.lower())))
     rows = list(db.scalars(provider_query.limit(1000)))
     rules = _ai_policy(db)
-    probe_ids = _ai_probe_provider_ids(_ai_pi_registry(db))
+    probe_ids = _ai_probe_provider_ids(registry)
     # Fetch connected model details in ONE indexed query instead of one SQL
     # round-trip per provider. Read-only Dashboard opens stay lightweight.
     details_for = {provider.id for provider in rows
@@ -1442,7 +1466,7 @@ def ai_admin_delete_connection(customer_id: uuid.UUID, provider_id: str,
         AiUserConnection.provider_id == provider_id).with_for_update())
     if record is None:
         raise HTTPException(404, "Customer provider connection not found")
-    db.delete(record)
+    _ai_remove_connection(db, record)
     audit(db, actor, "ai.connection.deleted_by_admin", subject=customer_id)
     db.commit()
     _ai_pi_invalidate(customer_id)
@@ -1463,6 +1487,41 @@ class AiKeyInput(BaseModel):
     api_key: str = Field(min_length=8, max_length=8192)
     account_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{32}$")
     gateway_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
+
+
+class AiPrivateProviderIn(AiCustomProviderIn):
+    api_key: str = Field(min_length=8, max_length=8192)
+
+
+@router.post("/opencode/connections/custom-providers", status_code=201)
+def ai_add_private_provider(data: AiPrivateProviderIn, user: User = Depends(require_user),
+                            db: Session = Depends(get_db)):
+    if user.role == "guest":
+        raise HTTPException(403, "Sign in to add a private provider")
+    definition = _ai_custom_definition(data)
+    _ai_schema(db)
+    if not credentials.available():
+        raise HTTPException(503, "Encrypted credential storage is not configured")
+    # Serialize additions for this account. Private definitions are never put
+    # into the platform policy, public directory, or another account's grant.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    public = _ai_custom_providers(db)
+    personal_ids = set(db.scalars(select(AiUserConnection.provider_id).where(
+        AiUserConnection.user_id == user.id, AiUserConnection.provider_id.startswith("custom-"))))
+    if len(personal_ids - public.keys()) >= 10:
+        raise HTTPException(422, "Private provider limit reached")
+    provider_id = "custom-" + uuid.uuid4().hex[:16]
+    credit = _ai_verify_via_pi(provider_id, data.api_key, definition=definition)
+    _ai_write_custom_catalog(db, provider_id, definition)
+    record = AiUserConnection(user_id=user.id, provider_id=provider_id,
+                              ciphertext=_ai_seal_connection(data.api_key, set(), {"definition": definition}),
+                              last4=data.api_key[-4:], auth_status="verified", credit_status=credit,
+                              verified_at=now(), linked_at=now())
+    db.add(record)
+    audit(db, user, "ai.private_provider.created")
+    db.commit()
+    _ai_pi_invalidate(user.id)
+    return _ai_connection_payload(record)
 
 
 def _ai_verify(provider_id, key):
@@ -1551,15 +1610,25 @@ def _ai_save(data, user, db, replace=False):
     # An account-owned API key is independent from the platform's default
     # provider whitelist. Admin policy still governs *execution*, but must
     # not prevent a real upstream verification or a personal connection.
-    native = _ai_pi_supported_providers(db)
-    provider = next((provider for provider in native if provider["id"] == data.provider_id), None)
+    custom = _ai_custom_providers(db).get(data.provider_id) if data.provider_id.startswith("custom-") else None
+    private = None
+    if replace and data.provider_id.startswith("custom-") and custom is None:
+        private = db.scalar(select(AiUserConnection).where(
+            AiUserConnection.user_id == user.id, AiUserConnection.provider_id == data.provider_id)
+            .with_for_update())
+    private_definition = _ai_connection_details(private)[2].get("definition") if private is not None else None
+    if private_definition is not None:
+        provider = {"api_key_supported": True}
+    else:
+        native = _ai_pi_supported_providers(db)
+        provider = next((provider for provider in native if provider["id"] == data.provider_id), None)
     if provider is None:
         raise HTTPException(422, "Provider is not supported by the installed Pi runtime")
     if not (provider.get("api_key_supported") or data.provider_id in _AI_VERIFY_URLS):
         raise HTTPException(422, "Pi supports this provider but Gateway cannot yet verify its API key")
     if not credentials.available():
         raise HTTPException(503, "Encrypted credential storage is not configured")
-    existing = db.scalar(select(AiUserConnection).where(
+    existing = private if private is not None else db.scalar(select(AiUserConnection).where(
         AiUserConnection.user_id == user.id, AiUserConnection.provider_id == data.provider_id)
         .with_for_update())
     if existing is not None and existing.auth_status == "admin_disabled":
@@ -1571,11 +1640,9 @@ def _ai_save(data, user, db, replace=False):
     fields = data.model_dump(include={"account_id", "gateway_id"}, exclude_none=True)
     if set(fields) != set(_ai_connection_fields(data.provider_id)):
         raise HTTPException(422, "Supply the account and gateway identifiers required by this provider")
-    custom = _ai_custom_providers(db).get(data.provider_id) if data.provider_id.startswith("custom-") else None
-    if custom is not None:
-        fields_for_verification = {**fields, "definition": custom}
-    else:
-        fields_for_verification = fields
+    if private_definition is not None:
+        fields["definition"] = private_definition
+    fields_for_verification = {**fields, "definition": custom} if custom is not None else fields
     credit = (_ai_verify(data.provider_id, data.api_key)
               if data.provider_id in _AI_VERIFY_URLS
               else _ai_verify_via_pi(data.provider_id, data.api_key, **fields_for_verification))
@@ -1612,10 +1679,11 @@ def _ai_save(data, user, db, replace=False):
     _ai_pi_invalidate(user.id)
     # Load ONLY this explicitly connected provider's models, once during
     # onboarding. Never repeat on every workspace open, tool, or prompt.
-    try:
-        _ai_refresh_selected_provider(db, data.provider_id)
-    except (HTTPException, _AiSqlError, ValueError, RuntimeError):
-        db.rollback()  # Credential stays committed; model retry is independent.
+    if private_definition is None:
+        try:
+            _ai_refresh_selected_provider(db, data.provider_id)
+        except (HTTPException, _AiSqlError, ValueError, RuntimeError):
+            db.rollback()  # Credential stays committed; model retry is independent.
     return _ai_connection_payload(existing)
 
 
@@ -1797,7 +1865,7 @@ def ai_disconnect(provider_id: str, user: User = Depends(require_user),
     active_default = _ai_platform_defaults(db).get(provider_id)
     if active_default and active_default.get("owner_id") == str(user.id):
         raise HTTPException(409, "Remove the administrator's shared default models first")
-    db.delete(record)
+    _ai_remove_connection(db, record)
     audit(db, user, "ai.connection.deleted")
     db.commit()
     _ai_pi_invalidate(user.id)
@@ -1959,6 +2027,9 @@ def ai_refresh_connection_models(provider_id: str, user: User = Depends(require_
     ):
         raise HTTPException(404, "Verified connection not found")
     if provider_id.startswith("custom-"):
+        private = _ai_connection_details(record)[2].get("definition") if record is not None else None
+        if private is not None:
+            return {"provider_id": provider_id, "count": len(private["models"]), "database_verified": True}
         count = _ai_refresh_selected_provider(db, provider_id)
         return {"provider_id": provider_id, "count": count, "database_verified": True}
     if user.role in {"admin", "owner"}:
@@ -2444,10 +2515,12 @@ def _ai_is_external_candidate(model):
 
 def _ai_connected_provider_ids(db):
     """Only providers actually linked by a verified account, across all users."""
-    return set(db.scalars(select(AiUserConnection.provider_id)
-                          .join(User, User.id == AiUserConnection.user_id)
-                          .where(AiUserConnection.auth_status == "verified",
-                                 User.status == "active").distinct()))
+    ids = set(db.scalars(select(AiUserConnection.provider_id)
+                         .join(User, User.id == AiUserConnection.user_id)
+                         .where(AiUserConnection.auth_status == "verified",
+                                User.status == "active").distinct()))
+    custom = {pid for pid in ids if pid.startswith("custom-")}
+    return ids - (custom - _ai_custom_providers(db).keys()) if custom else ids
 
 
 @router.post("/admin/ai-catalog/external-save")
@@ -2724,6 +2797,8 @@ def ai_platform_set_provider(provider_id: str, data: AiPlatformDefaultIn,
     if len(ids) != len(data.model_ids):
         raise HTTPException(422, "Duplicate model selection")
     if ids:
+        if provider_id.startswith("custom-") and provider_id not in _ai_custom_providers(db):
+            raise HTTPException(403, "Private providers cannot be published to the platform")
         connection = db.scalar(select(AiUserConnection).where(
             AiUserConnection.user_id == user.id,
             AiUserConnection.provider_id == provider_id,
