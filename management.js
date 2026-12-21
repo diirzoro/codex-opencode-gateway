@@ -1103,7 +1103,10 @@
           if(result?.provider_id!==providerId||result.auth_status!=='verified')
             throw Error(tr('Provider did not confirm authentication','لم يؤكد المزوّد صلاحية المفتاح'));
           dialog.close();await reload();
-          message(tr('Verified and saved for your account','تم التحقق والحفظ لحسابك فقط'));
+          message(providerId==='ollama-cloud'&&result.credit_status==='insufficient_balance'
+            ?tr('Key verified and saved. Ollama reports no remaining usage credit.',
+              'تم التحقق من المفتاح وحفظه. رصيد الاستخدام لدى Ollama غير كافٍ لتشغيل النماذج.')
+            :tr('Verified and saved for your account','تم التحقق والحفظ لحسابك فقط'));
         }catch(error){
           if(dialog.open)feedback.textContent=providerLinkError(error)+(!accountId.disabled?
             tr(' Check that the token and IDs belong to the same Cloudflare account.',

@@ -678,6 +678,7 @@ _AI_VERIFY_URLS = {
     **_AI_KIMI_MODEL_URLS,
     "openrouter": "https://openrouter.ai/api/v1/key",
     "deepseek": "https://api.deepseek.com/user/balance",
+    "ollama-cloud": "https://ollama.com/api/balance",
     "openai": "https://api.openai.com/v1/models",
     "anthropic": "https://api.anthropic.com/v1/models",
     "google": "https://generativelanguage.googleapis.com/v1beta/models",
@@ -1524,6 +1525,30 @@ def ai_add_private_provider(data: AiPrivateProviderIn, user: User = Depends(requ
     return _ai_connection_payload(record)
 
 
+def _ai_ollama_credit_status(document):
+    def valid_balance(value):
+        return type(value) in (int, float) and 0 <= value < float("inf")
+
+    included = document.get("included")
+    purchased = document.get("purchased")
+    if isinstance(included, dict) and isinstance(purchased, dict):
+        purchased_balance = purchased.get("balance_usd")
+        included_balance = included.get("balance_usd")
+        if valid_balance(purchased_balance):
+            if valid_balance(included_balance):
+                return "available" if purchased_balance > 0 or included_balance > 0 else "insufficient_balance"
+            session = included.get("session")
+            weekly = included.get("weekly")
+            if isinstance(session, dict) and isinstance(weekly, dict):
+                session_remaining = session.get("remaining_percent")
+                weekly_remaining = weekly.get("remaining_percent")
+                if (valid_balance(session_remaining) and session_remaining <= 100
+                        and valid_balance(weekly_remaining) and weekly_remaining <= 100):
+                    available = purchased_balance > 0 or (session_remaining > 0 and weekly_remaining > 0)
+                    return "available" if available else "insufficient_balance"
+    raise HTTPException(503, "Ollama did not return authenticated balance details; key was not stored")
+
+
 def _ai_verify(provider_id, key):
     url = _AI_VERIFY_URLS.get(provider_id)
     if not url:
@@ -1562,6 +1587,8 @@ def _ai_verify(provider_id, key):
         raise HTTPException(503, "Provider returned invalid verification data") from None
     if not isinstance(document, dict):
         raise HTTPException(503, "Provider verification data was unrecognized")
+    if provider_id == "ollama-cloud":
+        return _ai_ollama_credit_status(document)
     if provider_id == "openrouter" and not isinstance(document.get("data"), dict):
         raise HTTPException(503, "OpenRouter did not return authenticated key details")
     if provider_id == "deepseek" and "is_available" not in document and "balance_infos" not in document:

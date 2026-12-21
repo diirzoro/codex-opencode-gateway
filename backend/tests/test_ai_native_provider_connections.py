@@ -169,6 +169,40 @@ def test_nvidia_catalog_is_not_proof_of_authentication(monkeypatch):
     assert exc.value.status_code == 503
 
 
+@pytest.mark.parametrize("included,purchased,expected", [
+    ({"balance_usd": 0}, 0, "insufficient_balance"),
+    ({"balance_usd": 1.5}, 0, "available"),
+    ({"balance_usd": 0}, 2, "available"),
+    ({"session": {"remaining_percent": 50}, "weekly": {"remaining_percent": 25}}, 0, "available"),
+    ({"session": {"remaining_percent": 50}, "weekly": {"remaining_percent": 0}}, 0, "insufficient_balance"),
+    ({"session": {"remaining_percent": 0}, "weekly": {"remaining_percent": 0}}, 2, "available"),
+])
+def test_ollama_verifies_key_without_inference(monkeypatch, included, purchased, expected):
+    client = patch_http(monkeypatch, SimpleNamespace(status_code=200, json=lambda: {
+        "included": included, "purchased": {"balance_usd": purchased},
+    }))
+    assert management._ai_verify("ollama-cloud", "dummy-key-for-test") == expected
+    assert client.calls == [("https://ollama.com/api/balance", {
+        "Accept": "application/json", "Authorization": "Bearer dummy-key-for-test",
+    })]
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (401, {}, 422),
+    (402, {}, 402),
+    (403, {}, 403),
+    (429, {}, 429),
+    (200, {"data": [{"id": "public-model"}]}, 503),
+    (200, {"included": {"balance_usd": False}, "purchased": {"balance_usd": 0}}, 503),
+    (200, {"included": {"balance_usd": 10}, "purchased": {"balance_usd": float("inf")}}, 503),
+])
+def test_ollama_requires_authenticated_balance_response(monkeypatch, status, body, expected):
+    patch_http(monkeypatch, SimpleNamespace(status_code=status, json=lambda: body))
+    with pytest.raises(HTTPException) as exc:
+        management._ai_verify("ollama-cloud", "dummy-key-for-test")
+    assert exc.value.status_code == expected
+
+
 def test_admin_curated_model_policy_filters_execution_not_just_ui():
     rules = {
         "allowed_models": [], "hidden_models": {}, "hidden_providers": [],
