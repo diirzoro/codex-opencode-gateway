@@ -499,6 +499,43 @@
         status.append(detail);
       }
       if(canCurate){refreshInventoryCounts=showInventory;inventory.append(status,update);}
+      if(platform&&currentUser.role==='owner'){
+        const addLabel=tr('Add provider','إضافة مزوّد');
+        const editor=node('div');
+        inventory.append(editor);
+        const create=form(editor,f=>{
+          f.append(node('p',tr('Use an OpenAI-compatible Chat Completions API. Customers link their keys separately.',
+            'استخدم واجهة محادثة متوافقة مع OpenAI. يربط كل عميل مفتاحه بشكل مستقل.')));
+          const name=input(f,tr('Provider name','اسم المزوّد'),'name');
+          name.required=true;name.maxLength=100;
+          const url=input(f,tr('HTTPS API base URL','عنوان API الأساسي عبر HTTPS'),'base_url','url');
+          url.required=true;url.maxLength=350;url.dir='ltr';url.placeholder='https://api.example.com/v1';
+          const models=input(f,tr('Model IDs, separated by commas','معرّفات النماذج، مفصولة بفواصل'),'model_ids');
+          models.required=true;models.dir='ltr';
+          for(const [key,label,min,max,step] of [
+            ['context_window',tr('Context window in tokens','سعة السياق بالرموز'),2048,2097152,1],
+            ['max_tokens',tr('Maximum output tokens','الحد الأقصى لرموز الرد'),32,65536,1],
+            ['input_rate',tr('Input USD per million tokens','سعر الإدخال بالدولار لكل مليون رمز'),0,5,0.000001],
+            ['output_rate',tr('Output USD per million tokens','سعر الإخراج بالدولار لكل مليون رمز'),0,5,0.000001]
+          ]){
+            const field=input(f,label,key,'number');
+            field.required=true;field.min=String(min);field.max=String(max);field.step=String(step);
+          }
+        },addLabel,async(values,fields)=>{
+          const models=values.model_ids.split(/[,،]/).map(id=>id.trim()).filter(Boolean);
+          const result=await api('/api/admin/ai-catalog/custom-providers',{method:'POST',body:JSON.stringify({
+            ...values,model_ids:models,context_window:Number(values.context_window),
+            max_tokens:Number(values.max_tokens),input_rate:Number(values.input_rate),output_rate:Number(values.output_rate)
+          })});
+          fields.reset();
+          toast(tr('Provider added. It is available for API key linking.',
+            'أُضيف المزوّد وأصبح متاحًا لربط مفتاح API.'));
+          if(alive())await showInventory().catch(()=>{});
+          return result;
+        });
+        create.dialogTrigger.textContent=addLabel;
+        create.formDialog?.setAttribute('aria-label',addLabel);
+      }
       // Admin curation: discover all Pi-known models for the selected provider
       // only on an explicit click, then enforce the saved selection server-side.
       const curate=document.createElement('details');

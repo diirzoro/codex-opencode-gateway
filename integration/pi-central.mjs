@@ -10,7 +10,9 @@
  */
 import http from "node:http";
 import http2 from "node:http2";
+import https from "node:https";
 import net from "node:net";
+import { Readable } from "node:stream";
 import { networkInterfaces } from "node:os";
 import { lookup as lookupAddress } from "node:dns/promises";
 import { spawn, execFileSync } from "node:child_process";
@@ -257,6 +259,88 @@ function registerOllamaCloud(runtime) {
     }]
   });
   return runtime;
+}
+const CUSTOM_PROVIDER_ID=/^custom-[0-9a-f]{16}$/;
+function customProviderEndpoint(baseUrl){
+  if(typeof baseUrl!=="string"||
+     !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[a-z0-9_-]+)*$/i.test(baseUrl))
+    throw new Error("A public HTTPS model endpoint is required");
+  const base=new URL(baseUrl);
+  if(net.isIP(base.hostname)||!/[.][a-z]+$/i.test(base.hostname)||
+     /(?:^|\.)(?:local|localhost|internal|test|onion|opencode-gateway\.codes)$/i.test(base.hostname))
+    throw new Error("Reserved provider hostname");
+  return new URL(base.href.replace(/\/$/,"")+"/chat/completions");
+}
+async function customProviderFetch(endpoint,input,options){
+  const request=new Request(input,options);
+  if(request.url!==endpoint.href||request.method!=="POST"||!request.headers.has("authorization"))
+    throw new Error("Custom provider request destination was rejected");
+  const payload=Buffer.from(await request.arrayBuffer());
+  if(payload.length>8*1024*1024)throw new Error("Custom provider request is too large");
+  const local=new Set(Object.values(networkInterfaces()).flat().filter(Boolean).map(entry=>entry.address));
+  const addresses=await lookupAddress(endpoint.hostname,{all:true,verbatim:true});
+  const address=addresses.find(entry=>publicProjectAddress(entry.address)&&!local.has(entry.address));
+  if(!address)throw new Error("Custom provider has no public network address");
+  request.signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{
+    const outbound=https.request({
+      hostname:address.address,family:address.family,servername:endpoint.hostname,
+      path:endpoint.pathname,port:443,method:"POST",agent:false,signal:request.signal,
+      headers:{host:endpoint.host,authorization:request.headers.get("authorization"),
+        "content-type":"application/json",accept:"text/event-stream","content-length":payload.length}
+    },incoming=>{
+      const status=incoming.statusCode;
+      if(status<200||status>599||(status>=300&&status<400)){
+        incoming.destroy();
+        reject(new Error("Custom providers cannot redirect requests or return an invalid HTTP status"));
+        return;
+      }
+      const headers=new Headers();
+      for(const name of ["content-type","retry-after"]){
+        const value=incoming.headers[name];
+        if(typeof value==="string")headers.set(name,value);
+      }
+      if(status===204||status===205){
+        incoming.resume();
+        resolve(new Response(null,{status,headers}));
+        return;
+      }
+      let received=0;
+      const body=Readable.toWeb(incoming).pipeThrough(new TransformStream({
+        transform(chunk,controller){
+          received+=chunk.length;
+          if(received>16*1024*1024){
+            incoming.destroy();
+            controller.error(new Error("Custom provider response is too large"));
+            return;
+          }
+          controller.enqueue(chunk);
+        }
+      }));
+      resolve(new Response(body,{status,headers}));
+    });
+    outbound.once("error",reject);
+    outbound.setTimeout(60000,()=>outbound.destroy(new Error("Custom provider timed out")));
+    outbound.end(payload);
+  });
+}
+async function registerCustomProvider(runtime,providerId,definition){
+  if(!CUSTOM_PROVIDER_ID.test(providerId)||!definition)throw new Error("Custom provider definition missing");
+  const endpoint=customProviderEndpoint(definition.base_url);
+  const {streamSimple}=await import("@earendil-works/pi-ai/api/openai-completions");
+  runtime.registerProvider(providerId,{
+    name:definition.name,
+    baseUrl:endpoint.href.slice(0,-"/chat/completions".length),
+    api:"openai-completions",
+    models:definition.models.map(model=>({
+      id:model.id,name:model.name,input:["text"],reasoning:false,
+      contextWindow:model.context,maxTokens:model.maxTokens,cost:model.cost,
+      compat:{supportsStore:false,maxTokensField:"max_tokens"}
+    })),
+    streamSimple:(model,context,options)=>streamSimple(model,context,{
+      ...options,fetch:(input,init)=>customProviderFetch(endpoint,input,init)
+    })
+  });
 }
 // Read only public model definitions. Provider metadata must NEVER open the
 // shared auth.json or inspect credentials belonging to the VPS operator.
@@ -1465,6 +1549,15 @@ class SdkAgent {
     if(this.closed)throw Object.assign(new Error("Pi session ended"),{status:503});
     if(this.credentialProvider && this.credentialProvider!==provider)
       await this.clearCredential();
+    if(CUSTOM_PROVIDER_ID.test(provider)){
+      if(!credential.definition)throw new Error("Custom provider definition missing");
+      const signature=JSON.stringify(credential.definition);
+      this.customProviderSignatures??=new Map();
+      if(this.customProviderSignatures.get(provider)!==signature){
+        await registerCustomProvider(this.runtime,provider,credential.definition);
+        this.customProviderSignatures.set(provider,signature);
+      }
+    }
     this.credentialProvider=provider;
     await installProviderCredential(this.runtime,this.credentialStore,provider,credential);
   }
@@ -2489,6 +2582,8 @@ async function verifyNativeProviderKey(providerId,credential){
   providerProbeActive=true;
   try{
     const {runtime,store}=await providerProbeRuntime();
+    if(CUSTOM_PROVIDER_ID.test(providerId))
+      await registerCustomProvider(runtime,providerId,credential.definition);
     const [model]=providerProbeModels(runtime,providerId);
     if(!model)throw Object.assign(new Error("No supported verification model is available for this provider."),{status:422});
     // Keep this key in a fresh private runtime; never install a shared override.
@@ -2601,13 +2696,13 @@ const server=http.createServer(async(req,res)=>{
         process.env.PI_GATEWAY_TEST_TOKEN:process.env.PI_GATEWAY_LIVE_TOKEN||process.env.PI_GATEWAY_INTERNAL_TOKEN;
       if(!expected||expected.length<32||typeof token!=="string"||!fromGateway(req))
         return error(res,403,"Authenticated local verification only");
-      const data=await body(req,12000);
+      const data=await body(req,36000);
       if(typeof data?.provider_id!=="string"||!/^[a-zA-Z0-9_.-]{1,120}$/.test(data.provider_id)||
          typeof data.api_key!=="string"||data.api_key.length<8||data.api_key.length>8192||
          /[\x00-\x1f\x7f]/.test(data.api_key))
         return error(res,422,"Invalid provider or credential");
       try{return json(res,200,await verifyNativeProviderKey(data.provider_id,{key:data.api_key,
-        account_id:data.account_id,gateway_id:data.gateway_id}));}
+        account_id:data.account_id,gateway_id:data.gateway_id,definition:data.definition}));}
       catch(e){return error(res,[401,402,403,422,429].includes(e?.status)?e.status:503,
         "Provider model verification failed; key was not saved");}
     }

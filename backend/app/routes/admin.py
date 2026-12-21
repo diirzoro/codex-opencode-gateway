@@ -1257,6 +1257,9 @@ def write_policy(data: PolicyIn, _: User = Depends(require_admin), db: Session =
     directory = existing_rules.get("provider_directory") if isinstance(existing_rules, dict) else None
     if isinstance(directory, dict):
         provider_rules["provider_directory"] = directory
+    custom_providers = existing_rules.get("custom_providers") if isinstance(existing_rules, dict) else None
+    if isinstance(custom_providers, dict):
+        provider_rules["custom_providers"] = custom_providers
     budget_modes = {**previous["budget_modes"], **(data.budget_modes or {})}
     if not any(budget_modes.values()):
         raise HTTPException(422, "Keep at least one project action visible: analysis or execution")

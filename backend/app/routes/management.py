@@ -656,6 +656,7 @@ def disable_location(kind:str,location_id:int,user:User=Depends(require_admin),d
 # AI execution and streaming stay exclusively inside Pi Central. This module
 # handles ONLY model metadata, authentication checks and encrypted credentials.
 import os
+import re
 import hmac as _ai_hmac
 import httpx as _ai_httpx
 from sqlalchemy import inspect as _ai_inspect, text as _ai_text
@@ -696,15 +697,111 @@ _AI_SCHEMA_OK_UNTIL = 0.0
 _AI_MODEL_FIRST_LOAD_ATTEMPT = {}
 
 
-def _ai_pi_registry(db):
-    """Single authoritative saved Pi registry snapshot in existing policy JSON."""
+def _ai_provider_policy_document(db):
     _ai_schema(db)
     try:
         rules = json.loads(_ai_get_policy(db).allowed_providers or "[]")
     except (ValueError, TypeError):
-        rules = {}
-    snapshot = rules.get("pi_registry") if isinstance(rules, dict) else None
-    return snapshot if isinstance(snapshot, dict) else {}
+        return {}
+    return rules if isinstance(rules, dict) else {}
+
+
+def _ai_custom_providers(db):
+    custom = _ai_provider_policy_document(db).get("custom_providers")
+    return custom if isinstance(custom, dict) else {}
+
+
+def _ai_pi_registry(db):
+    """Saved Pi metadata, plus owner-defined providers accepted by the Pi adapter."""
+    rules = _ai_provider_policy_document(db)
+    snapshot = rules.get("pi_registry")
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    custom = rules.get("custom_providers")
+    if not isinstance(custom, dict) or not custom:
+        return snapshot
+    provider_ids = snapshot.get("provider_ids")
+    probe_ids = snapshot.get("api_key_probe_ids")
+    methods = snapshot.get("auth_methods")
+    return {**snapshot,
+            "provider_ids": list(dict.fromkeys((provider_ids if isinstance(provider_ids, list) else []) + list(custom))),
+            "api_key_probe_ids": list(dict.fromkeys((probe_ids if isinstance(probe_ids, list) else []) + list(custom))),
+            "auth_methods": {**(methods if isinstance(methods, dict) else {}),
+                             **{pid: ["apiKey"] for pid in custom}}}
+
+
+class AiCustomProviderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=100)
+    base_url: str = Field(max_length=350)
+    model_ids: list[str] = Field(min_length=1, max_length=24)
+    context_window: int = Field(ge=2048, le=2097152)
+    max_tokens: int = Field(ge=32, le=65536)
+    input_rate: float = Field(ge=0, le=5, allow_inf_nan=False)
+    output_rate: float = Field(ge=0, le=5, allow_inf_nan=False)
+
+    @field_validator("base_url")
+    @classmethod
+    def public_api_base(cls, value):
+        value = value.rstrip("/")
+        if not re.fullmatch(
+                r"https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:/[a-zA-Z0-9_-]+)*", value):
+            raise ValueError("Use the provider’s public HTTPS API base URL")
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        if (not host or not host.split(".")[-1].isalpha() or
+                re.search(r"(?:^|\.)(?:local|localhost|internal|test|onion|opencode-gateway\.codes)$", host)):
+            raise ValueError("Use a publicly registered provider hostname")
+        return "https://" + host + parsed.path
+
+    @field_validator("model_ids")
+    @classmethod
+    def supported_model_ids(cls, values):
+        if any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}", value)
+               for value in values):
+            raise ValueError("Use exact model IDs from the provider")
+        return list(dict.fromkeys(values))
+
+
+@router.post("/admin/ai-catalog/custom-providers", status_code=201)
+def ai_admin_add_custom_provider(data: AiCustomProviderIn, actor: User = Depends(require_admin),
+                                 db: Session = Depends(get_db)):
+    if actor.role != "owner":
+        raise HTTPException(403, "Only the platform owner may add providers")
+    if data.max_tokens >= data.context_window:
+        raise HTTPException(422, "Output limit must be less than the context window")
+    _ai_schema(db)
+    if "x-pi-gateway-token" not in _ai_pi_control_headers():
+        raise HTTPException(503, "Authenticated Pi provider verification is unavailable")
+
+    from ..models import PlatformPolicy
+    _ai_get_policy(db)
+    policy = db.scalar(select(PlatformPolicy).where(PlatformPolicy.id == 1)
+                       .with_for_update().execution_options(populate_existing=True))
+    rules = json.loads(policy.allowed_providers or "[]")
+    if isinstance(rules, list):
+        rules = {"allowed": rules, "hidden": []}
+    custom = rules.setdefault("custom_providers", {})
+    if len(custom) >= 100:
+        raise HTTPException(422, "Custom provider limit reached")
+    if any(item["name"].casefold() == data.name.casefold() or
+           item["base_url"] == data.base_url for item in custom.values()):
+        raise HTTPException(409, "A custom provider with this name or API URL already exists")
+    provider_id = "custom-" + uuid.uuid4().hex[:16]
+    definition = data.model_dump(exclude={"model_ids"})
+    models = [{"id": model_id, "name": model_id, "context": data.context_window,
+               "maxTokens": data.max_tokens,
+               "cost": {"input": data.input_rate, "output": data.output_rate,
+                        "cacheRead": 0, "cacheWrite": 0}} for model_id in data.model_ids]
+    custom[provider_id] = {**definition, "models": models}
+    policy.allowed_providers = json.dumps(rules, separators=(",", ":"))
+    db.add(AiProviderCatalog(id=provider_id, name=data.name, model_count=len(models),
+                             models_synced_at=now()))
+    db.flush()
+    db.add_all(AiProviderModel(provider_id=provider_id, model_id=model["id"], name=model["name"],
+                               details_json=json.dumps(model)) for model in models)
+    audit(db, actor, "ai.custom_provider.created")
+    db.commit()
+    return {"id": provider_id, "name": data.name, "model_count": len(models)}
 
 
 def _ai_directory_snapshot(policy):
@@ -1476,9 +1573,14 @@ def _ai_save(data, user, db, replace=False):
     fields = data.model_dump(include={"account_id", "gateway_id"}, exclude_none=True)
     if set(fields) != set(_ai_connection_fields(data.provider_id)):
         raise HTTPException(422, "Supply the account and gateway identifiers required by this provider")
+    custom = _ai_custom_providers(db).get(data.provider_id) if data.provider_id.startswith("custom-") else None
+    if custom is not None:
+        fields_for_verification = {**fields, "definition": custom}
+    else:
+        fields_for_verification = fields
     credit = (_ai_verify(data.provider_id, data.api_key)
               if data.provider_id in _AI_VERIFY_URLS
-              else _ai_verify_via_pi(data.provider_id, data.api_key, **fields))
+              else _ai_verify_via_pi(data.provider_id, data.api_key, **fields_for_verification))
     # An explicitly verified connection may be the very first record for
     # this provider. Do not require an unrelated periodic catalog download
     # before the user can securely link their key.
@@ -1530,7 +1632,7 @@ def _ai_pi_control_headers():
     return headers
 
 
-def _ai_verify_via_pi(provider_id, key, **fields):
+def _ai_verify_via_pi(provider_id, key, *, definition=None, **fields):
     headers = _ai_pi_control_headers()
     if "x-pi-gateway-token" not in headers:
         raise HTTPException(503, "Provider verification is unavailable; key was not stored")
@@ -1541,7 +1643,8 @@ def _ai_verify_via_pi(provider_id, key, **fields):
                 timeout=18, follow_redirects=False, trust_env=False) as client:
             response = client.post(
                 "http://pi/internal/provider/verify", headers=headers,
-                json={"provider_id": provider_id, "api_key": key, **fields})
+                json={"provider_id": provider_id, "api_key": key, **fields,
+                      **({"definition": definition} if definition is not None else {})})
             if response.status_code == 401:
                 raise HTTPException(422, "Provider rejected this API key; key was not stored")
             if response.status_code != 200:
@@ -1639,6 +1742,11 @@ def ai_pi_bootstrap(request: Request, user: User = Depends(require_user),
             shared[model.provider_id].setdefault("external_models", {})[model.model_id] = json.loads(model.details_json)
     for record in personal.values():
         record.pop("_disabled", None)
+    if any(pid.startswith("custom-") for pid in personal.keys() | shared.keys()):
+        for provider_id, definition in _ai_custom_providers(db).items():
+            for connections in (personal, shared):
+                if provider_id in connections:
+                    connections[provider_id]["definition"] = definition
     grant = {"user_id": str(user.id), "role": user.role,
              "origin": settings.public_base_url.rstrip('/'),
              "workspace_root": str(settings.workspace_root.resolve()),
@@ -1852,6 +1960,9 @@ def ai_refresh_connection_models(provider_id: str, user: User = Depends(require_
         user.role in {"admin", "owner"} and provider_id in _ai_active_platform_defaults(db)
     ):
         raise HTTPException(404, "Verified connection not found")
+    if provider_id.startswith("custom-"):
+        count = _ai_refresh_selected_provider(db, provider_id)
+        return {"provider_id": provider_id, "count": count, "database_verified": True}
     if user.role in {"admin", "owner"}:
         receipt = _ai_save_connected_external_models(db, user, provider_id=provider_id)
         return {"provider_id": provider_id, "count": receipt["active_saved_count"],
@@ -1934,6 +2045,14 @@ def _ai_refresh_selected_provider(db, provider_id, *, online=False, candidates=N
     _ai_schema(db)
     if not isinstance(provider_id, str) or not provider_id or len(provider_id) > 120:
         raise HTTPException(422, "Invalid provider")
+    custom = _ai_custom_providers(db).get(provider_id) if provider_id.startswith("custom-") else None
+    if custom is not None:
+        model_ids = {item["id"] for item in custom["models"]}
+        if candidates is not None:
+            return {"added": [], "unchanged": sorted(candidates & model_ids),
+                    "unavailable": sorted(candidates - model_ids),
+                    "saved_count": len(model_ids), "runtime_verified": False}
+        return len(model_ids)
     lock = db.execute(_ai_text("SELECT pg_try_advisory_xact_lock(732062611)")).scalar_one()
     if not lock:
         raise HTTPException(503, "Pi catalog maintenance is active; retry setup")
