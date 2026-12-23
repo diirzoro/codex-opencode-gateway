@@ -181,17 +181,156 @@
   const quickSupportSteps={
     choices:q('quickSupportChoices'),help:q('quickSupportGuides'),contact:q('quickSupportCompose')
   };
+  const quickSupportWidget=q('quickSupportWidget');
+  const quickSupportNudge=q('quickSupportNudge');
+  const quickSupportSearch=q('quickSupportSearch');
+  const canSendSupport=()=>Boolean(currentUser&&currentUser.role!=='guest'&&!admin());
+  let supportNudgeTimer,supportNudgeShown=false;
+  const assistantGuides=[
+    {group:['Account','الحساب'],topics:[
+      ['Register and verify your email','التسجيل وتأكيد البريد',
+        'Choose Create account, enter your details, then enter the verification code sent to your email. If it is missing, check spam and use the resend option.',
+        'اختر «إنشاء حساب»، أدخل بياناتك، ثم اكتب رمز التحقق المرسل إلى بريدك. إذا تأخرت الرسالة، راجع البريد غير المرغوب فيه أو أعد إرسال الرمز.',
+        'signup registration email code حساب تسجيل تفعيل رمز بريد جوجل Google','auth'],
+      ['Sign in or recover your account','تسجيل الدخول واستعادة الحساب',
+        'Use your registered sign-in method. To reset a password, use the forgotten password option and follow the email instructions.',
+        'استخدم طريقة الدخول التي سجّلت بها. إذا نسيت كلمة المرور فاختر «نسيت كلمة المرور» واتبع التعليمات المرسلة إلى بريدك.',
+        'login password lost reset security أمان نسيت كلمة مرور دخول استرجاع استعادة','auth'],
+      ['Try the guest workspace','التجربة كضيف',
+        'Choose Try as guest on the sign-in screen. You can explore an isolated temporary workspace. Create an account to keep your projects.',
+        'اختر «جرّب كضيف» من شاشة الدخول لتستخدم مساحة عمل مؤقتة ومعزولة. أنشئ حسابًا للاحتفاظ بمشاريعك.',
+        'demo free trial guest مؤقت تجربة مجاني ضيف','auth']
+    ]},
+    {group:['Plans and payments','الخطط والدفع'],topics:[
+      ['Compare plans and subscribe','مقارنة الخطط والاشتراك',
+        'Open the plans page to see your current access and compare the available options. Open a plan to review its details before starting a subscription.',
+        'افتح صفحة الخطط لمعرفة اشتراكك الحالي ومقارنة الخيارات المتاحة. اختر خطة لمراجعة تفاصيلها قبل بدء الاشتراك.',
+        'subscription pricing upgrade تجديد اشتراك باقة ترقية أسعار سعر خطة','plans'],
+      ['Payment and order status','طرق الدفع ومتابعة الطلب',
+        'Start from your plan to see the payment methods available for that order. If a payment is pending, check the order status before trying again. For an unresolved issue, contact the team with the order reference.',
+        'ابدأ من صفحة خطتك للاطلاع على طرق الدفع المتاحة للطلب. إذا بقي الدفع معلّقًا، راجع حالة الطلب قبل المحاولة مرة أخرى. إذا استمرت المشكلة، راسل الإدارة بمرجع الطلب.',
+        'billing invoice checkout charge PayPal Stripe فاتورة دفع سداد عملية إيصال رصيد طلب','plans']
+    ]},
+    {group:['Models and providers','النماذج والمزوّدون'],topics:[
+      ['Choose a model','اختيار نموذج',
+        'In a project chat, open the model picker by the message box. Choose a model available to your account. For image prompts, select a model that supports images.',
+        'افتح قائمة النماذج بجانب خانة الرسالة في محادثة المشروع. اختر نموذجًا متاحًا لحسابك. إذا سترسل صورة، اختر نموذجًا يدعم الصور.',
+        'ai chat model model picker نموذج نمادج اختيار تبديل صورة','workspace'],
+      ['Connect a provider or replace an API key','ربط مزوّد أو استبدال مفتاح API',
+        'Open provider settings and choose Add private provider. Search for a provider such as Ollama Cloud, enter your key in the named field, then choose Verify and link. Use the provider settings to replace an existing key.',
+        'في إعدادات المزوّدين اختر «إضافة مزوّد خاص». ابحث عن المزوّد مثل Ollama Cloud، أدخل مفتاحه في الحقل المخصّص ثم اختر «تحقق واربط». يمكنك استبدال المفتاح من إعدادات المزوّد.',
+        'Ollama NVIDIA OpenRouter DeepSeek API key provider توكن مزود ربط مفتاح انفيديا أولاما','providers'],
+      ['Fix a provider or credit error','حل أخطاء المزوّد والرصيد',
+        'If the provider rejects the key, check that it belongs to the selected provider. If the provider reports a usage limit or insufficient credit, check your usage with that provider or choose another available model.',
+        'إذا رُفض المفتاح، تأكد أنه صادر للمزوّد الذي اخترته. إذا ظهر حد الاستخدام أو نقص الرصيد، راجع حالة الاستخدام لدى المزوّد أو اختر نموذجًا آخر متاحًا.',
+        'credit quota 401 402 429 limit insufficient limit خطأ رفض رصيد معلق لا يعمل','providers']
+    ]},
+    {group:['Projects and tools','المشاريع والأدوات'],topics:[
+      ['Create a project and manage conversations','إنشاء مشروع وإدارة المحادثات',
+        'Create a project from the workspace, then open its conversation. Use the conversation controls to start a new conversation or find archived ones.',
+        'أنشئ مشروعًا من مساحة العمل ثم افتح محادثته. استخدم أدوات المحادثة لبدء محادثة جديدة أو للرجوع إلى المحادثات المؤرشفة.',
+        'workspace chat history archive project مساحة محادثه دردشة ارشيف أرشفة مشاريع','workspace'],
+      ['Preview a project','معاينة مشروع',
+        'Open the preview panel from your project. If the project needs a GitHub build, follow the approval prompt and wait for the build status. Reload the preview after the build completes.',
+        'افتح لوحة المعاينة من المشروع. إذا احتاج المشروع إلى بناء على GitHub، اتبع طلب الموافقة وانتظر حالة البناء، ثم أعد تحميل المعاينة بعد اكتماله.',
+        'preview build publish iframe معاينه عرض بناء تشغيل github شاشة سوداء','workspace'],
+      ['Connect GitHub','ربط GitHub',
+        'Open the GitHub tab in Connections to link your account. Select a repository you are authorized to access when you create or connect a project.',
+        'افتح تبويب GitHub في «الاتصالات» واربط حسابك. عند إنشاء مشروع أو ربطه اختر مستودعًا لديك صلاحية الوصول إليه.',
+        'git repo repository branch جيت هب جيتهاب مستودع','github'],
+      ['Attach files or check storage','المرفقات ومساحة التخزين',
+        'Use the paperclip in a project chat to attach supported files. If an attachment is rejected, check the file type and size shown by the uploader. Check the project files panel for storage usage.',
+        'استخدم رمز المشبك في محادثة المشروع لإرفاق الملفات المدعومة. إذا رُفض المرفق، راجع نوع الملف والحجم الظاهرين في أداة الرفع. تابع استخدام التخزين من لوحة ملفات المشروع.',
+        'upload download attachment image files storage limit pdf صورة رفع تحميل مرفق حصة ملف ملفات مساحة سعة','workspace'],
+      ['Follow notifications and support replies','متابعة الإشعارات وردود الدعم',
+        'Open the bell to review account notifications. In the platform assistant, choose My messages to follow replies from the team.',
+        'افتح رمز الجرس لمراجعة إشعارات الحساب. ومن مساعد المنصة اختر «رسائلي» لمتابعة ردود الإدارة.',
+        'alerts notifications ticket support suggestion complaint تنبيه اشعارات إشعارات شكوى اقتراح دعم رسالة رسائل بلاغ','messages']
+    ]}
+  ];
+  const supportSearchKey=value=>value.toLowerCase().normalize('NFKC')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
+  const supportActions={
+    auth:['Open sign-in','فتح صفحة التسجيل والدخول',()=>page('authPage')],
+    plans:['View plans','عرض الخطط',async()=>{
+      if(canSendSupport())return window.openClientView('billing');
+      await page('landing');q('pricingSection')?.scrollIntoView({block:'start'});
+    }],
+    workspace:['Open workspace','فتح مساحة العمل',()=>{
+      if(!q('workspacePage').classList.contains('active'))return page(activeWorkspace?'workspacePage':'workspaceHomePage');
+    }],
+    providers:['Open provider settings','فتح إعدادات المزوّدين',()=>openConnections('providers')],
+    github:['Open GitHub settings','فتح إعدادات GitHub',()=>openConnections('github')],
+    messages:['My messages','رسائلي',()=>openQuickSupportHistory()]
+  };
+  function renderQuickSupportGuides(){
+    const terms=supportSearchKey(quickSupportSearch.value.trim()).split(/\s+/).filter(Boolean);
+    const list=q('quickSupportGuideList');
+    list.replaceChildren();
+    for(const section of assistantGuides){
+      const matches=section.topics.filter(topic=>terms.every(term=>supportSearchKey(topic.slice(0,-1).join(' ')).includes(term)));
+      if(!matches.length)continue;
+      list.append(textElement('h4',tr(...section.group),'quick-support-guide-group'));
+      for(const [titleEn,titleAr,bodyEn,bodyAr,,action] of matches){
+        const details=document.createElement('details');
+        details.setAttribute('name','quick-support-guides');
+        details.append(textElement('summary',tr(titleEn,titleAr)),textElement('p',tr(bodyEn,bodyAr)));
+        if(terms.length&&matches.length===1)details.open=true;
+        if(action!=='messages'||canSendSupport()){
+          const [actionEn,actionAr,perform]=supportActions[action];
+          const button=textElement('button',tr(actionEn,actionAr),'button ghost small');
+          button.type='button';
+          button.onclick=async()=>{
+            closeQuickSupport();
+            try{await perform();}catch(error){toast(error.message);}
+          };
+          details.append(button);
+        }
+        list.append(details);
+      }
+    }
+    q('quickSupportSearchStatus').textContent=list.childElementCount?'':tr('No matching articles. Try a different search or contact the team.',
+      'لم نجد شرحًا مطابقًا. جرّب عبارة أخرى أو راسل الإدارة.');
+  }
+  function dismissSupportNudge(){
+    window.clearTimeout(supportNudgeTimer);
+    quickSupportNudge.hidden=true;
+  }
+  function updateQuickSupportPosition(){
+    const composer=q('promptForm')?.getBoundingClientRect();
+    if(q('workspacePage').classList.contains('active')&&composer?.height)
+      quickSupportWidget.style.setProperty('--quick-support-above-composer',Math.min(innerHeight*.6,innerHeight-composer.top+8)+'px');
+    else quickSupportWidget.style.removeProperty('--quick-support-above-composer');
+    if(!quickSupportWidget.getClientRects().length||quickSupport.open){dismissSupportNudge();return;}
+    if(supportNudgeShown)return;
+    supportNudgeShown=true;
+    try{
+      if(sessionStorage.getItem('gateway-support-nudge'))return;
+      sessionStorage.setItem('gateway-support-nudge','1');
+    }catch{/* The in-memory flag still limits the prompt to one display. */}
+    quickSupportNudge.hidden=false;
+    supportNudgeTimer=window.setTimeout(dismissSupportNudge,5000);
+  }
+  const supportResizeObserver=new ResizeObserver(updateQuickSupportPosition);
+  if(q('promptForm'))supportResizeObserver.observe(q('promptForm'));
+  window.addEventListener('resize',updateQuickSupportPosition);
+  const supportPageObserver=new MutationObserver(()=>requestAnimationFrame(updateQuickSupportPosition));
+  for(const id of ['landing','authPage','workspacePage','workspaceHomePage','clientPage','connectionsPage']){
+    const pageElement=q(id);
+    if(pageElement)supportPageObserver.observe(pageElement,{attributes:true,attributeFilter:['class']});
+  }
   function showQuickSupportStep(step){
     for(const [name,element] of Object.entries(quickSupportSteps))element.hidden=name!==step;
     q('quickSupportBack').hidden=step==='choices';
+    q('quickSupportHistory').hidden=!canSendSupport();
     const heading={choices:'quickSupportTitle',help:'quickSupportGuidesTitle',contact:'quickSupportComposeTitle'};
-    if(quickSupport.open)q(heading[step]).focus();
+    if(quickSupport.open){quickSupport.scrollTop=0;q(heading[step]).focus({preventScroll:true});}
   }
   function resetQuickSupport(){
     if(quickSupportBody.firstElementChild)feedbackPanel?.restore();
     quickSupportLauncher.setAttribute('aria-expanded','false');
     showQuickSupportStep('choices');
-    quickSupportSteps.help.querySelectorAll('details[open]').forEach(detail=>{detail.open=false;});
+    quickSupportSearch.value='';
   }
   function closeQuickSupport(){
     if(!quickSupport.open)return;
@@ -202,14 +341,19 @@
     if(!quickSupport.open)resetQuickSupport();
   });
   quickSupportLauncher.onclick=()=>{
-    if(!currentUser||admin()||quickSupport.open)return;
+    if(admin()||quickSupport.open)return;
+    dismissSupportNudge();
     q('quickSupportClose').setAttribute('aria-label',tr('Close platform assistant','إغلاق مساعد المنصة'));
     quickSupport.showModal();
     quickSupportLauncher.setAttribute('aria-expanded','true');
     showQuickSupportStep('choices');
   };
-  q('quickSupportHelp').onclick=()=>showQuickSupportStep('help');
+  q('quickSupportHelp').onclick=()=>{renderQuickSupportGuides();showQuickSupportStep('help');};
+  quickSupportSearch.addEventListener('input',renderQuickSupportGuides);
   function openQuickSupportContact(){
+    q('quickSupportSignInPrompt').hidden=canSendSupport();
+    quickSupportBody.hidden=!canSendSupport();
+    if(!canSendSupport()){showQuickSupportStep('contact');return;}
     window.renderClientSupport();
     if(!feedbackPanel)return;
     feedbackPanel.showView('new');
@@ -221,18 +365,14 @@
     if(quickSupportBody.firstElementChild)feedbackPanel?.restore();
     showQuickSupportStep('choices');
   };
-  q('quickSupportOpenPlans').onclick=()=>{closeQuickSupport();return window.openClientView('billing');};
-  q('quickSupportOpenProviders').onclick=()=>{closeQuickSupport();return openConnections('providers');};
-  q('quickSupportOpenWorkspace').onclick=()=>{
-    closeQuickSupport();
-    if(!q('workspacePage').classList.contains('active'))return page(activeWorkspace?'workspacePage':'workspaceHomePage');
-  };
+  q('quickSupportSignIn').onclick=()=>{closeQuickSupport();return page('authPage');};
   q('quickSupportClose').onclick=()=>{closeQuickSupport();quickSupportLauncher.focus();};
-  q('quickSupportHistory').onclick=async()=>{
+  async function openQuickSupportHistory(){
     closeQuickSupport();
     await window.openClientView('support');
     feedbackPanel?.showView('history');
-  };
+  }
+  q('quickSupportHistory').onclick=openQuickSupportHistory;
   window.renderClientSupport=function(){
     const userId=currentUser?.id;
     if(!userId||admin())return;
@@ -255,14 +395,17 @@
     const message=document.createElement('textarea');
     message.required=true;message.minLength=10;message.maxLength=4000;message.rows=8;
     message.dir='auto';
-    message.setAttribute('aria-describedby','customerFeedbackCount');
     message.placeholder=tr('Tell us what happened or what we could improve…','صف المشكلة أو اقترح تحسينًا…');
     const messageLabel=textElement('label',tr('Your message','رسالتك'));
+    const privacyHint=textElement('small',tr('Keep passwords, API keys, and payment details out of your message.',
+      'احتفظ بكلمات المرور ومفاتيح API وبيانات الدفع خارج الرسالة.'),'quick-support-message-hint');
+    privacyHint.id='customerFeedbackPrivacy';
+    message.setAttribute('aria-describedby','customerFeedbackCount customerFeedbackPrivacy');
     const count=textElement('small','','support-character-count');
     count.id='customerFeedbackCount';
     count.dir='ltr';
     const updateCount=()=>{count.textContent=message.value.length+' / '+message.maxLength;};
-    messageLabel.append(message,count);
+    messageLabel.append(message,count,privacyHint);
     if(saved){category.value=saved.category;message.value=saved.message;}
     updateCount();
     const status=textElement('p','','support-status');
@@ -364,27 +507,19 @@
   });
   Object.assign(copy.en,{quickSupportTitle:'Platform assistant',quickSupportHistory:'My messages',
     quickSupportQuestion:'How can we help?',quickSupportHelp:'I need help',quickSupportContact:'Contact the team',
-    quickSupportGuides:'What would you like to do?',quickSupportBack:'Back',
-    quickSupportPlan:'View plans and subscribe',
-    quickSupportPlanGuide:'Open your plan page to check your current access and see the available plans. Choose a plan to review its details.',
-    quickSupportOpenPlans:'View plans',quickSupportModel:'Choose a model',
-    quickSupportModelGuide:'In a project chat, open the model picker by the message box. Choose a model available to your account. For image prompts, select a model that supports images.',
-    quickSupportOpenWorkspace:'Open workspace',quickSupportProvider:'Connect a provider',
-    quickSupportProviderGuide:'Open provider settings and select Add private provider. Search for a provider such as Ollama Cloud, enter your API key there, then select Verify and link.',
-    quickSupportOpenProviders:'Open provider settings',
+    quickSupportHelpHint:'Search the platform guide',quickSupportContactHint:'Send a suggestion or report a problem',
+    quickSupportGuides:'Platform help',quickSupportSearch:'Search help',quickSupportBack:'Back',
+    quickSupportNudge:'Need help? Open the platform assistant.',
+    quickSupportAccountRequired:'Sign in to send a message and follow the reply from your account.',quickSupportSignIn:'Sign in',
     clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
   Object.assign(copy.ar,{quickSupportTitle:'مساعد المنصة',quickSupportHistory:'رسائلي',
     quickSupportQuestion:'كيف نقدر نساعدك؟',quickSupportHelp:'أحتاج مساعدة',quickSupportContact:'أريد مراسلة الإدارة',
-    quickSupportGuides:'بماذا تريد أن تبدأ؟',quickSupportBack:'رجوع',
-    quickSupportPlan:'معرفة الخطط وطريقة الاشتراك',
-    quickSupportPlanGuide:'افتح صفحة الخطط لمعرفة اشتراكك الحالي والخطط المتاحة. اختر خطة لمراجعة تفاصيلها.',
-    quickSupportOpenPlans:'عرض الخطط',quickSupportModel:'اختيار نموذج',
-    quickSupportModelGuide:'من محادثة المشروع، افتح قائمة النماذج بجانب خانة الرسالة. اختر نموذجًا متاحًا لحسابك. إذا كنت سترسل صورة، اختر نموذجًا يدعم الصور.',
-    quickSupportOpenWorkspace:'فتح مساحة العمل',quickSupportProvider:'ربط مزوّد',
-    quickSupportProviderGuide:'افتح إعدادات المزوّدين واختر «إضافة مزوّد خاص». ابحث عن مزوّد مثل Ollama Cloud، أدخل مفتاح API هناك، ثم اختر «تحقق واربط».',
-    quickSupportOpenProviders:'فتح إعدادات المزوّدين',
+    quickSupportHelpHint:'ابحث في دليل استخدام المنصة',quickSupportContactHint:'أرسل اقتراحًا أو بلّغ عن مشكلة',
+    quickSupportGuides:'دليل استخدام المنصة',quickSupportSearch:'ابحث في دليل المساعدة',quickSupportBack:'رجوع',
+    quickSupportNudge:'تحتاج مساعدة؟ افتح مساعد المنصة.',
+    quickSupportAccountRequired:'سجّل الدخول لإرسال رسالة ومتابعة رد الإدارة من حسابك.',quickSupportSignIn:'تسجيل الدخول',
     clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
     adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
     feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});

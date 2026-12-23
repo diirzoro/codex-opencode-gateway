@@ -774,10 +774,13 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
   <section class="admin-view" data-admin-panel="security"></section>
   <section class="admin-view" data-admin-panel="account"><div class="page-head"><div><h1 data-i18n="adminPersonal">Personal account</h1><p class="lead" data-i18n="aPersonalLead">Your own account. Administrative controls are on the other pages.</p></div></div><div id="adminAccountPanel"></div></section>
   </div></section></main>
-  <button id="quickSupportLauncher" class="button ghost small quick-support-launcher" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="quickSupportDialog">
-    <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
-    <span data-i18n="quickSupportTitle">Platform assistant</span>
-  </button>
+  <div id="quickSupportWidget" class="quick-support-widget">
+    <p id="quickSupportNudge" class="quick-support-nudge" aria-hidden="true" hidden data-i18n="quickSupportNudge">Need help? Open the platform assistant.</p>
+    <button id="quickSupportLauncher" class="button quick-support-launcher" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="quickSupportDialog">
+      <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <span data-i18n="quickSupportTitle">Platform assistant</span>
+    </button>
+  </div>
   <dialog id="quickSupportDialog" class="quick-support-dialog" aria-labelledby="quickSupportTitle">
     <header class="quick-support-header">
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
@@ -786,31 +789,33 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     </header>
     <div id="quickSupportChoices" class="quick-support-step">
       <p data-i18n="quickSupportQuestion">How can we help?</p>
-      <button id="quickSupportHelp" class="button ghost" type="button" data-i18n="quickSupportHelp">I need help</button>
-      <button id="quickSupportContact" class="button ghost" type="button" data-i18n="quickSupportContact">Contact the team</button>
+      <button id="quickSupportHelp" class="quick-support-choice" type="button">
+        <svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+        <span><strong data-i18n="quickSupportHelp">I need help</strong><small data-i18n="quickSupportHelpHint">Search the platform guide</small></span>
+      </button>
+      <button id="quickSupportContact" class="quick-support-choice" type="button">
+        <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+        <span><strong data-i18n="quickSupportContact">Contact the team</strong><small data-i18n="quickSupportContactHint">Send a suggestion or report a problem</small></span>
+      </button>
     </div>
     <section id="quickSupportGuides" class="quick-support-step" aria-labelledby="quickSupportGuidesTitle" hidden>
       <h3 id="quickSupportGuidesTitle" tabindex="-1" data-i18n="quickSupportGuides">What would you like to do?</h3>
-      <details name="quick-support-guides">
-        <summary data-i18n="quickSupportPlan">View plans and subscribe</summary>
-        <p data-i18n="quickSupportPlanGuide">Open your plan page to check your current access and see the available plans. Choose a plan to review its details.</p>
-        <button id="quickSupportOpenPlans" class="button ghost small" type="button" data-i18n="quickSupportOpenPlans">View plans</button>
-      </details>
-      <details name="quick-support-guides">
-        <summary data-i18n="quickSupportModel">Choose a model</summary>
-        <p data-i18n="quickSupportModelGuide">In a project chat, open the model picker by the message box. Choose a model available to your account. For image prompts, select a model that supports images.</p>
-        <button id="quickSupportOpenWorkspace" class="button ghost small" type="button" data-i18n="quickSupportOpenWorkspace">Open workspace</button>
-      </details>
-      <details name="quick-support-guides">
-        <summary data-i18n="quickSupportProvider">Connect a provider</summary>
-        <p data-i18n="quickSupportProviderGuide">Open provider settings and select Add private provider. Search for a provider such as Ollama Cloud, enter your API key there, then select Verify and link.</p>
-        <button id="quickSupportOpenProviders" class="button ghost small" type="button" data-i18n="quickSupportOpenProviders">Open provider settings</button>
-      </details>
+      <label class="quick-support-search">
+        <svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+        <input id="quickSupportSearch" type="search" data-i18n-placeholder="quickSupportSearch" placeholder="Search help" aria-describedby="quickSupportSearchStatus">
+        <span class="quick-support-sr" data-i18n="quickSupportSearch">Search help</span>
+      </label>
+      <p id="quickSupportSearchStatus" class="quick-support-search-status" role="status"></p>
+      <div id="quickSupportGuideList" class="quick-support-guides"></div>
       <button id="quickSupportContactFromHelp" class="button ghost small" type="button" data-i18n="quickSupportContact">Contact the team</button>
     </section>
     <section id="quickSupportCompose" class="quick-support-step" aria-labelledby="quickSupportComposeTitle" hidden>
       <h3 id="quickSupportComposeTitle" tabindex="-1" data-i18n="quickSupportContact">Contact the team</h3>
       <div id="quickSupportBody" class="client-support-composer"></div>
+      <div id="quickSupportSignInPrompt" class="quick-support-sign-in" hidden>
+        <p data-i18n="quickSupportAccountRequired">Sign in to send a message and follow the reply from your account.</p>
+        <button id="quickSupportSignIn" class="button small" type="button" data-i18n="quickSupportSignIn">Sign in</button>
+      </div>
     </section>
     <div class="quick-support-actions">
       <button id="quickSupportBack" class="button ghost small" type="button" data-i18n="quickSupportBack" hidden>Back</button>
@@ -862,7 +867,6 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
       header.appendChild(fallback);
     }
     if (!actionsHost) { actionsHost = el('div', 'topbar-actions'); header.appendChild(actionsHost); }
-    actionsHost.appendChild(document.getElementById('quickSupportLauncher'));
 
     if (!actionsHost.querySelector('[data-go="authPage"][data-header-guest]')) {
       var login = el('button', 'button ghost small');
@@ -1026,30 +1030,44 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .client-support-header .lead{margin:.55rem 0 0;color:var(--text)}
 .client-support-symbol{width:46px;height:46px;flex:none;color:var(--primary)}
 .client-support-content{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
-.app-header .topbar-actions #quickSupportLauncher{display:none;align-items:center;gap:6px;min-height:36px;box-shadow:none;white-space:nowrap}
-body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active) .app-header .topbar-actions #quickSupportLauncher{display:inline-flex}
-.quick-support-launcher .ui-icon{width:17px;height:17px}
-.quick-support-dialog{position:fixed;inset:76px auto auto;inset-inline-end:16px;margin:0;padding:0;width:min(410px,calc(100% - 32px));max-height:calc(100dvh - 92px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 14px 40px #101e3f28}
+.quick-support-widget{display:none;position:fixed;z-index:46;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+body:has(:is(#landing,#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active):not(:has(#authPage.active)) .quick-support-widget{display:block}
+body:has(#workspacePage.active) .quick-support-widget{bottom:calc(var(--quick-support-above-composer,142px) + env(safe-area-inset-bottom,0px))}
+.quick-support-widget .quick-support-launcher{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;background:var(--primary);border-color:var(--primary);color:var(--on-primary,#fff);box-shadow:0 5px 16px #17295735}
+.quick-support-launcher .ui-icon{width:20px;height:20px}
+.quick-support-launcher span,.quick-support-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.quick-support-nudge{position:absolute;right:0;bottom:54px;width:max-content;max-width:min(230px,calc(100vw - 32px));margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 5px 18px #17295720;font-size:.86rem;pointer-events:none}
+.quick-support-dialog{position:fixed;inset:auto max(14px,env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) auto;margin:0;padding:0;width:min(440px,calc(100% - 28px));max-height:min(80dvh,680px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 14px 40px #101e3f36}
 .quick-support-dialog::backdrop{background:#101e3f15}
-.quick-support-header{position:static;display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--soft);border-block-end:1px solid var(--line)}
+.quick-support-header{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--panel);border-block-end:1px solid var(--line)}
 .quick-support-header h2{flex:1;margin:0;font-size:1.08rem}
 .quick-support-header .ui-icon{color:var(--primary)}
 .quick-support-step{display:grid;gap:12px;padding:16px}
-.quick-support-step[hidden],.quick-support-actions button[hidden]{display:none}
+.quick-support-step[hidden],.quick-support-actions button[hidden],.quick-support-sign-in[hidden],.quick-support-nudge[hidden]{display:none}
 .quick-support-step :is(h3,p){margin:0}
 .quick-support-step h3{font-size:1rem}
 .quick-support-step>button{justify-self:start}
-#quickSupportChoices>button{justify-self:stretch;text-align:start}
-#quickSupportGuides details{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+#quickSupportChoices>.quick-support-choice{justify-self:stretch;display:flex;gap:11px;align-items:center;text-align:start;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);color:var(--text);font:inherit}
+.quick-support-choice:is(:hover,:focus-visible){border-color:var(--primary)!important}
+.quick-support-choice .ui-icon{width:18px;height:18px;color:var(--primary)}
+.quick-support-choice strong,.quick-support-choice small{display:block}
+.quick-support-choice small{color:var(--muted);font-size:.83rem}
+.quick-support-search{display:flex;align-items:center;gap:8px;padding-inline:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.quick-support-search .ui-icon{width:17px;height:17px;color:var(--muted)}
+.quick-support-search input{min-width:0;width:100%;min-height:42px;border:0;background:transparent;color:var(--text);font-size:1rem}
+.quick-support-search-status:empty{display:none}
+.quick-support-search-status{font-size:.875rem;color:var(--muted)}
+.quick-support-guides,.quick-support-sign-in{display:grid;gap:8px}
+.quick-support-guide-group{margin:5px 0 0;font-size:.85rem;color:var(--muted)}
+#quickSupportGuides details{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
 #quickSupportGuides summary{cursor:pointer;font-weight:650}
 #quickSupportGuides details p{margin-block:8px;font-size:.9rem}
 .quick-support-dialog #quickSupportBody form{gap:12px}
-.quick-support-dialog #quickSupportBody textarea{min-height:112px;height:112px;font-size:16px}
+.quick-support-dialog #quickSupportBody textarea{min-height:124px;height:124px;font-size:16px}
+.quick-support-dialog #quickSupportBody .quick-support-message-hint{color:var(--muted);font-size:.82rem}
 .quick-support-actions{display:flex;gap:8px;padding:0 16px 14px}
 #quickSupportHistory{margin-inline-start:auto}
 @media(max-width:650px){
-  .app-header .topbar-actions #quickSupportLauncher{width:36px;padding:0;justify-content:center}
-  #quickSupportLauncher span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .quick-support-dialog{inset:auto 0 0;width:100%;max-height:min(78dvh,calc(100dvh - 64px));border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
   .quick-support-dialog::backdrop{background:#101e3f38}
 }
