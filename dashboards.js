@@ -178,31 +178,54 @@
   const quickSupport=q('quickSupportDialog');
   const quickSupportLauncher=q('quickSupportLauncher');
   const quickSupportBody=q('quickSupportBody');
-  function restoreSupportForm(){
-    feedbackPanel?.restore();
+  const quickSupportSteps={
+    choices:q('quickSupportChoices'),help:q('quickSupportGuides'),contact:q('quickSupportCompose')
+  };
+  function showQuickSupportStep(step){
+    for(const [name,element] of Object.entries(quickSupportSteps))element.hidden=name!==step;
+    q('quickSupportNavigation').hidden=step==='choices';
+    const heading={choices:'quickSupportTitle',help:'quickSupportGuidesTitle',contact:'quickSupportComposeTitle'};
+    if(quickSupport.open)q(heading[step]).focus();
+  }
+  function resetQuickSupport(){
+    if(quickSupportBody.firstElementChild)feedbackPanel?.restore();
     quickSupportLauncher.setAttribute('aria-expanded','false');
+    showQuickSupportStep('choices');
+    quickSupportSteps.help.querySelectorAll('details[open]').forEach(detail=>{detail.open=false;});
   }
   function closeQuickSupport(){
     if(!quickSupport.open)return;
     quickSupport.close();
-    restoreSupportForm();
+    resetQuickSupport();
   }
   quickSupport.addEventListener('close',()=>{
-    if(!quickSupport.open)restoreSupportForm();
-  });
-  quickSupport.addEventListener('keydown',event=>{
-    if(event.key==='Escape'){event.preventDefault();closeQuickSupport();quickSupportLauncher.focus();}
+    if(!quickSupport.open)resetQuickSupport();
   });
   quickSupportLauncher.onclick=()=>{
-    if(!currentUser||admin())return;
-    if(quickSupport.open){closeQuickSupport();return;}
+    if(!currentUser||admin()||quickSupport.open)return;
+    q('quickSupportClose').setAttribute('aria-label',tr('Close platform assistant','إغلاق مساعد المنصة'));
+    quickSupport.showModal();
+    quickSupportLauncher.setAttribute('aria-expanded','true');
+    showQuickSupportStep('choices');
+  };
+  q('quickSupportHelp').onclick=()=>showQuickSupportStep('help');
+  function openQuickSupportContact(){
     window.renderClientSupport();
     if(!feedbackPanel)return;
     feedbackPanel.showView('new');
     feedbackPanel.move(quickSupportBody);
-    q('quickSupportClose').setAttribute('aria-label',tr('Close quick support','إغلاق الدعم السريع'));
-    quickSupport.show();
-    quickSupportLauncher.setAttribute('aria-expanded','true');
+    showQuickSupportStep('contact');
+  }
+  q('quickSupportContact').onclick=q('quickSupportContactFromHelp').onclick=openQuickSupportContact;
+  q('quickSupportBack').onclick=()=>{
+    if(quickSupportBody.firstElementChild)feedbackPanel?.restore();
+    showQuickSupportStep('choices');
+  };
+  q('quickSupportOpenPlans').onclick=()=>{closeQuickSupport();return window.openClientView('billing');};
+  q('quickSupportOpenProviders').onclick=()=>{closeQuickSupport();return openConnections('providers');};
+  q('quickSupportOpenWorkspace').onclick=()=>{
+    closeQuickSupport();
+    if(!q('workspacePage').classList.contains('active'))return page(activeWorkspace?'workspacePage':'workspaceHomePage');
   };
   q('quickSupportClose').onclick=()=>{closeQuickSupport();quickSupportLauncher.focus();};
   q('quickSupportHistory').onclick=async()=>{
@@ -219,7 +242,7 @@
       return;
     }
     const saved=previous?.draft();
-    closeQuickSupport();
+    if(quickSupportBody.firstElementChild)closeQuickSupport();
     const panel=q('clientSupportContent');
     panel.replaceChildren();
     const form=document.createElement('form');
@@ -339,10 +362,30 @@
     quickSupportBody.replaceChildren();
     feedbackPanel=null;
   });
-  Object.assign(copy.en,{quickSupportTitle:'Quick support',quickSupportHistory:'View my messages',clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
+  Object.assign(copy.en,{quickSupportTitle:'Platform assistant',quickSupportHistory:'My messages',
+    quickSupportQuestion:'How can we help?',quickSupportHelp:'I need help',quickSupportContact:'Contact the team',
+    quickSupportGuides:'What would you like to do?',quickSupportBack:'Back',
+    quickSupportPlan:'View plans and subscribe',
+    quickSupportPlanGuide:'Open your plan page to check your current access and see the available plans. Choose a plan to review its details.',
+    quickSupportOpenPlans:'View plans',quickSupportModel:'Choose a model',
+    quickSupportModelGuide:'In a project chat, open the model picker by the message box. Choose a model available to your account. For image prompts, select a model that supports images.',
+    quickSupportOpenWorkspace:'Open workspace',quickSupportProvider:'Connect a provider',
+    quickSupportProviderGuide:'Open provider settings and select Add private provider. Search for a provider such as Ollama Cloud, enter your API key there, then select Verify and link.',
+    quickSupportOpenProviders:'Open provider settings',
+    clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
-  Object.assign(copy.ar,{quickSupportTitle:'الدعم السريع',quickSupportHistory:'عرض رسائلي',clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
+  Object.assign(copy.ar,{quickSupportTitle:'مساعد المنصة',quickSupportHistory:'رسائلي',
+    quickSupportQuestion:'كيف نقدر نساعدك؟',quickSupportHelp:'أحتاج مساعدة',quickSupportContact:'أريد مراسلة الإدارة',
+    quickSupportGuides:'بماذا تريد أن تبدأ؟',quickSupportBack:'رجوع',
+    quickSupportPlan:'معرفة الخطط وطريقة الاشتراك',
+    quickSupportPlanGuide:'افتح صفحة الخطط لمعرفة اشتراكك الحالي والخطط المتاحة. اختر خطة لمراجعة تفاصيلها.',
+    quickSupportOpenPlans:'عرض الخطط',quickSupportModel:'اختيار نموذج',
+    quickSupportModelGuide:'من محادثة المشروع، افتح قائمة النماذج بجانب خانة الرسالة. اختر نموذجًا متاحًا لحسابك. إذا كنت سترسل صورة، اختر نموذجًا يدعم الصور.',
+    quickSupportOpenWorkspace:'فتح مساحة العمل',quickSupportProvider:'ربط مزوّد',
+    quickSupportProviderGuide:'افتح إعدادات المزوّدين واختر «إضافة مزوّد خاص». ابحث عن مزوّد مثل Ollama Cloud، أدخل مفتاح API هناك، ثم اختر «تحقق واربط».',
+    quickSupportOpenProviders:'فتح إعدادات المزوّدين',
+    clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
     adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
     feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
   const oldClientView=window.openClientView;

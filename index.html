@@ -774,18 +774,48 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
   <section class="admin-view" data-admin-panel="security"></section>
   <section class="admin-view" data-admin-panel="account"><div class="page-head"><div><h1 data-i18n="adminPersonal">Personal account</h1><p class="lead" data-i18n="aPersonalLead">Your own account. Administrative controls are on the other pages.</p></div></div><div id="adminAccountPanel"></div></section>
   </div></section></main>
-  <button id="quickSupportLauncher" class="button quick-support-launcher" type="button" aria-expanded="false" aria-controls="quickSupportDialog">
+  <button id="quickSupportLauncher" class="button ghost small quick-support-launcher" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="quickSupportDialog">
     <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
-    <span data-i18n="quickSupportTitle">Quick support</span>
+    <span data-i18n="quickSupportTitle">Platform assistant</span>
   </button>
   <dialog id="quickSupportDialog" class="quick-support-dialog" aria-labelledby="quickSupportTitle">
     <header class="quick-support-header">
       <svg class="ui-icon" aria-hidden="true"><use href="#icon-chat"/></svg>
-      <h2 id="quickSupportTitle" data-i18n="quickSupportTitle">Quick support</h2>
-      <button id="quickSupportClose" class="button ghost small" type="button" aria-label="Close quick support"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      <h2 id="quickSupportTitle" data-i18n="quickSupportTitle" tabindex="-1">Platform assistant</h2>
+      <button id="quickSupportClose" class="button ghost small" type="button" aria-label="Close platform assistant"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
     </header>
-    <div id="quickSupportBody" class="client-support-composer"></div>
-    <div class="quick-support-actions"><button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">View my messages</button></div>
+    <div id="quickSupportChoices" class="quick-support-step">
+      <p data-i18n="quickSupportQuestion">How can we help?</p>
+      <button id="quickSupportHelp" class="button ghost" type="button" data-i18n="quickSupportHelp">I need help</button>
+      <button id="quickSupportContact" class="button ghost" type="button" data-i18n="quickSupportContact">Contact the team</button>
+    </div>
+    <section id="quickSupportGuides" class="quick-support-step" aria-labelledby="quickSupportGuidesTitle" hidden>
+      <h3 id="quickSupportGuidesTitle" tabindex="-1" data-i18n="quickSupportGuides">What would you like to do?</h3>
+      <details name="quick-support-guides">
+        <summary data-i18n="quickSupportPlan">View plans and subscribe</summary>
+        <p data-i18n="quickSupportPlanGuide">Open your plan page to check your current access and see the available plans. Choose a plan to review its details.</p>
+        <button id="quickSupportOpenPlans" class="button ghost small" type="button" data-i18n="quickSupportOpenPlans">View plans</button>
+      </details>
+      <details name="quick-support-guides">
+        <summary data-i18n="quickSupportModel">Choose a model</summary>
+        <p data-i18n="quickSupportModelGuide">In a project chat, open the model picker by the message box. Choose a model available to your account. For image prompts, select a model that supports images.</p>
+        <button id="quickSupportOpenWorkspace" class="button ghost small" type="button" data-i18n="quickSupportOpenWorkspace">Open workspace</button>
+      </details>
+      <details name="quick-support-guides">
+        <summary data-i18n="quickSupportProvider">Connect a provider</summary>
+        <p data-i18n="quickSupportProviderGuide">Open provider settings and select Add private provider. Search for a provider such as Ollama Cloud, enter your API key there, then select Verify and link.</p>
+        <button id="quickSupportOpenProviders" class="button ghost small" type="button" data-i18n="quickSupportOpenProviders">Open provider settings</button>
+      </details>
+      <button id="quickSupportContactFromHelp" class="button ghost small" type="button" data-i18n="quickSupportContact">Contact the team</button>
+    </section>
+    <section id="quickSupportCompose" class="quick-support-step" aria-labelledby="quickSupportComposeTitle" hidden>
+      <h3 id="quickSupportComposeTitle" tabindex="-1" data-i18n="quickSupportContact">Contact the team</h3>
+      <div id="quickSupportBody" class="client-support-composer"></div>
+      <button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">My messages</button>
+    </section>
+    <div id="quickSupportNavigation" class="quick-support-actions" hidden>
+      <button id="quickSupportBack" class="button ghost small" type="button" data-i18n="quickSupportBack">Back</button>
+    </div>
   </dialog>
   <div class="toast" id="toast"></div><div class="backdrop" id="backdrop"></div>
   <script>
@@ -832,6 +862,7 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
       header.appendChild(fallback);
     }
     if (!actionsHost) { actionsHost = el('div', 'topbar-actions'); header.appendChild(actionsHost); }
+    actionsHost.appendChild(document.getElementById('quickSupportLauncher'));
 
     if (!actionsHost.querySelector('[data-go="authPage"][data-header-guest]')) {
       var login = el('button', 'button ghost small');
@@ -995,25 +1026,31 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .client-support-header .lead{margin:.55rem 0 0;color:var(--text)}
 .client-support-symbol{width:46px;height:46px;flex:none;color:var(--primary)}
 .client-support-content{border:1px solid var(--line);border-radius:20px;background:var(--panel);overflow:hidden}
-.quick-support-launcher{display:none;position:fixed;z-index:46;right:max(18px,env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));min-height:44px;align-items:center;gap:8px;border-radius:999px;padding-inline:16px;box-shadow:var(--shadow)}
-body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active) .quick-support-launcher:not([aria-expanded=true]){display:inline-flex}
-.quick-support-launcher.button{background:#15803d;border-color:#15803d;color:#fff;box-shadow:0 0 12px #22c55e70;animation:quick-support-glow 2.8s ease-in-out infinite}
-.quick-support-launcher.button:hover,.quick-support-launcher.button:focus-visible{background:#166534;border-color:#166534;color:#fff}
-@keyframes quick-support-glow{0%,100%{box-shadow:0 0 7px #22c55e65}50%{box-shadow:0 0 17px 3px #22c55e90}}
-@media(prefers-reduced-motion:reduce){.quick-support-launcher.button{animation:none}}
-.quick-support-dialog{position:fixed;inset:auto max(18px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) auto;z-index:70;margin:0;padding:0;width:min(420px,calc(100% - 36px));max-height:calc(100dvh - 36px);overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 18px 56px #101e3f40}
+.app-header .topbar-actions #quickSupportLauncher{display:none;align-items:center;gap:6px;min-height:36px;box-shadow:none;white-space:nowrap}
+body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active) .app-header .topbar-actions #quickSupportLauncher{display:inline-flex}
+.quick-support-launcher .ui-icon{width:17px;height:17px}
+.quick-support-dialog{position:fixed;inset:76px auto auto;inset-inline-end:16px;margin:0;padding:0;width:min(410px,calc(100% - 32px));max-height:calc(100dvh - 92px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);box-sizing:border-box;box-shadow:0 14px 40px #101e3f28}
+.quick-support-dialog::backdrop{background:#101e3f15}
 .quick-support-header{position:static;display:flex;align-items:center;gap:10px;padding:14px 16px;background:var(--soft);border-block-end:1px solid var(--line)}
 .quick-support-header h2{flex:1;margin:0;font-size:1.08rem}
 .quick-support-header .ui-icon{color:var(--primary)}
-.quick-support-dialog #quickSupportBody{padding:16px}
+.quick-support-step{display:grid;gap:12px;padding:16px}
+.quick-support-step[hidden],.quick-support-actions[hidden]{display:none}
+.quick-support-step :is(h3,p){margin:0}
+.quick-support-step h3{font-size:1rem}
+.quick-support-step>button{justify-self:start}
+#quickSupportChoices>button{justify-self:stretch;text-align:start}
+#quickSupportGuides details{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+#quickSupportGuides summary{cursor:pointer;font-weight:650}
+#quickSupportGuides details p{margin-block:8px;font-size:.9rem}
 .quick-support-dialog #quickSupportBody form{gap:12px}
 .quick-support-dialog #quickSupportBody textarea{min-height:112px;height:112px;font-size:16px}
 .quick-support-actions{padding:0 16px 14px}
-@media(max-width:600px){
-  body:has(#workspacePage.active) .quick-support-launcher{top:calc(64px + env(safe-area-inset-top,0px));bottom:auto;right:auto;left:8px;width:36px;min-height:36px;height:36px;padding:0;justify-content:center;gap:0;box-shadow:none}
-  body:has(#workspacePage.active) .quick-support-launcher span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  body:has(#workspacePage.active) .quick-support-launcher svg{width:19px;height:19px}
-  .quick-support-dialog{right:max(10px,env(safe-area-inset-right,0px));width:min(420px,calc(100% - 20px))}
+@media(max-width:650px){
+  .app-header .topbar-actions #quickSupportLauncher{width:36px;padding:0;justify-content:center}
+  #quickSupportLauncher span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .quick-support-dialog{inset:auto 0 0;width:100%;max-height:min(78dvh,calc(100dvh - 64px));border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
+  .quick-support-dialog::backdrop{background:#101e3f38}
 }
 .client-support-content .support-tabs{padding:12px clamp(14px,3vw,28px);background:var(--panel2)}
 .client-support-content .support-tabs button{min-height:42px;padding-inline:16px}
