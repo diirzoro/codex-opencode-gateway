@@ -1033,7 +1033,9 @@ label.email-service-card{cursor:pointer}label.email-service-card:hover{border-co
 .quick-support-widget{display:none;position:fixed;z-index:46;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px))}
 body:has(:is(#landing,#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).active):not(:has(#authPage.active)) .quick-support-widget{display:block}
 body:has(#workspacePage.active) .quick-support-widget{bottom:calc(var(--quick-support-above-composer,142px) + env(safe-area-inset-bottom,0px))}
-.quick-support-widget .quick-support-launcher{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;background:var(--primary);border-color:var(--primary);color:var(--on-primary,#fff);box-shadow:0 5px 16px #17295735}
+.quick-support-widget .quick-support-launcher{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;background:#15803d;border-color:#4ade80;color:#fff;box-shadow:0 0 0 2px #22c55e38,0 0 12px #22c55e70}
+.quick-support-widget .quick-support-launcher:hover{background:#166534;color:#fff}
+.quick-support-widget .quick-support-launcher:focus-visible{outline:2px solid #22c55e;outline-offset:4px}
 .quick-support-launcher .ui-icon{width:20px;height:20px}
 .quick-support-launcher span,.quick-support-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .quick-support-nudge{position:absolute;right:0;bottom:54px;width:max-content;max-width:min(230px,calc(100vw - 32px));margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 5px 18px #17295720;font-size:.86rem;pointer-events:none}
