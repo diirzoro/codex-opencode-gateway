@@ -811,10 +811,10 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     <section id="quickSupportCompose" class="quick-support-step" aria-labelledby="quickSupportComposeTitle" hidden>
       <h3 id="quickSupportComposeTitle" tabindex="-1" data-i18n="quickSupportContact">Contact the team</h3>
       <div id="quickSupportBody" class="client-support-composer"></div>
-      <button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">My messages</button>
     </section>
-    <div id="quickSupportNavigation" class="quick-support-actions" hidden>
-      <button id="quickSupportBack" class="button ghost small" type="button" data-i18n="quickSupportBack">Back</button>
+    <div class="quick-support-actions">
+      <button id="quickSupportBack" class="button ghost small" type="button" data-i18n="quickSupportBack" hidden>Back</button>
+      <button id="quickSupportHistory" class="button ghost small" type="button" data-i18n="quickSupportHistory">My messages</button>
     </div>
   </dialog>
   <div class="toast" id="toast"></div><div class="backdrop" id="backdrop"></div>
@@ -1035,7 +1035,7 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
 .quick-support-header h2{flex:1;margin:0;font-size:1.08rem}
 .quick-support-header .ui-icon{color:var(--primary)}
 .quick-support-step{display:grid;gap:12px;padding:16px}
-.quick-support-step[hidden],.quick-support-actions[hidden]{display:none}
+.quick-support-step[hidden],.quick-support-actions button[hidden]{display:none}
 .quick-support-step :is(h3,p){margin:0}
 .quick-support-step h3{font-size:1rem}
 .quick-support-step>button{justify-self:start}
@@ -1045,7 +1045,8 @@ body:has(:is(#workspacePage,#workspaceHomePage,#clientPage,#connectionsPage).act
 #quickSupportGuides details p{margin-block:8px;font-size:.9rem}
 .quick-support-dialog #quickSupportBody form{gap:12px}
 .quick-support-dialog #quickSupportBody textarea{min-height:112px;height:112px;font-size:16px}
-.quick-support-actions{padding:0 16px 14px}
+.quick-support-actions{display:flex;gap:8px;padding:0 16px 14px}
+#quickSupportHistory{margin-inline-start:auto}
 @media(max-width:650px){
   .app-header .topbar-actions #quickSupportLauncher{width:36px;padding:0;justify-content:center}
   #quickSupportLauncher span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

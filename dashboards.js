@@ -183,7 +183,7 @@
   };
   function showQuickSupportStep(step){
     for(const [name,element] of Object.entries(quickSupportSteps))element.hidden=name!==step;
-    q('quickSupportNavigation').hidden=step==='choices';
+    q('quickSupportBack').hidden=step==='choices';
     const heading={choices:'quickSupportTitle',help:'quickSupportGuidesTitle',contact:'quickSupportComposeTitle'};
     if(quickSupport.open)q(heading[step]).focus();
   }
