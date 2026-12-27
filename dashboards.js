@@ -189,9 +189,9 @@
   const assistantGuides=[
     {group:['Account','الحساب'],topics:[
       ['Register and verify your email','التسجيل وتأكيد البريد',
-        'Choose Create account, enter your details, then enter the verification code sent to your email. If it is missing, check spam and use the resend option.',
-        'اختر «إنشاء حساب»، أدخل بياناتك، ثم اكتب رمز التحقق المرسل إلى بريدك. إذا تأخرت الرسالة، راجع البريد غير المرغوب فيه أو أعد إرسال الرمز.',
-        'signup registration email code حساب تسجيل تفعيل رمز بريد جوجل Google','auth'],
+        'Choose Create account, enter your details, then enter the verification code sent to your email. If the code does not arrive, check your spam folder and select “Resend code” on the verification screen. If you return to sign-in with an unverified account, use “Resend verification email”.',
+        'اختر «إنشاء حساب»، أدخل بياناتك، ثم اكتب رمز التفعيل المرسل إلى بريدك. إذا لم يصل رمز التفعيل، راجع البريد غير المرغوب فيه واختر «إعادة إرسال الرمز» في شاشة التحقق. إذا عدت إلى شاشة الدخول وحسابك بانتظار التفعيل، استخدم «إعادة إرسال رسالة التفعيل».',
+        'signup registration email code resend verification code activation email حساب تسجيل تفعيل رمز بريد جوجل Google إعادة إرسال رمز التفعيل إعادة إرسال رمز التحقق تفعيل الحساب','auth'],
       ['Sign in or recover your account','تسجيل الدخول واستعادة الحساب',
         'Use your registered sign-in method. To reset a password, use the forgotten password option and follow the email instructions.',
         'استخدم طريقة الدخول التي سجّلت بها. إذا نسيت كلمة المرور فاختر «نسيت كلمة المرور» واتبع التعليمات المرسلة إلى بريدك.',
