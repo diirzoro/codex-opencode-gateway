@@ -417,15 +417,16 @@ function uploadWithProgress(path, options, signal) {
 }
 
 const api=async(path,options={})=>{
- // TEST retains its existing native routing. LIVE project file reads now use
- // the SAME Pi Native /file endpoint as the selected conversation, not the
- // old Gateway file explorer path. LIVE Git mutations and every other API
- // remain unchanged. Native validates the exact owned project directory.
+ // TEST retains its existing native routing. On LIVE, route project file
+ // reads and the manual file-content save to Pi Native. No other mutations
+ // enter this branch; Native validates the owned directory and write policy.
  const requestPath=new URL(path,location.origin).pathname;
- const livePiFileRead=location.hostname==='opencode-gateway.codes' &&
-   (options.method||'GET').toUpperCase()==='GET' &&
-   /^\/api\/workspaces\/[0-9a-f-]{36}\/files(?:\/content)?$/i.test(requestPath);
- if(location.hostname==='test.opencode-gateway.codes'||livePiFileRead){
+ const requestMethod=(options.method||'GET').toUpperCase();
+ const livePiFileOperation=location.hostname==='opencode-gateway.codes' && (
+   (requestMethod==='GET' && /^\/api\/workspaces\/[0-9a-f-]{36}\/files(?:\/content)?$/i.test(requestPath)) ||
+   (requestMethod==='POST' && /^\/api\/workspaces\/[0-9a-f-]{36}\/files\/content$/i.test(requestPath))
+ );
+ if(location.hostname==='test.opencode-gateway.codes'||livePiFileOperation){
    const target=new URL(path,location.origin);
    const git=target.pathname.match(/^\/api\/workspaces\/([0-9a-f-]{36})\/git\/(status|commit|push|sync)$/i);
    const ownedDirectory=async workspace=>{
