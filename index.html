@@ -821,10 +821,14 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
               <option value="complaint" data-i18n="visitorFeedbackProblem">Report a problem</option>
             </select>
           </label>
+          <label><span data-i18n="visitorFeedbackEmail">Email for our reply (required)</span>
+            <input id="quickSupportVisitorEmail" type="email" required maxlength="254" autocomplete="email" dir="ltr">
+            <small class="quick-support-message-hint" data-i18n="visitorFeedbackEmailHint">We will use this email to reply to your message. No account is created and no confirmation email is sent.</small>
+          </label>
           <label><span data-i18n="visitorFeedbackMessage">Your message</span>
             <textarea id="quickSupportVisitorMessage" required minlength="10" maxlength="4000" rows="6" dir="auto" aria-describedby="visitorFeedbackPrivacy visitorFeedbackCount"></textarea>
             <small id="visitorFeedbackCount" class="support-character-count" dir="ltr">0 / 4000</small>
-            <small id="visitorFeedbackPrivacy" class="quick-support-message-hint" data-i18n="visitorFeedbackPrivacy">Do not include personal information, passwords, payment details or API keys. No account reply is available for visitor messages.</small>
+            <small id="visitorFeedbackPrivacy" class="quick-support-message-hint" data-i18n="visitorFeedbackPrivacy">Text only. No links or attachments. Do not include passwords, payment details or API keys.</small>
           </label>
           <button id="quickSupportVisitorSend" type="submit" class="button support-send" data-i18n="visitorFeedbackSend">Send message</button>
           <p id="quickSupportVisitorStatus" class="support-status" role="status"></p>
@@ -1143,7 +1147,7 @@ body:has(#workspacePage.active) .quick-support-widget{bottom:calc(var(--quick-su
   <script defer src="native-session-client.js?v=20261216-queue-todos"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261221-add-provider"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261231-visitor-feedback"></script>
+  <script defer src="dashboards.js?v=20261231-visitor-email"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.

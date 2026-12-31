@@ -32,12 +32,58 @@ class CustomerFeedback(BaseModel):
     message: str = Field(min_length=10, max_length=4000)
 
 
+def visitor_message_has_link(value: str) -> bool:
+    """Reject conventional URLs and bare hosts, including common Unicode variants.
+
+    Keep ordinary source filenames (e.g. index.html) usable for bug reports.
+    The inbox always renders message text as text, never as HTML.
+    """
+    import re
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKC", value).translate(
+        str.maketrans({"。": ".", "｡": ".", "．": "."}))
+    normalized = "".join(c for c in normalized if unicodedata.category(c) != "Cf")
+    if re.search(r"(?i)(?:\b[a-z][a-z0-9+.-]{1,24}\s*:\s*//"
+                 r"|\b(?:https?|ftps?|file|data|javascript|mailto|magnet|wss?|ssh|sftp|tel)\s*:"
+                 r"|(?<!\w)www\s*\.|(?<!\w)//[^\s/]+\.[^\s/]+)", normalized):
+        return True
+    if re.search(r"(?i)(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\blocalhost\s*:\s*\d+"
+                 r"|\[[0-9a-f:]{2,}\]\s*:\s*\d+)", normalized):
+        return True
+    file_extensions = {"html", "htm", "css", "js", "jsx", "tsx", "json", "xml", "yaml", "yml", "txt"}
+    for match in re.finditer(r"(?<![\w-])(?:[\w](?:[\w-]{0,61}[\w])?\.)+"
+                             r"(?:xn--[a-zA-Z0-9-]{2,59}|[^\W\d_]{2,63})(?![\w-])", normalized):
+        suffix = match.group().rsplit(".", 1)[-1].lower()
+        tail = normalized[match.end():match.end() + 1]
+        if suffix not in file_extensions or tail in {"/", "?", "#", ":"}:
+            return True
+    return False
+
+
 class VisitorFeedback(CustomerFeedback):
+    email: EmailStr = Field(max_length=254)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def single_reply_address(cls, value):
+        # The user supplies one address for a human reply, not a sign-up.
+        # Reject display names, header controls and multiple recipients.
+        if not isinstance(value, str):
+            raise ValueError("Invalid reply email")
+        value = value.strip()
+        if (len(value) > 254 or value.count("@") != 1
+                or any(char.isspace() or ord(char) < 32 or char in "<>,;" for char in value)):
+            raise ValueError("Invalid reply email")
+        return value
+
     @field_validator("message")
     @classmethod
     def plain_message(cls, value):
         if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
             raise ValueError("Invalid message")
+        if visitor_message_has_link(value):
+            raise ValueError("Links are not accepted in visitor messages")
         return value
 
 
@@ -63,7 +109,7 @@ async def read_visitor_feedback(request: Request) -> VisitorFeedback:
         return VisitorFeedback.model_validate_json(bytes(raw))
     except ValidationError:
         # Never echo the visitor's untrusted message in the error response.
-        raise HTTPException(422, "Choose a suggestion or problem and write 10–4000 characters") from None
+        raise HTTPException(422, "A valid reply email and a 10–4000 character message without links or attachments are required") from None
 
 
 @router.post("/public/feedback", status_code=201, include_in_schema=False)
@@ -78,7 +124,8 @@ def send_visitor_feedback(data: VisitorFeedback = Depends(read_visitor_feedback)
         SupportMessage.user_id.is_(None), SupportMessage.created_at >= cutoff))
     if count >= 30:
         raise HTTPException(429, "Too many visitor messages. Try again in ten minutes")
-    db.add(SupportMessage(user_id=None, category=data.category, message=data.message))
+    db.add(SupportMessage(user_id=None, visitor_email=str(data.email),
+                          category=data.category, message=data.message))
     db.commit()
     return {"accepted": True}
 
@@ -214,7 +261,8 @@ def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depen
         query = query.where(SupportMessage.replied_at.is_(None), SupportMessage.user_id.is_not(None))
     rows = db.execute(query.order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
     return {
-        "items": [{**support_message_payload(record), "email": email, "username": username,
+        "items": [{**support_message_payload(record),
+                   "email": record.visitor_email if record.user_id is None else email, "username": username,
                    "email_accepted": record.email_accepted, "visitor": record.user_id is None}
                   for record, email, username in rows[:25]],
         "has_more": len(rows) > 25,
