@@ -4,7 +4,7 @@ import ipaddress
 from typing import Literal
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
-from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, EmailStr, ValidationError, field_validator
 from sqlalchemy import delete, select, update, func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import undefer
@@ -30,6 +30,57 @@ class CustomerFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     category: Literal["complaint", "suggestion"]
     message: str = Field(min_length=10, max_length=4000)
+
+
+class VisitorFeedback(CustomerFeedback):
+    @field_validator("message")
+    @classmethod
+    def plain_message(cls, value):
+        if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+            raise ValueError("Invalid message")
+        return value
+
+
+async def read_visitor_feedback(request: Request) -> VisitorFeedback:
+    # A separate, write-only browser endpoint. No session, account creation,
+    # outbound email, attachments or public message history.
+    from .traffic import throttle
+    origin = request.headers.get("origin")
+    if (request.headers.get("sec-fetch-site") not in (None, "same-origin")
+            or origin != str(request.base_url).rstrip("/")
+            or request.url.query):
+        raise HTTPException(403, "Same-origin request required")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(415, "JSON required")
+    # Bound processing even if Content-Length is missing or misleading.
+    throttle("visitor_feedback", 20)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 24000:
+            raise HTTPException(413, "Message too large")
+        raw.extend(chunk)
+    try:
+        return VisitorFeedback.model_validate_json(bytes(raw))
+    except ValidationError:
+        # Never echo the visitor's untrusted message in the error response.
+        raise HTTPException(422, "Choose a suggestion or problem and write 10–4000 characters") from None
+
+
+@router.post("/public/feedback", status_code=201, include_in_schema=False)
+def send_visitor_feedback(data: VisitorFeedback = Depends(read_visitor_feedback),
+                          db: Session = Depends(get_db)):
+    # Global database-backed quota is independent of worker count and visitor
+    # IP addresses. Serialize the count and insert inside one transaction.
+    # The existing production database is PostgreSQL.
+    db.execute(select(func.pg_advisory_xact_lock(795204, 20261231)))
+    cutoff = now() - timedelta(minutes=10)
+    count = db.scalar(select(func.count()).select_from(SupportMessage).where(
+        SupportMessage.user_id.is_(None), SupportMessage.created_at >= cutoff))
+    if count >= 30:
+        raise HTTPException(429, "Too many visitor messages. Try again in ten minutes")
+    db.add(SupportMessage(user_id=None, category=data.category, message=data.message))
+    db.commit()
+    return {"accepted": True}
 
 
 @router.post("/support/feedback")
@@ -155,16 +206,17 @@ def admin_feedback_history(_: User = Depends(require_admin), db: Session = Depen
                            folder: Literal["received", "archive", "trash"] = "received",
                            category: Literal["complaint", "suggestion"] | None = None,
                            unanswered: bool = False):
-    query = select(SupportMessage, User.email, User.username).join(User, User.id == SupportMessage.user_id)
+    query = select(SupportMessage, User.email, User.username).outerjoin(User, User.id == SupportMessage.user_id)
     query = query.where(SupportMessage.folder == folder)
     if category:
         query = query.where(SupportMessage.category == category)
     if unanswered:
-        query = query.where(SupportMessage.replied_at.is_(None))
+        query = query.where(SupportMessage.replied_at.is_(None), SupportMessage.user_id.is_not(None))
     rows = db.execute(query.order_by(SupportMessage.created_at.desc(), SupportMessage.id.desc()).offset(offset).limit(26)).all()
     return {
         "items": [{**support_message_payload(record), "email": email, "username": username,
-                   "email_accepted": record.email_accepted} for record, email, username in rows[:25]],
+                   "email_accepted": record.email_accepted, "visitor": record.user_id is None}
+                  for record, email, username in rows[:25]],
         "has_more": len(rows) > 25,
     }
 
@@ -182,7 +234,11 @@ def move_support_feedback(message_id: uuid.UUID, data: SupportFolderChange, acto
         raise HTTPException(404, "Support message not found")
     if record.folder != data.folder:
         record.folder = data.folder
-        audit(db, actor, "support.feedback_" + data.folder, record.user_id)
+        if record.user_id is None:
+            db.add(AccountAudit(actor_id=actor.id, subject_id=None,
+                                action="support.feedback_" + data.folder))
+        else:
+            audit(db, actor, "support.feedback_" + data.folder, record.user_id)
         db.commit()
     return {"folder": data.folder}
 
@@ -193,6 +249,8 @@ def reply_to_feedback(message_id: uuid.UUID, data: SupportReply, actor: User = D
     record = db.scalar(select(SupportMessage).where(SupportMessage.id == message_id).with_for_update())
     if record is None:
         raise HTTPException(404, "Support message not found")
+    if record.user_id is None:
+        raise HTTPException(409, "Visitor messages have no account for a reply")
     if record.folder == "trash":
         raise HTTPException(409, "Restore this support message before replying")
     if record.replied_at is not None:

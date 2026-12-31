@@ -34,7 +34,7 @@ class PasswordReset(Base):
 class SupportMessage(Base):
     __tablename__ = 'support_messages'
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
     folder: Mapped[str] = mapped_column(String(12), index=True, server_default="received")
     category: Mapped[str] = mapped_column(String(20))
     message: Mapped[str] = mapped_column(Text)

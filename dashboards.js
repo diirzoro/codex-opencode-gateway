@@ -350,10 +350,53 @@
   };
   q('quickSupportHelp').onclick=()=>{renderQuickSupportGuides();showQuickSupportStep('help');};
   quickSupportSearch.addEventListener('input',renderQuickSupportGuides);
+  const visitorForm=q('quickSupportVisitorForm'),visitorMessage=q('quickSupportVisitorMessage'),
+    visitorCategory=q('quickSupportVisitorCategory'),visitorSend=q('quickSupportVisitorSend'),
+    visitorStatus=q('quickSupportVisitorStatus');
+  const updateVisitorCount=()=>{q('visitorFeedbackCount').textContent=visitorMessage.value.length+' / 4000';};
+  if(visitorForm){
+  visitorForm.addEventListener('input',()=>{
+    updateVisitorCount();
+    if(!visitorSend.disabled){visitorStatus.textContent='';delete visitorStatus.dataset.state;}
+  });
+  visitorForm.onsubmit=async event=>{
+    event.preventDefault();
+    if(visitorSend.disabled||canSendSupport()||admin())return;
+    const value=visitorMessage.value.trim();
+    if(value.length<10){
+      visitorStatus.textContent=tr('Write at least 10 characters.','اكتب عشرة أحرف على الأقل.');
+      visitorMessage.focus();return;
+    }
+    visitorSend.disabled=visitorMessage.readOnly=visitorCategory.disabled=true;
+    delete visitorStatus.dataset.state;
+    visitorStatus.textContent=tr('Sending…','جارٍ الإرسال…');
+    try{
+      // Do not attach an account session to an anonymous submission.
+      const response=await fetch('/api/public/feedback',{method:'POST',credentials:'omit',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          category:visitorCategory.value,message:value
+        })});
+      if(response.status===429){
+        visitorStatus.dataset.state='error';
+        visitorStatus.textContent=tr('Too many messages. Try again in ten minutes.','كثرت الرسائل، حاول مرة أخرى بعد عشر دقائق.');
+        return;
+      }
+      if(!response.ok||!(await response.json()).accepted)throw Error('Submission unconfirmed');
+      visitorMessage.value='';updateVisitorCount();
+      visitorStatus.dataset.state='success';
+      visitorStatus.textContent=tr('Thank you. The team received your message.','شكرًا لك، وصلت رسالتك إلى الإدارة.');
+    }catch{
+      visitorStatus.dataset.state='error';
+      visitorStatus.textContent=tr('Could not confirm sending. Your message is still here.','تعذّر تأكيد الإرسال. رسالتك ما زالت هنا.');
+    }finally{visitorSend.disabled=visitorMessage.readOnly=visitorCategory.disabled=false;}
+  };
+  }
   function openQuickSupportContact(){
-    q('quickSupportSignInPrompt').hidden=canSendSupport();
-    quickSupportBody.hidden=!canSendSupport();
-    if(!canSendSupport()){showQuickSupportStep('contact');return;}
+    const registered=canSendSupport();
+    q('quickSupportSignInPrompt').hidden=registered;
+    if(q('quickSupportVisitorBody'))q('quickSupportVisitorBody').hidden=registered;
+    quickSupportBody.hidden=!registered;
+    if(!registered){showQuickSupportStep('contact');return;}
     window.renderClientSupport();
     if(!feedbackPanel)return;
     feedbackPanel.showView('new');
@@ -510,7 +553,8 @@
     quickSupportHelpHint:'Search the platform guide',quickSupportContactHint:'Send a suggestion or report a problem',
     quickSupportGuides:'Platform help',quickSupportSearch:'Search help',quickSupportBack:'Back',
     quickSupportNudge:'Need help? Open the platform assistant.',
-    quickSupportAccountRequired:'Sign in to send a message and follow the reply from your account.',quickSupportSignIn:'Sign in',
+    quickSupportAccountRequired:'Sign in instead to send a new message and track its replies from your account.',quickSupportSignIn:'Sign in',
+    visitorFeedbackIntro:'Send a suggestion or report a problem without signing in.',visitorFeedbackType:'Message type',visitorFeedbackSuggestion:'Suggestion',visitorFeedbackProblem:'Report a problem',visitorFeedbackMessage:'Your message',visitorFeedbackPrivacy:'Do not include personal information, passwords, payment details or API keys. No account reply is available for visitor messages.',visitorFeedbackSend:'Send message',
     clientSupportTitle:'Contact and support',clientSupportLead:'Send feedback and follow its status and replies from your account.',adminProjects:'Customer projects',adminProjectName:'Project',adminProjectSource:'Source',
     adminProjectActivity:'Last workspace activity',feedbackAdminTitle:'Administration emails',
     feedbackRecipientLabel:'Complaints and suggestions recipient',feedbackSave:'Save recipient'});
@@ -519,7 +563,8 @@
     quickSupportHelpHint:'ابحث في دليل استخدام المنصة',quickSupportContactHint:'أرسل اقتراحًا أو بلّغ عن مشكلة',
     quickSupportGuides:'دليل استخدام المنصة',quickSupportSearch:'ابحث في دليل المساعدة',quickSupportBack:'رجوع',
     quickSupportNudge:'تحتاج مساعدة؟ افتح مساعد المنصة.',
-    quickSupportAccountRequired:'سجّل الدخول لإرسال رسالة ومتابعة رد الإدارة من حسابك.',quickSupportSignIn:'تسجيل الدخول',
+    quickSupportAccountRequired:'سجّل الدخول بدلًا من ذلك لإرسال رسالة جديدة ومتابعة الرد من حسابك.',quickSupportSignIn:'تسجيل الدخول',
+    visitorFeedbackIntro:'أرسل اقتراحًا أو بلّغ عن مشكلة دون تسجيل الدخول.',visitorFeedbackType:'نوع الرسالة',visitorFeedbackSuggestion:'اقتراح',visitorFeedbackProblem:'بلاغ عن مشكلة',visitorFeedbackMessage:'رسالتك',visitorFeedbackPrivacy:'لا تذكر بيانات شخصية أو كلمات مرور أو مفاتيح API أو بيانات دفع. لا يتوفر رد داخل الحساب لرسائل الزوار.',visitorFeedbackSend:'إرسال الرسالة',
     clientSupportTitle:'التواصل والدعم',clientSupportLead:'أرسل رسالة إلى الدعم وتابع حالتها والرد عليها من حسابك.',adminProjects:'مشاريع العملاء',adminProjectName:'المشروع',adminProjectSource:'المصدر',
     adminProjectActivity:'آخر نشاط لمساحة العمل',feedbackAdminTitle:'بريد الإدارة',
     feedbackRecipientLabel:'بريد استقبال الشكاوى والاقتراحات',feedbackSave:'حفظ بريد الاستقبال'});
@@ -861,8 +906,9 @@
       const support=previous.concat(feedback.status==='fulfilled'?feedback.value.items:[]);
       const external=mail.status==='fulfilled'?mail.value.items:[];
       const items=external.concat(support.map(item=>({
-        ...item,feedback:true,from:item.email,preview:item.message,
-        subject:item.category==='complaint'?tr('Customer complaint','شكوى عميل'):tr('Customer suggestion','اقتراح عميل')
+        ...item,feedback:true,from:item.visitor?tr('Visitor · no account','زائر · دون حساب'):item.email,preview:item.message,
+        subject:item.visitor?(item.category==='complaint'?tr('Visitor problem report','بلاغ مشكلة من زائر'):tr('Visitor suggestion','اقتراح من زائر')):
+          (item.category==='complaint'?tr('Customer complaint','شكوى عميل'):tr('Customer suggestion','اقتراح عميل'))
       })));
       items.sort((left,right)=>(Date.parse(right.created_at)||0)-(Date.parse(left.created_at)||0));
       const errors=[];
@@ -1004,7 +1050,7 @@
                 [tr('Username','اسم المستخدم'),item.username],
                 [tr('Status','الحالة'),feedbackState(item)],
                 [tr('Reference','رقم المتابعة'),item.id],
-                [tr('Email notification','إشعار البريد'),item.email_accepted?
+                [tr('Email notification','إشعار البريد'),item.visitor?tr('Inbox only','صندوق الإدارة فقط'):item.email_accepted?
                   tr('Accepted by provider','قبله مزوّد البريد'):tr('Unconfirmed','لم يتأكد إرساله')]
               );
               const metadata=mailMetadata(fields);
@@ -1024,7 +1070,7 @@
                   }catch(error){if(selected()){toast(error.message);remove.disabled=false;}}
                 };reader.append(remove);
               }
-              if(msg.feedback&&(folder!=='trash'||item.reply)){
+              if(msg.feedback&&!item.visitor&&(folder!=='trash'||item.reply)){
                 renderFeedbackReply(reader,item,selected,()=>{
                   state.textContent=feedbackState(item);
                   if(selected())metadata.querySelectorAll('dd').forEach(value=>{

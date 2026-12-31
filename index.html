@@ -812,8 +812,26 @@ dialog.grid-modal .grid-modal-foot{border:0;padding:0 24px 24px}
     <section id="quickSupportCompose" class="quick-support-step" aria-labelledby="quickSupportComposeTitle" hidden>
       <h3 id="quickSupportComposeTitle" tabindex="-1" data-i18n="quickSupportContact">Contact the team</h3>
       <div id="quickSupportBody" class="client-support-composer"></div>
+      <div id="quickSupportVisitorBody" class="client-support-composer" hidden>
+        <form id="quickSupportVisitorForm">
+          <p data-i18n="visitorFeedbackIntro">Send a suggestion or report a problem without signing in.</p>
+          <label><span data-i18n="visitorFeedbackType">Message type</span>
+            <select id="quickSupportVisitorCategory" required>
+              <option value="suggestion" data-i18n="visitorFeedbackSuggestion">Suggestion</option>
+              <option value="complaint" data-i18n="visitorFeedbackProblem">Report a problem</option>
+            </select>
+          </label>
+          <label><span data-i18n="visitorFeedbackMessage">Your message</span>
+            <textarea id="quickSupportVisitorMessage" required minlength="10" maxlength="4000" rows="6" dir="auto" aria-describedby="visitorFeedbackPrivacy visitorFeedbackCount"></textarea>
+            <small id="visitorFeedbackCount" class="support-character-count" dir="ltr">0 / 4000</small>
+            <small id="visitorFeedbackPrivacy" class="quick-support-message-hint" data-i18n="visitorFeedbackPrivacy">Do not include personal information, passwords, payment details or API keys. No account reply is available for visitor messages.</small>
+          </label>
+          <button id="quickSupportVisitorSend" type="submit" class="button support-send" data-i18n="visitorFeedbackSend">Send message</button>
+          <p id="quickSupportVisitorStatus" class="support-status" role="status"></p>
+        </form>
+      </div>
       <div id="quickSupportSignInPrompt" class="quick-support-sign-in" hidden>
-        <p data-i18n="quickSupportAccountRequired">Sign in to send a message and follow the reply from your account.</p>
+        <p data-i18n="quickSupportAccountRequired">Sign in instead to send a new message and track its replies from your account.</p>
         <button id="quickSupportSignIn" class="button small" type="button" data-i18n="quickSupportSignIn">Sign in</button>
       </div>
     </section>
@@ -1064,9 +1082,10 @@ body:has(#workspacePage.active) .quick-support-widget{bottom:calc(var(--quick-su
 #quickSupportGuides details{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
 #quickSupportGuides summary{cursor:pointer;font-weight:650}
 #quickSupportGuides details p{margin-block:8px;font-size:.9rem}
-.quick-support-dialog #quickSupportBody form{gap:12px}
-.quick-support-dialog #quickSupportBody textarea{min-height:124px;height:124px;font-size:16px}
-.quick-support-dialog #quickSupportBody .quick-support-message-hint{color:var(--muted);font-size:.82rem}
+.quick-support-dialog #quickSupportBody form,.quick-support-dialog #quickSupportVisitorBody form{gap:12px}
+.quick-support-dialog #quickSupportVisitorBody[hidden]{display:none}
+.quick-support-dialog #quickSupportBody textarea,.quick-support-dialog #quickSupportVisitorBody textarea{min-height:124px;height:124px;font-size:16px}
+.quick-support-dialog #quickSupportBody .quick-support-message-hint,.quick-support-dialog #quickSupportVisitorBody .quick-support-message-hint{color:var(--muted);font-size:.82rem}
 .quick-support-actions{display:flex;gap:8px;padding:0 16px 14px}
 #quickSupportHistory{margin-inline-start:auto}
 @media(max-width:650px){
@@ -1124,7 +1143,7 @@ body:has(#workspacePage.active) .quick-support-widget{bottom:calc(var(--quick-su
   <script defer src="native-session-client.js?v=20261216-queue-todos"></script>
   <script type="application/json" id="managementAsset" data-src="management.js?v=20261221-add-provider"></script>
   <script defer src="runtime-client.js?v=20261110-pi-workspace-provider-fixes"></script>
-  <script defer src="dashboards.js?v=20261216-todo-send"></script>
+  <script defer src="dashboards.js?v=20261231-visitor-feedback"></script>
   <!-- Dynamic admin payment-provider editor uses the existing enhancements.js asset. Legacy payment processing and stored settings are unchanged. -->
   <script>
   // Unified App Shell (behavior). Loaded after app.js and enhancements.js.
